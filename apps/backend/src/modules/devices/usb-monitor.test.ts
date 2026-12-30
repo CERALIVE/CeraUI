@@ -59,8 +59,17 @@ function monitor(read: typeof usb.readUsbTree, mock = false) {
 	return { stop, tick, reader, send, intervals };
 }
 
+const identity = {
+	busnum: 1,
+	devnum: 2,
+	product: "0bda:0066",
+	side: "usb2",
+	type: "0/0/0",
+	interfaces: "",
+} as const;
 const edge = (action: "add" | "remove", port = 1) =>
 	monitorApi.observeUsb({
+		...identity,
 		action,
 		devpath: `/devices/platform/fc400000.usb/usb1/1-${port}`,
 	});
@@ -74,6 +83,7 @@ function device(
 	const socketKey = `fc400000.usb:${port}`;
 	return {
 		kernelName: `1-${port}`,
+		devnum: 2,
 		portPath: String(port),
 		socketKey,
 		key: socketKey,
@@ -92,8 +102,8 @@ function device(
 		speedClass: speedMbps === null ? "unknown" : "usb2",
 		presence: "present",
 		product: null,
-		productId: null,
-		vendorId: null,
+		productId: "0066",
+		vendorId: "0bda",
 		superspeedCapable: null,
 		usbVersion: null,
 		deviceClass: null,
@@ -127,7 +137,8 @@ for (const first of ["add", "remove"] as const) {
 		reader.mockResolvedValue(
 			first === "remove" ? snapshot(device("modem")) : snapshot(),
 		);
-		held.resolve(snapshot(device("capture")));
+		// The walk crossed an occupant change; its two devnum reads disagree.
+		held.resolve(snapshot({ ...device("capture"), devnum: null }));
 		await drain();
 		expect(reader.mock.calls).toHaveLength(2);
 		expect(groups()).toEqual([
@@ -223,21 +234,22 @@ it("retires both path and socket state on eviction without forgetting a live dev
 	const removed = Array.from({ length: 250 }, (_, i) =>
 		device("modem", 480, i + 1),
 	);
-	log.reconcile(snapshot(live, ...removed), new Set());
+	log.reconcile(snapshot(live, ...removed), log.sequence);
 	const remove = (port: number) =>
 		log.edge({
+			...identity,
 			action: "remove",
 			devpath: `/devices/platform/fc400000.usb/usb1/1-${port}`,
 		});
 	for (let port = 1; port <= 250; port++) remove(port);
-	expect(log.retainedCounts).toEqual({ ports: 101, sockets: 101 });
+	expect(log.retainedCounts).toEqual({ records: 201, folded: 50, ports: 0 });
 	// A retained empty socket ignores a duplicate removal, but an evicted
 	// socket is unknown again. The live WiFi device still has its own kind.
 	remove(249);
 	expect(log.snapshot().rows[0]?.basicName).toBe("USB 0-250 (fc400000.usb)");
 	remove(1);
 	expect(log.snapshot().rows[0]).toMatchObject({
-		socketKey: "1-1",
+		socketKey: "fc400000.usb:usb2:1",
 		kind: "other",
 	});
 	remove(251);
@@ -245,9 +257,9 @@ it("retires both path and socket state on eviction without forgetting a live dev
 		kind: "wifi",
 		reason: "remove",
 	});
-	expect(log.retainedCounts).toEqual({ ports: 100, sockets: 100 });
-	log.reconcile(snapshot(), new Set());
-	expect(log.retainedCounts).toEqual({ ports: 100, sockets: 100 });
+	expect(log.retainedCounts).toEqual({ records: 200, folded: 52, ports: 0 });
+	log.reconcile(snapshot(), log.sequence);
+	expect(log.retainedCounts).toEqual({ records: 200, folded: 52, ports: 0 });
 });
 
 it("replaces vacant topology and drops obsolete bus aliases for the same socket", () => {
@@ -258,23 +270,23 @@ it("replaces vacant topology and drops obsolete bus aliases for the same socket"
 		const name = `${bus}-1`;
 		log.reconcile(
 			{ ...snapshot(), eventPorts: new Map([[name, location]]) },
-			new Set(),
+			log.sequence,
 		);
 		const devpath = `/devices/platform/fc400000.usb/usb${bus}/${name}`;
-		log.edge({ action: "add", devpath });
-		log.edge({ action: "remove", devpath });
+		log.edge({ ...identity, busnum: bus, action: "add", devpath });
+		log.edge({ ...identity, busnum: bus, action: "remove", devpath });
 	}
-	expect(log.retainedCounts).toEqual({ ports: 1, sockets: 1 });
+	expect(log.retainedCounts).toEqual({ records: 5, folded: 0, ports: 1 });
 	expect(log.snapshot().rows.map((row) => row.count)).toEqual([5, 5]);
 });
 
 it("does not attribute an edge to a stale bus alias before the next walk", () => {
 	const log = new UsbHistory();
-	log.reconcile(snapshot(device("modem")), new Set());
+	log.reconcile(snapshot(device("modem")), log.sequence);
 	const old = "/devices/platform/fc400000.usb/usb1/1-1";
 	const next = "/devices/platform/aaaa0000.usb/usb1/1-1";
-	log.edge({ action: "remove", devpath: old });
-	log.edge({ action: "add", devpath: next });
+	log.edge({ ...identity, action: "remove", devpath: old });
+	log.edge({ ...identity, action: "add", devpath: next });
 	expect(log.snapshot().rows).toMatchObject([
 		{ basicName: "USB 0-1 (aaaa0000.usb)", reason: "add", kind: "other" },
 		{ basicName: "USB 0-1 (fc400000.usb)", reason: "remove", kind: "modem" },

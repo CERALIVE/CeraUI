@@ -288,17 +288,19 @@ writes a synthetic USB tree, and `CERAUI_USB_SYSFS=<that path>` points the
 mock-mode backend at it. Neither mock infers a board.
 
 `usb_events` stays in memory and off both remote transports. The existing
-udev child feeds a synchronous observer after modem handling. It reports
-live coverage only while the child runs. Each walk repairs sockets that
-had no event during the walk. The first walk seeds unknown sockets silently.
-The walk checks vacant root ports for reciprocal peer links. Before the
-first walk, a hub paired only by the kernel can produce two entries.
-An occupied controller, root side and port path keep their socket if a
-peer link becomes unreadable. Reusing a bus number on another controller
-does not move earlier changes. A walk cannot replace a newer event's route.
-History keeps the current root map, live devices and return paths for the
-100 newest groups. When an empty socket loses its last row, its previous
-speed is forgotten. No second watcher or timer runs.
+udev child feeds a synchronous observer after modem handling. It records each connection
+as events arrive, using the controller, kernel path, bus and device number
+and USB vendor and product IDs. The first walk seeds existing devices silently.
+Later walks repair missed changes. Only a connection known at the start of a
+walk can be closed by it. A listed but unreadable path or a changed `devnum`
+during the read is not evidence of departure. Board paths and reciprocal
+links label groups, never decide whether a change happened.
+
+History counts a hub by its USB 2 half. It keeps up to 512 open connections,
+200 recent finished connections and 100 older group totals. Beyond that
+window very late events can no longer be matched. The same path, number and
+model reused during a monitor outage can hide a replug. No second watcher,
+timer or disk storage is involved.
 
 `readUsbTree` matches the exact RAUC compatible value to a registered
 profile. No boards have verified idle captures yet. Reciprocal kernel

@@ -1218,7 +1218,7 @@
 	"network.devices.history.empty": "لم تُسجّل أي تغييرات في اتصالات USB.",
 	"network.devices.history.add": "تم التوصيل",
 	"network.devices.history.remove": "تم الفصل",
-	"network.devices.history.speed": "تغيّرت السرعة",
+	"network.devices.history.earlier": "سابقًا:",
 	"network.devices.history.copy": "نسخ السجل",
 	"network.devices.history.copied": "تم نسخ السجل",
 	"network.devices.history.failed": "لم يُنسخ أي شيء.",

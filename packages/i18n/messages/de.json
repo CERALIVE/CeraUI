@@ -1186,7 +1186,7 @@
 	"network.devices.history.empty": "Keine USB-Änderungen aufgezeichnet.",
 	"network.devices.history.add": "Angeschlossen",
 	"network.devices.history.remove": "Getrennt",
-	"network.devices.history.speed": "Geschwindigkeit geändert",
+	"network.devices.history.earlier": "Zuvor:",
 	"network.devices.history.copy": "Verlauf kopieren",
 	"network.devices.history.copied": "Verlauf kopiert",
 	"network.devices.history.failed": "Es wurde nichts kopiert.",

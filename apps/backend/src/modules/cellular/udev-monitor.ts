@@ -101,7 +101,51 @@ export interface UdevMonitorProcess {
 
 export type SpawnUdevMonitor = () => UdevMonitorProcess;
 export type ReadUdevInventory = () => Promise<string>;
-export type UsbEdge = Readonly<{ action: "add" | "remove"; devpath: string }>;
+export type UsbEdge = Readonly<{
+	action: "add" | "remove";
+	devpath: string;
+	busnum?: number;
+	devnum?: number | null;
+	product?: string;
+	type?: string;
+	interfaces?: string;
+	side?: "usb2" | "usb3" | null;
+	seqnum?: number;
+}>;
+
+function connection(properties: ReadonlyMap<string, string>) {
+	const busnum = Number(properties.get("BUSNUM"));
+	const devnum = Number(properties.get("DEVNUM"));
+	const ids = /^([a-f\d]{1,4})\/([a-f\d]{1,4})\//i.exec(
+		properties.get("PRODUCT") ?? "",
+	);
+	if (
+		!ids?.[1] ||
+		!ids[2] ||
+		!Number.isSafeInteger(busnum) ||
+		busnum < 1 ||
+		!Number.isInteger(devnum) ||
+		devnum < 1 ||
+		devnum > 127
+	)
+		return {};
+	const revision = /-usbv([123])-/.exec(
+		properties.get("ID_PATH_WITH_USB_REVISION") ?? "",
+	)?.[1];
+	const side =
+		revision === "3" ? ("usb3" as const) : revision ? ("usb2" as const) : null;
+	const seqnum = Number(properties.get("SEQNUM"));
+	return {
+		busnum,
+		devnum,
+		product:
+			`${ids[1].padStart(4, "0")}:${ids[2].padStart(4, "0")}`.toLowerCase(),
+		type: properties.get("TYPE") ?? "",
+		interfaces: properties.get("ID_USB_INTERFACES") ?? "",
+		side,
+		...(Number.isSafeInteger(seqnum) ? { seqnum } : {}),
+	};
+}
 export type UsbObserver = (signal: boolean | UsbEdge) => void;
 
 function spawnUdevMonitor(): UdevMonitorProcess {
@@ -280,7 +324,9 @@ export class UdevMonitorSupervisor {
 				const { action } = event;
 				const devpath = event.properties.get("DEVPATH");
 				if (devpath && (action === "add" || action === "remove"))
-					this.#notify(Object.freeze({ action, devpath }));
+					this.#notify(
+						Object.freeze({ action, devpath, ...connection(event.properties) }),
+					);
 			}
 		} catch (error) {
 			logger.debug(`udev monitor block parse failed: ${String(error)}`);

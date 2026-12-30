@@ -80,6 +80,8 @@ const usbChange = z
 		kind: usbDeviceKindSchema,
 		at: z.int().nonnegative().max(8640000000000000),
 		count: z.int().positive(),
+		reason: z.enum(['add', 'remove']),
+		speeds: z.array(z.number().positive().max(40000)).max(8),
 	})
 	.strict();
 
@@ -87,18 +89,7 @@ export const USB_HISTORY_LIMIT = 100;
 export const usbEventsWireSchema = z
 	.object({
 		live: z.boolean(),
-		rows: z
-			.array(
-				z.discriminatedUnion('reason', [
-					usbChange.extend({ reason: z.enum(['add', 'remove']) }),
-					usbChange.extend({
-						reason: z.literal('speed'),
-						fromMbps: z.number().positive().max(40000),
-						toMbps: z.number().positive().max(40000),
-					}),
-				]),
-			)
-			.max(USB_HISTORY_LIMIT),
+		rows: z.array(usbChange).max(USB_HISTORY_LIMIT),
 	})
 	.strict();
 export type UsbEventsWire = z.infer<typeof usbEventsWireSchema>;

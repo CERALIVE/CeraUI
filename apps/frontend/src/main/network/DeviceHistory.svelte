@@ -10,21 +10,22 @@ const clock = $derived(new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short'
 const rows = $derived(events.rows.map(row => {
 	const time = new Date(row.at);
 	const change = resolveMessageKey(`network.devices.history.${row.reason}`);
-	const speed = row.reason === 'speed' ? `${row.fromMbps} → ${row.toMbps} Mb/s` : '';
+	const [speed, ...previous] = row.speeds.map(rate => `${rate} Mb/s`);
+	const earlier = previous.length ? m['network.devices.history.earlier']() : '';
 	const kind = resolveMessageKey(`network.devices.kind.${row.kind}`);
 	const name = row.nameKey ? resolveMessageKey(row.nameKey) : '';
 	const side = row.side ? resolveMessageKey(`network.devices.${row.side}Side`) : '';
 	return {
 		key: `${row.socketKey}:${row.reason}:${row.kind}`,
 		iso: time.toISOString(), last: clock.format(time),
-		change, speed, kind, name, port: row.basicName, side, count: `×${row.count}`,
+		change, speed, earlier, previous: previous.join(', '), kind, name, port: row.basicName, side, count: `×${row.count}`,
 	};
 }));
 
 const since = $derived(m['network.devices.history.since']());
 const warning = $derived(events.live ? '' : m['network.devices.history.inactive']());
 const text = $derived([since, warning, ...rows.map(row =>
-	[row.last, row.change, row.speed, row.kind, row.count, row.name, row.port, row.side].filter(Boolean).join(' · ')
+	[row.last, row.change, row.kind, row.count, row.speed, [row.earlier, row.previous].filter(Boolean).join(' '), row.name, row.port, row.side].filter(Boolean).join(' · ')
 )].filter(Boolean).join('\n'));
 let copying = $state(false);
 let result = $state<{ text: string; ok: boolean }>();
@@ -61,9 +62,10 @@ async function copy() {
 				<li class="space-y-1 border-t px-4 py-3" data-testid="device-event">
 					<div class="flex flex-wrap items-baseline gap-x-2 font-medium">
 						<span>{row.change}</span>
-						{#if row.speed}<bdi dir="ltr">{row.speed}</bdi>{/if}
 						<span>{row.kind}</span>
 						<bdi dir="ltr" class="tabular-nums">{row.count}</bdi>
+						{#if row.speed}<bdi dir="ltr">{row.speed}</bdi>{/if}
+						{#if row.previous}<span class="text-muted-foreground">{row.earlier} <bdi dir="ltr">{row.previous}</bdi></span>{/if}
 					</div>
 					<div class="text-muted-foreground flex flex-wrap justify-between gap-x-3 text-xs">
 						<span>{row.name} <bdi dir="ltr">{row.port}</bdi> {row.side}</span>

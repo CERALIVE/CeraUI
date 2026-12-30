@@ -632,6 +632,15 @@ class FakeUdevProcess implements UdevMonitorProcess {
 
 test("USB observation runs after modem changes, isolated from inventory and restart", async () => {
 	const devpath = "/devices/platform/fc800000.usb/usb1/1-1";
+	const info = [
+		"BUSNUM=001",
+		"DEVNUM=037",
+		"PRODUCT=bda/411/4",
+		"TYPE=9/0/3",
+		"SEQNUM=44860",
+		"ID_PATH_WITH_USB_REVISION=platform-fc800000.usb-usbv3-0:1",
+		"ID_USB_INTERFACES=:090003:",
+	];
 	const stream = [
 		RNDIS_BLOCK,
 		[
@@ -651,6 +660,7 @@ test("USB observation runs after modem changes, isolated from inventory and rest
 			"SUBSYSTEM=usb",
 			"DEVTYPE=usb_device",
 			`DEVPATH=${devpath}`,
+			...info,
 			`ID_PATH=${PORT_PATH}`,
 		],
 		["ACTION=add", "SUBSYSTEM=usb", "DEVTYPE=usb_device", `DEVPATH=${devpath}`],
@@ -694,7 +704,21 @@ test("USB observation runs after modem changes, isolated from inventory and rest
 					: [
 							[true, true, 0],
 							[{ action: "add", devpath }, true, 1],
-							[{ action: "remove", devpath }, true, 0],
+							[
+								{
+									action: "remove",
+									devpath,
+									busnum: 1,
+									devnum: 37,
+									product: "0bda:0411",
+									type: "9/0/3",
+									seqnum: 44860,
+									side: "usb3",
+									interfaces: ":090003:",
+								},
+								true,
+								0,
+							],
 							[{ action: "add", devpath }, true, 0],
 							[{ action: "add", devpath }, true, 1],
 							[false, true, 1],

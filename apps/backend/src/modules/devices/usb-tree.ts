@@ -62,6 +62,7 @@ const TEXT_ATTRIBUTES = [
 const BOS = "bos_descriptors";
 export const USB_DEVICE_ATTRIBUTE_ALLOWLIST = [
 	...TEXT_ATTRIBUTES,
+	"devnum",
 	BOS,
 ] as const;
 type DeviceAttr = (typeof TEXT_ATTRIBUTES)[number];
@@ -116,6 +117,8 @@ export type UsbTreeNode = {
 	readonly kernelName: string;
 	/** Local identity for matching DEVPATH even on a non-PCI host. */
 	readonly hostIdentity?: string;
+	readonly devnum?: number | null;
+	readonly connectionHost?: string;
 	readonly controller: string | null;
 	readonly portPath: string | null;
 	readonly rootSpeedClass: UsbLinkClass;
@@ -149,7 +152,9 @@ export type UsbTreeNode = {
 export type UsbTreeStatus = "ok" | "unavailable";
 
 export type UsbTree = {
-	/** Local only: include vacant companion ports so a return can change buses. */
+	/** Listed paths that failed to resolve are not evidence of removal. */
+	readonly unread?: ReadonlySet<string>;
+	/** Vacant root ports are label evidence, not connections. */
 	readonly eventPorts?: ReadonlyMap<string, UsbEventPort>;
 	readonly board: string | null;
 	/** `unavailable` when `/sys/bus/usb/devices` could not be read. */
@@ -185,7 +190,7 @@ export function usbDevicePath(root: string, device: string): string | null {
 	return host && (safeHost(host) || AUTO_HOST.test(host)) ? id : null;
 }
 
-function basicName({ controller, port }: PortPath): string {
+export function basicName({ controller, port }: PortPath): string {
 	return `${portLabelFromIdPath(`${controller}-usb-0:${port}`)} (${controller})`;
 }
 
@@ -218,10 +223,12 @@ export async function readUsbTree(
 	names.sort((a, b) => a.localeCompare(b, "en"));
 
 	const drafts: Draft[] = [];
+	const unread = new Set<string>();
 	for (const name of names) {
 		if (!DEVICE_NAME.test(name)) continue;
 		const draft = await readDevice(root, devicesDir, name, readers);
 		if (draft !== null) drafts.push(draft);
+		else unread.add(name);
 	}
 
 	const byName = new Map(drafts.map((draft) => [draft.kernelName, draft]));
@@ -288,6 +295,8 @@ export async function readUsbTree(
 			key,
 			parentKey,
 			kernelName: item.draft.kernelName,
+			devnum: item.draft.devnum,
+			connectionHost: item.draft.connectionHost ?? item.draft.identity,
 			hostIdentity: item.draft.controller ?? item.draft.identity,
 			controller: item.draft.controller,
 			portPath: item.draft.portPath,
@@ -362,14 +371,17 @@ export async function readUsbTree(
 		);
 		eventPorts.set(end.name, {
 			...location,
+			paired: topology.peers.has(end.name),
 			hostIdentity: end.root.controller ?? end.root.identity,
 			endpoint: nodeKey(end.root.identity, speed, end.port),
 		});
 	}
-	return { board, status: "ok", roots, eventPorts };
+	return { board, status: "ok", roots, eventPorts, unread };
 }
 
 type Draft = {
+	connectionHost?: string;
+	devnum: number | null;
 	identity: string;
 	path: string | null;
 	kernelName: string;
@@ -447,9 +459,21 @@ async function readDevice(
 	} catch {
 		return null;
 	}
+	const number = () => readMaybe(join(devicePath, "devnum"), readText);
+	const before = await number();
 	const attrs = await readAllowlisted(devicePath, readText);
 	const bos = await readBytes(join(devicePath, BOS)).catch(() => null);
 	const endpoints = await readEndpoints(devicePath, readText);
+	// A path can have a different occupant after a blocking descriptor read.
+	const after = await number();
+	const devnum =
+		before === after &&
+		before &&
+		/^\d+$/.test(before) &&
+		Number(before) > 0 &&
+		Number(before) <= 127
+			? Number(before)
+			: null;
 	const speedMbps = parseSpeed(attrs.speed);
 	const deviceClass = parseHexByte(attrs.bDeviceClass);
 	const maxPorts = parseDecimal(attrs.maxchild);
@@ -458,6 +482,7 @@ async function readDevice(
 	);
 	return {
 		kernelName,
+		devnum,
 		path: kernelName.startsWith("usb") ? null : usbDevicePath(root, devicePath),
 		...controllerOf(relative(root, devicePath), kernelName),
 		portPath: portPathOf(kernelName),
@@ -662,7 +687,16 @@ function controllerOf(devicePath: string, kernelName: string) {
 	if (MMIO_HOST.test(parent)) return { controller, identity: parent };
 	if (instance && !XHCI_WRAPPER.test(parent))
 		return { controller, identity: `hcd${instance}` };
-	return { controller, identity: `bus${busNumber(kernelName)}` };
+	// Unrecognized host paths can contain identifiers. Compare them locally only.
+	const ancestry = parts
+		.slice(0, root)
+		.join("/")
+		.replace(/^sys\//, "/");
+	return {
+		controller,
+		identity: `bus${busNumber(kernelName)}`,
+		connectionHost: `local:${Bun.hash(ancestry)}`,
+	};
 }
 
 export type UsbEventPort = Pick<
@@ -670,39 +704,21 @@ export type UsbEventPort = Pick<
 	"socketKey" | "port" | "hostIdentity"
 > & {
 	readonly endpoint?: string;
+	readonly paired?: boolean;
 };
 
-/** Kernel names can be reused, so a lookup also needs the DEVPATH host. */
-export function usbEventPort(devpath: string, profile?: BoardProfile) {
+export function usbEndpoint(devpath: string) {
 	const name = basename(devpath);
-	const number = portPathOf(name);
+	const port = portPathOf(name);
 	if (
-		!number ||
-		number.length > 32 ||
+		!port ||
+		port.length > 32 ||
 		name.length > 42 ||
 		!devpath.startsWith("/devices/")
 	)
 		return;
-	const { identity } = controllerOf(devpath, name);
-	const mapped = profile?.ports.find((socket) =>
-		socket.paths.some(
-			(path) =>
-				path.controller === identity && path.port === number && !path.rootSide,
-		),
-	);
-	// shortcut: before the first walk only the board can prove two halves share a socket.
-	const location: UsbEventPort = mapped
-		? {
-				socketKey: mapped.id,
-				port: {
-					scope: mapped.place,
-					basicName: basicName(mapped.paths[0]),
-					nameKey: mapped.nameKey ?? null,
-					side: null,
-				},
-			}
-		: { socketKey: name, port: genericPort(identity, number, null) };
-	return { name, location: { ...location, hostIdentity: identity } };
+	const { identity: host, connectionHost } = controllerOf(devpath, name);
+	return { name, port, host, connectionHost: connectionHost ?? host };
 }
 
 function genericNameKey(identity: string): string | null {
@@ -950,7 +966,7 @@ function placement(
 	};
 }
 
-function genericPort(
+export function genericPort(
 	controller: string,
 	port: string,
 	side: UsbPortPlacement["side"],

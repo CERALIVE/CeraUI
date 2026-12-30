@@ -1194,7 +1194,7 @@
 	"network.devices.history.empty": "Aucun changement de connexion USB enregistré.",
 	"network.devices.history.add": "Branchement",
 	"network.devices.history.remove": "Débranchement",
-	"network.devices.history.speed": "Changement de vitesse",
+	"network.devices.history.earlier": "Avant :",
 	"network.devices.history.copy": "Copier l’historique",
 	"network.devices.history.copied": "Historique copié",
 	"network.devices.history.failed": "Rien n’a été copié.",

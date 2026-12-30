@@ -39,8 +39,9 @@ and null when the evidence is unavailable or malformed.
 
 The optional local `usb_events` snapshot carries `live` (udev child running)
 and up to 100 rows, newest first. Each socket, change and device kind has
-one count and a last time in Unix milliseconds. Speed changes include the
-previous and current rates in Mb/s. No raw device paths or product names
+one count and a last time in Unix milliseconds. The `add` and `remove` rows include
+`speeds`: up to eight distinct measured rates in Mb/s, newest first.
+An empty array means no rate is shown. Hubs have no rate in history. No raw device paths or product names
 are part of history. A missing snapshot does not mean an empty history.
 
 `cleanUsbName` in `@ceraui/rpc/schemas` strips control and format

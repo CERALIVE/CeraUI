@@ -186,7 +186,11 @@ Render names as isolated text. The USB tree stays off both remote transports.
 
 Recent changes shows local `usb_events` independently of the current tree.
 It lists the last time and count for each port, device kind and change
-since CeraUI started. The newest group comes first. A warning explains
+since CeraUI started. The newest group comes first. Plug and unplug rows
+show measured USB rates, most recent measurement first. Earlier distinct
+rates belong to the group, not necessarily to the same physical device.
+A visit too brief to measure contributes no speed. History counts a USB 3
+hub only on its USB 2 side, independently of inventory grouping. A warning explains
 when brief dropouts cannot be recorded. Copy history copies the visible
 history, not the device inventory. Older backends omit the panel.
 
