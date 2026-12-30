@@ -7,7 +7,26 @@ frontend.
 
 ### USB devices [EXISTS]
 
-`@ceraui/rpc/boards` exports the USB profile types and an empty registry.
+`@ceraui/rpc/boards` exports the USB profile types and the board registry.
+
+On December 30, 2026, plug checks identified four USB-A sockets and the
+USB-C data socket on both the ROCK 5B+ and Orange Pi 5 Plus. Read upper
+and lower facing the sockets with the components up. The ROCK's upper
+blue socket showed both halves of one hub on separate controllers. The
+Orange Pi's two blue sockets share one USB 3 connection through the onboard
+hub. These checks establish positions, not every speed or orientation.
+
+On December 15, 2026, the ROCK recorded a hub on `fc400000.usb` port 1
+at 480 Mb/s and a device on `fc000000.usb` port 1 at 5000 Mb/s. On
+December 30 at 17:00:44 UTC, a YubiKey in the upper blue socket appeared
+on `fc8c0000.usb` port 1 at 12 Mb/s. The internal modem slot remains unmapped.
+
+On the Orange Pi, full-speed devices use separate controllers for the
+upper and lower USB 2 sockets. Both blue sockets were observed at 480 and
+5000 Mb/s. On USB-C, a YubiKey ran at 12 Mb/s on the USB 2 root and a
+Sony FX30 appeared as storage at 5000 Mb/s on the USB 3 root. This does
+not establish a camera streaming mode.
+
 For a verified board, default-export one data-only `BoardProfile` from
 `src/boards/` and list it in `index.ts`. Use the exact RAUC compatible value,
 unique port IDs and non-overlapping paths. Put the stable display path first.
@@ -23,7 +42,9 @@ Store a JSON array of capture strings in
 Use `controller:port` for an unqualified path. Each qualified path needs
 its own `controller:usb2:port` or `controller:usb3:port` record. A bare
 `controller:port` does not prove either side. Check each socket
-before assigning a translated `nameKey`. Synthetic test profiles do not
+before assigning a translated `nameKey`. Set `partial: true` when a socket
+can use a path not yet observed. Its confirmed paths still get a name,
+but the reader must not report the socket empty. Synthetic test profiles do not
 establish hardware mappings.
 
 The strict local snapshot carries a nullable board title and excludes

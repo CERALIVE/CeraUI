@@ -759,6 +759,7 @@ function undetectedSockets(
 	for (const socket of profile.ports) {
 		if (
 			socket.place !== "socket" ||
+			socket.partial ||
 			!socket.nameKey ||
 			hideEmpty.has(socket.id)
 		)

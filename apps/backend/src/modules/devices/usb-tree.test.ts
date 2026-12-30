@@ -23,6 +23,7 @@ import rockProfile from "../../tests/fixtures/usb-boards/rock.ts";
 import thirdProfile from "../../tests/fixtures/usb-boards/third.ts";
 import * as scan from "../network/usb-net-scan-state.ts";
 import { projectUsbDevices } from "./usb-devices-wire.ts";
+import { UsbHistory } from "./usb-history.ts";
 import {
 	readUsbTree,
 	sanitizeUsbProduct,
@@ -2239,6 +2240,325 @@ function pageFor(tree: UsbTree) {
 	return page;
 }
 
+it("groups both halves of the ROCK 5B+ upper blue hub and counts one unplug", async () => {
+	const compatible = "ceralive-rock-5b-plus";
+	const hub = { deviceClass: "09", vendor: "0bda", planted: { devnum: "2" } };
+	const tree = await withTree(
+		[
+			shapedRoot("usb5", "fc880000.usb", "480", { busDriver: "ehci" }),
+			{
+				...hub,
+				name: "5-1",
+				controller: "fc880000.usb",
+				busDriver: "ehci",
+				speed: "480",
+				productId: "5411",
+			},
+			shapedRoot("usb8", "fcd00000.usb", "5000", {
+				busDriver: "xhci",
+				xhciIndex: "9",
+			}),
+			{
+				...hub,
+				name: "8-1",
+				controller: "fcd00000.usb",
+				xhciIndex: "9",
+				speed: "5000",
+				productId: "0411",
+			},
+		],
+		"detect",
+		(root) => rauc(root, compatible),
+	);
+	const upper = "network.devices.port.blueUpper";
+	const groups = pageFor(tree).groups.filter(
+		(group) => group.nameKey === upper,
+	);
+	expect(groups).toHaveLength(1);
+	for (const name of ["5-1", "8-1"]) {
+		expect(nodeNamed(tree, name).socketKey).toBe(groups[0]?.id);
+	}
+
+	// Top-level udev removals from the December 30, 2026 plug test, in order.
+	const history = new UsbHistory(
+		boardProfiles.find((p) => p.compatible === compatible),
+	);
+	history.live = true;
+	history.reconcile(tree, history.sequence);
+	history.edge({
+		action: "remove",
+		devpath: "/devices/platform/fcd00000.usb/xhci-hcd.9.auto/usb8/8-1",
+		busnum: 8,
+		devnum: 2,
+		product: "0bda:0411",
+		type: "9/0/3",
+		seqnum: 4955,
+	});
+	history.edge({
+		action: "remove",
+		devpath: "/devices/platform/fc880000.usb/usb5/5-1",
+		busnum: 5,
+		devnum: 2,
+		product: "0bda:5411",
+		type: "9/0/2",
+		seqnum: 5017,
+	});
+	expect(history.snapshot().rows).toMatchObject([
+		{
+			socketKey: groups[0]?.id,
+			nameKey: upper,
+			kind: "hub",
+			reason: "remove",
+			count: 1,
+		},
+	]);
+});
+
+it("names the ROCK 5B+ reader and full-speed YubiKey positions but not the unverified slot", async () => {
+	const tree = await withTree(
+		[
+			...rockNormalTree(),
+			{
+				name: "2-1.1",
+				controller: "fc800000.usb",
+				busDriver: "ehci",
+				speed: "480",
+			},
+			{
+				name: "6-1",
+				controller: "fc8c0000.usb",
+				busDriver: "ehci",
+				speed: "12",
+				vendor: "1050",
+				productId: "0407",
+			},
+		],
+		"detect",
+		(root) => rauc(root, "ceralive-rock-5b-plus"),
+	);
+	expect(tree.board).toBe("ROCK 5B+");
+	expect(nodeNamed(tree, "6-1")).toMatchObject({
+		rootSpeedClass: "full",
+		speedMbps: 12,
+		socketKey: "blue-upper",
+		port: { scope: "socket", nameKey: "network.devices.port.blueUpper" },
+	});
+	const upper = pageFor(tree).groups.filter(
+		(group) => group.id === "blue-upper",
+	);
+	expect(upper.map((group) => group.rows.map((row) => row.state))).toEqual([
+		["on"],
+	]);
+	for (const [name, position] of Object.entries({
+		"1-1": "blueLower",
+		"2-1.1": "otherLower",
+		"2-1.2": "otherUpper",
+		"9-1": "usbCData",
+	})) {
+		expect(nodeNamed(tree, name).port.nameKey).toBe(
+			`network.devices.port.${position}`,
+		);
+	}
+	for (const name of ["2-1", "2-1.3"]) {
+		expect(nodeNamed(tree, name).port.scope).toBe("built-in");
+	}
+	expect(nodeNamed(tree, "2-1.4").port).toMatchObject({
+		scope: "generic",
+		nameKey: null,
+	});
+});
+
+describe("Orange Pi 5 Plus plug captures, December 30, 2026", () => {
+	const compatible = "ceralive-orangepi5-plus";
+	const onboard = { controller: "fc400000.usb", xhciIndex: "3" };
+	const idle: FixtureDevice[] = [
+		{ ...rootHub("usb1", onboard.controller, "480"), ...onboard },
+		{ ...rootHub("usb2", onboard.controller, "5000"), ...onboard },
+		{ ...onboard, name: "1-1", speed: "480", deviceClass: "09" },
+		{ ...onboard, name: "2-1", speed: "5000", deviceClass: "09" },
+		{
+			...onboard,
+			name: "1-1.1",
+			speed: "480",
+			vendor: "0e8d",
+			productId: "0717",
+		},
+	];
+	const detect = (root: string) => rauc(root, compatible);
+
+	it("names the Sony FX30 on the Orange USB-C SuperSpeed root", async () => {
+		const controller = "fc000000.usb";
+		const xhciIndex = "9";
+		const tree = await withTree(
+			[
+				{ ...rootHub("usb7", controller, "480"), xhciIndex },
+				{ ...rootHub("usb8", controller, "5000"), xhciIndex },
+				{
+					name: "8-1",
+					controller,
+					xhciIndex,
+					speed: "5000",
+					vendor: "054c",
+					productId: "0e0e",
+					planted: { devnum: "2" },
+				},
+			],
+			"detect",
+			detect,
+		);
+		expect(nodeNamed(tree, "8-1")).toMatchObject({
+			socketKey: "usb-c-data",
+			rootSpeedClass: "usb3",
+			speedMbps: 5000,
+			port: { scope: "socket", nameKey: "network.devices.port.usbCData" },
+		});
+	});
+
+	it("never calls a partial socket empty when only its USB 2 path is verified", async () => {
+		const controller = "fc000000.usb";
+		const partial: BoardProfile = {
+			compatible: "test-partial",
+			title: "Partial USB-C",
+			ports: [
+				{
+					id: "usb-c-data",
+					place: "socket",
+					partial: true,
+					nameKey: "network.devices.port.usbCData",
+					paths: [{ controller, rootSide: "usb2", port: "1" }],
+				},
+			],
+		};
+		const roots = [
+			rootHub("usb7", controller, "480"),
+			rootHub("usb8", controller, "5000"),
+		];
+		for (const extra of [[], [{ name: "8-1", controller, speed: "5000" }]]) {
+			const tree = await withTree([...roots, ...extra], partial);
+			expect(pageFor(tree).groups.map((g) => g.nameKey)).not.toContain(
+				"network.devices.port.usbCData",
+			);
+			if (extra.length) {
+				expect(nodeNamed(tree, "8-1").port).toMatchObject({
+					scope: "generic",
+					nameKey: null,
+				});
+			}
+		}
+		const occupied = await withTree(
+			[...roots, { name: "7-1", controller, speed: "12" }],
+			partial,
+		);
+		expect(nodeNamed(occupied, "7-1").port.nameKey).toBe(
+			"network.devices.port.usbCData",
+		);
+	});
+
+	it("maps both full-speed OHCI arrivals to their USB 2 sockets, not separate ports", async () => {
+		const devices: FixtureDevice[] = [];
+		for (const [bus, controller] of [
+			["4", "fc8c0000.usb"],
+			["3", "fc840000.usb"],
+		] as const) {
+			devices.push(
+				shapedRoot(`usb${bus}`, controller, "12", { busDriver: "ehci" }),
+				{ name: `${bus}-1`, controller, busDriver: "ehci", speed: "12" },
+			);
+		}
+		const tree = await withTree(devices, "detect", detect);
+		for (const [name, id] of [
+			["4-1", "usb2-upper"],
+			["3-1", "usb2-lower"],
+		] as const) {
+			expect(nodeNamed(tree, name)).toMatchObject({
+				socketKey: id,
+				rootSpeedClass: "full",
+			});
+			expect(
+				flatten(tree.roots)
+					.filter((n) => n.socketKey === id)
+					.map((n) => n.presence),
+			).toEqual(["present"]);
+		}
+	});
+
+	it("keeps both hub halves and MediaTek wireless off the external port count", async () => {
+		const tree = await withTree(idle, "detect", detect);
+		expect(pageFor(tree)).toMatchObject({
+			board: "Orange Pi 5 Plus",
+			summary: { hubs: 0, devices: 0, ports: 0 },
+		});
+		for (const name of ["1-1", "2-1", "1-1.1"]) {
+			expect(nodeNamed(tree, name).port.scope).toBe("built-in");
+		}
+		expect(nodeNamed(tree, "1-1").socketKey).toBe(
+			nodeNamed(tree, "2-1").socketKey,
+		);
+	});
+
+	// Each row replays a separate visit, not five devices connected at once.
+	for (const [name, controller, speed, devnum, seqnum, product, position] of [
+		["3-1", "fc880000.usb", "480", 2, 4599, "05e3:0764", "usb2Upper"],
+		["6-1", "fc800000.usb", "480", 2, 4630, "05e3:0764", "usb2Lower"],
+		["2-1.3", "fc400000.usb", "5000", 3, 4661, "05e3:0764", "blueLower"],
+		["2-1.4", "fc400000.usb", "5000", 4, 4692, "05e3:0764", "blueUpper"],
+		["7-1", "fc000000.usb", "480", 2, 4743, "2ca3:0020", "usbCData"],
+		["1-1.3", "fc400000.usb", "480", 5, 4675, "046d:c54d", "blueLower"],
+		["1-1.4", "fc400000.usb", "480", 6, 4730, "046d:c54d", "blueUpper"],
+		["7-1", "fc000000.usb", "12", 2, 4802, "1050:0407", "usbCData"],
+	] as const) {
+		it(`names ${controller} ${name} at ${speed} Mb/s in the tree and history`, async () => {
+			const usbC = controller === "fc000000.usb";
+			const device: FixtureDevice = {
+				name,
+				controller,
+				speed,
+				...(usbC
+					? { xhciIndex: "9" }
+					: controller === onboard.controller
+						? onboard
+						: { busDriver: "ehci" }),
+				vendor: product.slice(0, 4),
+				productId: product.slice(5),
+				planted: { devnum: String(devnum) },
+			};
+			const devices = [...idle, device];
+			if (controller !== onboard.controller) {
+				devices.push(
+					shapedRoot(
+						`usb${busOf(name)}`,
+						controller,
+						"480",
+						usbC
+							? { busDriver: "xhci", xhciIndex: "9" }
+							: { busDriver: "ehci" },
+					),
+				);
+			}
+			const tree = await withTree(devices, "detect", detect);
+			const nameKey = `network.devices.port.${position}`;
+			expect(nodeNamed(tree, name).port).toMatchObject({
+				scope: "socket",
+				nameKey,
+			});
+			const history = new UsbHistory(
+				boardProfiles.find((p) => p.compatible === compatible),
+			);
+			history.edge({
+				action: "add",
+				devpath: physicalDir("/", device).slice("/sys".length),
+				devnum,
+				seqnum,
+				product,
+			});
+			history.reconcile(tree, history.sequence);
+			expect(history.snapshot().rows).toMatchObject([
+				{ reason: "add", nameKey, count: 1, speeds: [Number(speed)] },
+			]);
+		});
+	}
+});
+
 describe("SuperSpeed evidence", () => {
 	const capable =
 		"050f2a0003071002000000000a1003000e00010aff071410040011223344556677889900000000000000";
@@ -3614,12 +3934,35 @@ describe("stable USB paths", () => {
 		}
 	});
 
+	it("maps only the exact ROCK 5B+ compatible even with one root visible", async () => {
+		const controller = "fc400000.usb";
+		const tree = await withTree(
+			[
+				rootHub("usb1", controller, "480"),
+				{ name: "1-1", controller, deviceClass: "09" },
+			],
+			"detect",
+			(root) => rauc(root, "ceralive-rock-5b-plus"),
+		);
+		expect(pageFor(tree)).toMatchObject({
+			board: "ROCK 5B+",
+			summary: { hubs: 1, devices: 0, ports: 1 },
+		});
+		expect(
+			flatten(tree.roots).filter((n) => n.presence === "present"),
+		).toHaveLength(2);
+		expect(nodeNamed(tree, "1-1").port).toMatchObject({
+			scope: "socket",
+			basicName: "USB 0-1 (fc400000.usb)",
+			nameKey: "network.devices.port.blueLower",
+		});
+	});
 	for (const compatible of [
 		null,
 		"unknown",
 		"ceralive-x86-minipc",
-		"ceralive-rock-5b-plus",
-		"ceralive-orangepi5-plus",
+		"ceralive-rock-5b-plus-extra",
+		"ceralive-orangepi5-plus-extra",
 	]) {
 		it(`does not invent a map for ${compatible}`, async () => {
 			const controller = "fc400000.usb";
