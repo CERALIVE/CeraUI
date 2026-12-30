@@ -23,7 +23,11 @@ let pageWs: WebSocketRoute | null = null;
 let activeEncode: Record<string, unknown> | undefined;
 const setConfigCalls: Record<string, unknown>[] = [];
 /** Extra status fields of the test's stream. With a program, capabilities are the test's too. */
-let program: { program_session?: string | null; stream_lifecycle?: string } = {};
+let program: {
+	program_session?: string | null;
+	stream_lifecycle?: string;
+	layout_switch?: Record<string, boolean> | null;
+} = {};
 /** Set to `[]` to keep the device from answering until the test does. */
 let heldReplies: ((result: unknown) => void)[] | undefined;
 
@@ -403,17 +407,34 @@ test.describe("Capture failover (functional)", () => {
 		await expect(page.getByTestId("match-camera-action")).toHaveCount(0);
 	});
 
-	for (const width of [1280, 390]) {
-		test(`a running change holds Match in place at ${width}px, says why and keeps keyboard focus`, async ({
+	for (const [width, held] of [
+		[1280, "Match"],
+		[390, "Match"],
+		[1280, "Match and the swap of a waiting layout"],
+		[390, "Match and the swap of a waiting layout"],
+	] as const) {
+		test(`a running change holds ${held} in place at ${width}px, says why and keeps keyboard focus`, async ({
 			page,
 		}: {
 			page: Page;
 		}) => {
 			await page.setViewportSize({ width, height: 900 });
 			const session = crypto.randomUUID();
-			program = { program_session: session };
+			const waits = held !== "Match";
+			const steady = { program_session: session, ...(waits && { layout_switch: { video1: true } }) };
+			program = steady;
 			heldReplies = [];
-			activeEncode = { ...RATE_ADAPTED_RETIMED, input_codec: "h264", passthrough: false };
+			activeEncode = {
+				...RATE_ADAPTED_RETIMED,
+				input_codec: "h264",
+				passthrough: false,
+				...(waits && {
+					capture: {
+						...(RATE_ADAPTED_RETIMED.capture as object),
+						suspension: { kind: "composition_primary_absent", since_ms: 1, resume_attempts: 0 },
+					},
+				}),
+			};
 			send({
 				capabilities: {
 					features: ["live-program-output"],
@@ -441,6 +462,10 @@ test.describe("Capture failover (functional)", () => {
 			publishStatus();
 			const match = page.getByRole("button", { name: /Match this camera \(1080p30\)/ });
 			await expect(match).toBeVisible();
+			const swap = page
+				.locator('[data-active="true"]')
+				.getByRole("button", { name: "Switch \u2013 Backup Camera", exact: true });
+			await expect(swap).toHaveCount(waits ? 1 : 0);
 			const encoder = page.getByTestId("open-encoder-dialog");
 			await expect(encoder).toBeVisible();
 			const label = await new AxeBuilder({ page })
@@ -454,13 +479,14 @@ test.describe("Capture failover (functional)", () => {
 			const places = () =>
 				page.evaluate(() =>
 					[
-						["live-summary-strip", "open-encoder-dialog"],
-						["live-source-switch", "match-camera-action"],
-					].map((ids) => {
-						const [card, control] = ids.map((id) =>
-							document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect(),
-						);
-						if (!card || !control) return ids;
+						["live-summary-strip", '[data-testid="open-encoder-dialog"]'],
+						["live-source-switch", '[data-testid="match-camera-action"]'],
+						["live-source-switch", '[data-active="true"] [data-switch-input]'],
+					].map(([id, selector]) => {
+						const root = document.querySelector(`[data-testid="${id}"]`);
+						const card = root?.getBoundingClientRect();
+						const control = root?.querySelector(selector)?.getBoundingClientRect();
+						if (!card || !control) return selector;
 						return [
 							card.height,
 							control.left - card.left,
@@ -488,7 +514,11 @@ test.describe("Capture failover (functional)", () => {
 			]);
 
 			// The device starts the change and names no program until it is over.
-			program = { program_session: null, stream_lifecycle: "reconfiguring" };
+			program = {
+				program_session: null,
+				stream_lifecycle: "reconfiguring",
+				...(waits && { layout_switch: null }),
+			};
 			publishStatus();
 			await expect(page.getByTestId("config-change-pending")).toBeVisible();
 			await expect(match).toHaveAttribute("aria-disabled", "true");
@@ -499,6 +529,14 @@ test.describe("Capture failover (functional)", () => {
 			await page.keyboard.press("Enter");
 			await expect(dialog).toHaveCount(0);
 			expect(setConfigCalls).toHaveLength(1);
+			if (waits) {
+				await page.keyboard.press("Tab");
+				await expect(swap).toBeFocused();
+				await expect(swap).toHaveAttribute("aria-disabled", "true");
+				await expect(swap).toHaveAccessibleDescription("Applying…");
+				await page.keyboard.press("Enter");
+				await expect(swap).toHaveText("Switch");
+			}
 
 			// Beside the locked Save, not at the end of what the dialog scrolls.
 			await encoder.click();
@@ -510,7 +548,7 @@ test.describe("Capture failover (functional)", () => {
 			await expect(page.getByRole("dialog")).toHaveCount(0);
 			await match.focus();
 
-			program = { program_session: session };
+			program = steady;
 			for (const answer of heldReplies)
 				answer({
 					success: false,
@@ -521,6 +559,8 @@ test.describe("Capture failover (functional)", () => {
 			await expect(page.getByText("Failed to save").first()).toBeVisible();
 			await expect(match).not.toHaveAttribute("aria-disabled", "true");
 			await expect(match).toBeFocused();
+			await expect(swap).toHaveCount(waits ? 1 : 0);
+			if (waits) await expect(swap).not.toHaveAttribute("aria-disabled", "true");
 			expect(await places()).toEqual(before);
 		});
 	}

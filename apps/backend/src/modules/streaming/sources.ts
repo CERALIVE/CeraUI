@@ -1065,6 +1065,30 @@ export function hasMoved(stableId: string): boolean {
 	);
 }
 
+/** Whether the engine's list after the last plug event is still to come. */
+export const isListDue = (): boolean => owedHotplug !== undefined;
+
+/**
+ * The identity of the camera that has a number in the engine. Its status names a camera by
+ * the number alone, so this takes the engine's own list, and only while nothing speaks
+ * against that: no plugged in or pulled camera is still to be listed, and the kernel has no
+ * other camera on the number.
+ */
+export function provenCamera(id: string): string | undefined {
+	if (isListDue()) return undefined;
+	const stableId = engineDeviceCache.find(
+		(row) => row.input_id === id && listedByEngine(row),
+	)?.stable_id;
+	return stableId && !hasMoved(stableId) ? stableId : undefined;
+}
+
+/**
+ * The camera with the number of one that is away. The engine has given it the place of that
+ * one, unless that one is listed too.
+ */
+export const placeTaker = (away: string, number: string): string | undefined =>
+	engineRows(away).length > 0 ? undefined : provenCamera(number);
+
 /**
  * `cameraClosings` at the engine's last list that had each camera, by its identity.
  * Nothing for one that was gone after that.
@@ -1364,6 +1388,13 @@ function identityOfPick(
 	})?.stable_id;
 }
 
+/** Starts the identity of a camera that was unplugged before a list named it. */
+const UNPLUGGED = "unplugged:";
+
+/** Whether a saved identity can be the one of a camera. */
+export const isNamed = (stableId: string | undefined): stableId is string =>
+	stableId !== undefined && !stableId.startsWith(UNPLUGGED);
+
 /**
  * Save the identity of a camera picked without one, from the first list that has it,
  * also for the running stream.
@@ -1384,7 +1415,7 @@ function completePicks(): void {
 		if (pick.stableId !== undefined) continue;
 		const isGone =
 			pick.left === "unnamed" && pick.usbDevice && !pick.isNameless;
-		const stable_id = isGone ? `unplugged:${id}` : identityOfPick(id, pick);
+		const stable_id = isGone ? `${UNPLUGGED}${id}` : identityOfPick(id, pick);
 		if (stable_id === undefined) continue;
 		pick.stableId = stable_id;
 		noteCameraInUse(stable_id, usbPort(pick.usbDevice));

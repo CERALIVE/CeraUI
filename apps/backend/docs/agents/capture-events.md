@@ -149,7 +149,9 @@ knows has no notice. Its number alone could be another camera's by now.
   (`deriveCaptureBands`). It says nothing about which camera is on air: with both cameras of
   a layout missing it still reports the main one as absent while C covers. So the band names
   no camera. Nor does it promise a return: when C gets A's number, the engine gives it A's
-  place, and A does not come back by itself.
+  place, and A does not come back by itself. Once the operator has [swapped a waiting
+  layout](../../../../docs/LIVE-SESSION-SWITCHING.md#swapping-a-waiting-layout-partial), its
+  main camera is on air and the engine reports no suspension, so there is no band.
 - The quality band names the size and frame rate that viewers get, as the summary strip above
   it does (`outputMode`). That is not always the size of the camera on air: the engine keeps
   a smaller or a differently shaped picture as it is.

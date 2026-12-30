@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { expect, test } from '../fixtures/index.js';
-import { ensureAuthenticated, navigateTo } from '../helpers/index.js';
+import { runAxe } from '../helpers/axe.js';
+import { isBackendSocket } from '../helpers/backend-socket.js';
+import { ensureAuthenticated, navigateTo, setLocale } from '../helpers/index.js';
 import { probeContainment } from '../helpers/modem-containment.js';
 import { LivePage } from '../pages/live.js';
 
@@ -346,4 +348,179 @@ for (const condition of CONDITIONS) {
 			},
 		);
 	});
+}
+
+/**
+ * A layout waits for its main camera and the second one covers for it. That camera is
+ * Active and has the same Switch as the other rows: it swaps the two and keeps the
+ * layout. The pictures land in the gitignored `test-results/layout-swap/`; what must
+ * hold is asserted. Each is taken before the first assertion about the button, so a run
+ * without it shows the screen as it was.
+ */
+const SWAP_DIR = path.resolve(import.meta.dirname, '../../../test-results/layout-swap');
+const waitingCamera = (id: string, displayName: string) => ({
+	origin: 'capture',
+	id,
+	pipelineId: 'libuvch264',
+	kind: 'uvc_h264',
+	displayName,
+	devicePath: `/dev/${id}`,
+	modes: [{ width: 1920, height: 1080, framerates: [30, 60] }],
+	supportsAudio: false,
+	supportsResolutionOverride: true,
+	supportsFramerateOverride: true,
+	audioKind: 'none',
+	available: true,
+});
+const layoutPicks = (source: string, secondary_input_id: string) => ({
+	config: {
+		srtla_addr: '127.0.0.1',
+		srtla_port: 5000,
+		srt_streamid: 'e2e',
+		max_br: 6000,
+		pipeline: 'libuvch264',
+		source,
+		resolution: '1080p',
+		framerate: 30,
+		composition: { secondary_input_id, layout: 'pip-bottom-right' },
+	},
+});
+const coveringStatus = (waits: boolean, isKnown = true) => ({
+	is_streaming: true,
+	stream_lifecycle: 'streaming',
+	layout_switch: waits ? { video1: isKnown, a: true } : null,
+	active_encode: {
+		active_input: 'video1',
+		resolution: '1920x1080',
+		framerate: 30,
+		codec: 'h265',
+		switch_targets: [
+			{ input_id: 'video1', kind: 'capture', source_width: 1920, source_height: 1080, source_framerate: 30 },
+			{ input_id: 'a', kind: 'synthetic' },
+		],
+		capture: {
+			state: 'degraded',
+			live_inputs: ['video1'],
+			degraded_inputs: [{ input_id: 'video0', cause: 'no_signal' }],
+			failover_rate_policy: 'retime',
+			...(waits && { suspension: { kind: 'composition_primary_absent', since_ms: 1, resume_attempts: 0 } }),
+		},
+	},
+});
+
+for (const condition of [
+	{ name: 'desktop', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'en', label: 'Switch', checking: 'Checking…' },
+	{ name: 'desktop-es', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'es', label: 'Cambiar', checking: 'Comprobando…' },
+	{ name: 'phone', project: 'mobile', viewport: { width: 375, height: 812 }, locale: 'en', label: 'Switch', checking: 'Checking…' },
+	{ name: 'phone-es', project: 'mobile', viewport: { width: 375, height: 812 }, locale: 'es', label: 'Cambiar', checking: 'Comprobando…' },
+]) {
+	test(
+		`@visual a waiting layout: the covering camera has Switch (${condition.name})`,
+		{ tag: '@visual' },
+		async ({ page }, testInfo) => {
+			test.skip(
+				testInfo.project.name !== condition.project,
+				`${condition.name} renders in the ${condition.project} project`,
+			);
+			let status = coveringStatus(true, false);
+			const pressed: unknown[] = [];
+			let inject: (frame: object) => void = () => {
+				throw new Error('the page has no socket yet');
+			};
+			await page.routeWebSocket(isBackendSocket, (ws) => {
+				const server = ws.connectToServer();
+				inject = (frame) => ws.send(JSON.stringify(frame));
+				ws.onMessage((message) => {
+					if (typeof message !== 'string') return server.send(message);
+					const frame = JSON.parse(message) as { id?: unknown; path?: string[]; input?: unknown };
+					if (frame.path?.join('.') !== 'streaming.switchInput') return server.send(message);
+					pressed.push(frame.input);
+					inject({ id: frame.id, result: { success: true, active_input: 'video1', gap_ms: 12 } });
+				});
+				server.onMessage((message) => {
+					if (typeof message !== 'string') return ws.send(message);
+					const frame = JSON.parse(message) as { status?: object };
+					if ('devices' in frame || 'sources' in frame) return;
+					if (frame.status) Object.assign(frame.status, status);
+					ws.send(JSON.stringify(frame));
+				});
+			});
+
+			await page.setViewportSize(condition.viewport);
+			await page.goto('/');
+			await setLocale(page, condition.locale);
+			await page.reload();
+			await ensureAuthenticated(page);
+			await navigateTo(page, 'live');
+			inject(layoutPicks('video0', 'video1'));
+			inject({
+				sources: {
+					hardware: 'rk3588',
+					sources: [
+						{ ...waitingCamera('video0', 'DJI Osmo Pocket 3'), lost: true, available: false },
+						waitingCamera('video1', 'Elgato Cam Link 4K'),
+					],
+				},
+			});
+			inject({ status });
+
+			const row = page.locator('[data-source-switch-row="video1"]');
+			const button = row.getByRole('button', {
+				name: `${condition.label} \u2013 Elgato Cam Link 4K`,
+				exact: true,
+			});
+			const picture = async (state: string) => {
+				await row.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+				await page.screenshot({ path: path.join(SWAP_DIR, `${state}-${condition.name}.png`) });
+			};
+			await expect(row).toBeVisible({ timeout: 20_000 });
+			await expect(page.getByTestId('composition-suspended-banner')).toBeVisible();
+			await picture('checking');
+			// The device does not know yet which camera it is.
+			await expect(button).toHaveAttribute('aria-disabled', 'true');
+			await expect(button).toHaveAccessibleDescription(condition.checking);
+			const place = await button.boundingBox();
+			await button.focus();
+			await page.keyboard.press('Enter');
+			expect(pressed).toEqual([]);
+
+			status = coveringStatus(true);
+			inject({ status });
+			await expect(button).not.toHaveAttribute('aria-disabled', 'true');
+			await expect(button).toHaveCSS('opacity', '1');
+			await expect(button).toBeFocused();
+			expect(await button.boundingBox(), 'nothing moves').toEqual(place);
+			await picture('waiting');
+			await expect(row.getByTestId('source-selected-video1')).toBeVisible();
+			const overlaps = await row.evaluate((element) => {
+				const frame = element.getBoundingClientRect();
+				const parts = [...element.querySelectorAll('[title], [data-source-kind], [data-testid], button')]
+					.filter((part) => part.querySelector('[data-testid], button') === null)
+					.map((part) => ({ text: part.textContent?.trim(), box: part.getBoundingClientRect() }));
+				const apart = (a: DOMRect, b: DOMRect) =>
+					a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+				return parts.flatMap(({ text, box }, index) => [
+					...(box.left < frame.left - 0.5 || box.right > frame.right + 0.5 ? [`${text} leaves the row`] : []),
+					...parts.slice(index + 1).flatMap((other) => (apart(box, other.box) ? [] : [`${text} covers ${other.text}`])),
+				]);
+			});
+			expect(overlaps, 'every part of the row stands on its own').toEqual([]);
+			const nameWidth = () => row.locator('[title]').evaluate((name) => name.getBoundingClientRect().width);
+			expect(await nameWidth(), 'the camera name can be read').toBeGreaterThan(64);
+			expect(await runAxe(page, { include: ['[data-testid="live-source-switch"]'] })).toEqual([]);
+
+			await button.focus();
+			await expect(button).toBeFocused();
+			await page.keyboard.press('Enter');
+			await expect.poll(() => pressed).toEqual([{ input_id: 'video1' }]);
+			status = coveringStatus(false);
+			inject(layoutPicks('video1', 'video0'));
+			inject({ status });
+			await expect(row.getByTestId('source-selected-video1')).toBeVisible();
+			await expect(button).toHaveCount(0);
+			await expect(page.getByTestId('composition-suspended-banner')).toHaveCount(0);
+			expect(await nameWidth(), 'and after the swap').toBeGreaterThan(64);
+			await picture('swapped');
+		},
+	);
 }
