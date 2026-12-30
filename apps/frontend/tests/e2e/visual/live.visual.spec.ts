@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import type { Locator } from '@playwright/test';
+
 import { expect, test } from '../fixtures/index.js';
 import { runAxe } from '../helpers/axe.js';
 import { isBackendSocket } from '../helpers/backend-socket.js';
-import { ensureAuthenticated, navigateTo, setLocale } from '../helpers/index.js';
+import { ensureAuthenticated, navigateTo, setLocale, setTheme } from '../helpers/index.js';
 import { probeContainment } from '../helpers/modem-containment.js';
 import { LivePage } from '../pages/live.js';
 
@@ -408,6 +410,21 @@ const coveringStatus = (waits: boolean, isKnown = true) => ({
 	},
 });
 
+/** The parts of a camera's row that cover each other or leave the row. */
+const overlapsIn = (row: Locator) =>
+	row.evaluate((element) => {
+		const frame = element.getBoundingClientRect();
+		const parts = [...element.querySelectorAll('[title], [data-source-kind], [data-testid], button')]
+			.filter((part) => part.querySelector('[data-testid], button') === null)
+			.map((part) => ({ text: part.textContent?.trim(), box: part.getBoundingClientRect() }));
+		const apart = (a: DOMRect, b: DOMRect) =>
+			a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+		return parts.flatMap(({ text, box }, index) => [
+			...(box.left < frame.left - 0.5 || box.right > frame.right + 0.5 ? [`${text} leaves the row`] : []),
+			...parts.slice(index + 1).flatMap((other) => (apart(box, other.box) ? [] : [`${text} covers ${other.text}`])),
+		]);
+	});
+
 for (const condition of [
 	{ name: 'desktop', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'en', label: 'Switch', checking: 'Checking…' },
 	{ name: 'desktop-es', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'es', label: 'Cambiar', checking: 'Comprobando…' },
@@ -492,19 +509,7 @@ for (const condition of [
 			expect(await button.boundingBox(), 'nothing moves').toEqual(place);
 			await picture('waiting');
 			await expect(row.getByTestId('source-selected-video1')).toBeVisible();
-			const overlaps = await row.evaluate((element) => {
-				const frame = element.getBoundingClientRect();
-				const parts = [...element.querySelectorAll('[title], [data-source-kind], [data-testid], button')]
-					.filter((part) => part.querySelector('[data-testid], button') === null)
-					.map((part) => ({ text: part.textContent?.trim(), box: part.getBoundingClientRect() }));
-				const apart = (a: DOMRect, b: DOMRect) =>
-					a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
-				return parts.flatMap(({ text, box }, index) => [
-					...(box.left < frame.left - 0.5 || box.right > frame.right + 0.5 ? [`${text} leaves the row`] : []),
-					...parts.slice(index + 1).flatMap((other) => (apart(box, other.box) ? [] : [`${text} covers ${other.text}`])),
-				]);
-			});
-			expect(overlaps, 'every part of the row stands on its own').toEqual([]);
+			expect(await overlapsIn(row), 'every part of the row stands on its own').toEqual([]);
 			const nameWidth = () => row.locator('[title]').evaluate((name) => name.getBoundingClientRect().width);
 			expect(await nameWidth(), 'the camera name can be read').toBeGreaterThan(64);
 			expect(await runAxe(page, { include: ['[data-testid="live-source-switch"]'] })).toEqual([]);
@@ -523,4 +528,105 @@ for (const condition of [
 			await picture('swapped');
 		},
 	);
+}
+
+/** Switch source on a phone, with the longest names and labels that cameras have. */
+const PHONE_CAMERAS = [
+	{ id: 'video1', displayName: 'Elgato Cam Link 4K', kind: 'uvc_h264', size: [1920, 1080, 30] },
+	{ id: 'video2', displayName: 'RØDE HDMI to USB-C: RØDE HDMI', kind: 'uvc_h264', size: [3840, 2160, 59.94] },
+	{ id: 'video3', displayName: 'DJI Osmo Pocket 3', kind: 'mjpeg', size: [3840, 2160, 59.94] },
+	{ id: 'video4', displayName: 'HDMI', kind: 'hdmi', size: [1280, 720, 60] },
+] as const;
+
+for (const { locale, label } of [
+	{ locale: 'en', label: 'Switch' },
+	{ locale: 'es', label: 'Cambiar' },
+]) {
+	for (const theme of ['light', 'dark'] as const) {
+		test(
+			`@visual a camera that is not on air keeps its name on a phone (${locale}, ${theme})`,
+			{ tag: ['@visual', '@mobile-only'] },
+			async ({ page }) => {
+				let inject: (frame: object) => void = () => {
+					throw new Error('the page has no socket yet');
+				};
+				const status = {
+					is_streaming: true,
+					stream_lifecycle: 'streaming',
+					active_encode: {
+						active_input: 'video1',
+						resolution: '1920x1080',
+						framerate: 30,
+						codec: 'h265',
+						switch_targets: PHONE_CAMERAS.map(({ id, size: [source_width, source_height, source_framerate] }) => ({
+							input_id: id,
+							kind: 'capture',
+							source_width,
+							source_height,
+							source_framerate,
+						})),
+					},
+				};
+				await page.routeWebSocket(isBackendSocket, (ws) => {
+					const server = ws.connectToServer();
+					inject = (frame) => ws.send(JSON.stringify(frame));
+					server.onMessage((message) => {
+						if (typeof message !== 'string') return ws.send(message);
+						const frame = JSON.parse(message) as { status?: object };
+						if ('devices' in frame || 'sources' in frame) return;
+						if (frame.status) Object.assign(frame.status, status);
+						ws.send(JSON.stringify(frame));
+					});
+				});
+				await page.setViewportSize({ width: 375, height: 812 });
+				await page.goto('/');
+				await setLocale(page, locale);
+				await setTheme(page, theme);
+				await page.reload();
+				await ensureAuthenticated(page);
+				await navigateTo(page, 'live');
+				inject({
+					sources: {
+						hardware: 'rk3588',
+						sources: PHONE_CAMERAS.map(({ id, displayName, kind }) => ({ ...waitingCamera(id, displayName), kind })),
+					},
+				});
+				inject({ status });
+
+				const card = page.getByTestId('live-source-switch');
+				const rowOf = (id: string) => card.locator(`[data-source-switch-row="${id}"]`);
+				await expect(rowOf('video4').getByRole('button', { name: `${label} \u2013 HDMI`, exact: true })).toBeVisible({
+					timeout: 20_000,
+				});
+				await card.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+				await page.screenshot({ path: path.join(SWAP_DIR, `names-${locale}-${theme}.png`) });
+
+				const names = await Promise.all(
+					PHONE_CAMERAS.slice(1).map(({ id }) =>
+						rowOf(id)
+							.locator('[title]')
+							.evaluate((name) => ({ shown: name.clientWidth, whole: name.scrollWidth })),
+					),
+				);
+				const [longest, long, short] = names;
+				// Room for some 17 letters: "RØDE HDMI to USB-C".
+				expect(longest.shown, 'the longest name can be told').toBeGreaterThan(120);
+				expect(long.shown, 'a usual name is whole').toBe(long.whole);
+				expect(short.shown, 'and a short one').toBe(short.whole);
+				for (const { id } of PHONE_CAMERAS)
+					expect(await overlapsIn(rowOf(id)), `every part of ${id} stands on its own`).toEqual([]);
+				// The kind and the mode go below the name together.
+				const middles = await rowOf('video4')
+					.locator('[data-source-kind], [data-testid]')
+					.evaluateAll((parts) =>
+						parts.map((part) => {
+							const { top, bottom } = part.getBoundingClientRect();
+							return Math.round((top + bottom) / 2);
+						}),
+					);
+				expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(1);
+				expect(await runAxe(page, { include: ['[data-testid="live-source-switch"]'] })).toEqual([]);
+			},
+		);
+	}
 }
