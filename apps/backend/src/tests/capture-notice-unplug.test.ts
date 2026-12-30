@@ -72,6 +72,7 @@ function status(live: readonly CaptureDevice[], lost: CaptureDevice[] = []) {
 			failover_rate_policy: "retime",
 		}),
 		true,
+		live[0]?.input_id,
 	);
 }
 
@@ -458,7 +459,8 @@ describe("a camera the operator chose is away when CeraUI restarts during the st
 		noteCaptureStatus(undefined, false);
 		resetEngineDeviceCache();
 		status([BRIO], [POCKET]);
-		expect([...shown]).toEqual([]);
+		// Until then the notice names nobody.
+		expect([...shown.keys()]).toEqual(["capture-input-lost:unnamed"]);
 		applyObservedEngineDevices([EMPTY_HDMI, BRIO]);
 		status([BRIO], [POCKET]);
 		expect([...shown.values()]).toEqual([

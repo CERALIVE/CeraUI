@@ -293,10 +293,12 @@ const pickedSource = $derived(
 	findSourceById(config?.source, sources?.sources) ??
 		findSourceById(config?.selected_video_input, sources?.sources),
 );
+// Without a row for the picked camera, the ids the backend compares are all there is.
 const isPickOnAir = $derived(
 	activeEncode?.active_input !== undefined &&
-		pickedSource !== undefined &&
-		pickedSource.id === liveSource.runningSource?.id,
+		(pickedSource
+			? pickedSource.id === liveSource.runningSource?.id
+			: [config?.source, config?.selected_video_input].includes(activeEncode.active_input)),
 );
 
 // Capture failover bands, derived from the engine's own capture block. Standby

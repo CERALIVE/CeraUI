@@ -412,6 +412,50 @@ describe("LiveCockpit — suspension bands", () => {
 		}
 	});
 
+	it.each([
+		["has no rows yet", { source: "cam0" }, [], []],
+		[
+			"lacks the camera, which was chosen as an input",
+			{ source: "hdmi", selected_video_input: "cam0" },
+			[capture("cam1")],
+			[],
+		],
+		// Its number has changed, and nothing says which camera that is.
+		[
+			"cannot tell which camera is on air",
+			{ source: "cam9" },
+			[capture("cam1")],
+			["passthrough-suspended-banner"],
+		],
+	])(
+		"decides without a name for the camera on air when the list %s",
+		async (_, config, listed, bands) => {
+			const props = (sources: unknown[]) =>
+				baseProps({
+					config,
+					sources: { hardware: [], sources },
+					activeEncode: activeEncode(
+						"cam0",
+						captureBlock({
+							suspension: {
+								kind: "passthrough_source_absent",
+								since_ms: 1,
+								resume_attempts: 0,
+							},
+						}),
+					),
+				});
+			const { queryByTestId, rerender } = render(LiveCockpit, props(listed));
+			await tick();
+			const shown = () =>
+				CAPTURE_BANNERS.filter((banner) => queryByTestId(banner) !== null);
+			expect(shown()).toEqual(bands);
+			const replugged = { ...capture("cam0"), previousIds: ["cam9"] };
+			await rerender(props([replugged, capture("cam1")]));
+			expect(shown()).toEqual([]);
+		},
+	);
+
 	it("names the backup camera's mode on the rate-adapted band", async () => {
 		const { getByTestId } = render(
 			LiveCockpit,
