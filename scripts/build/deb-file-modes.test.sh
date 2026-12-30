@@ -68,8 +68,9 @@ for mask in 077 022; do
       local outfile="${!#}"
       printf '#!/bin/sh\nexit 0\n' > "${outfile#--outfile=}"
     }
+    printf 'Staging Debian package with umask %s\n' "$mask"
     # shellcheck source=/dev/null
-    source "$work/stage.sh" > "$work/$mask-fpm.log" 2>&1
+    source "$work/stage.sh"
     deb=dist/debian/ceralive-device-modes_0.0.0-test_arm64.deb
     depends="$(dpkg-deb --field "$deb" Depends)"
     printf 'Depends: %s\n' "$depends"

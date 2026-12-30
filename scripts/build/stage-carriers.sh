@@ -10,6 +10,9 @@ if [[ ! -f "$source_dir/v1.json" || ! -f "$source_dir/THIRD_PARTY_NOTICES.txt" ]
     echo 'Missing regular carrier payload' >&2
     exit 1
 fi
+# Unlike GNU install, uutils install -D applies the umask to new parent
+# directories. Both builders need 0755 directories before verification.
+umask 022
 install -Dm0644 -T "$source_dir/v1.json" "$stage/usr/share/ceralive/carriers/v1.json"
 install -Dm0644 -T "$source_dir/THIRD_PARTY_NOTICES.txt" \
     "$stage/usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt"

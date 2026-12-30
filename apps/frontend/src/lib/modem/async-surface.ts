@@ -190,8 +190,7 @@ export const MODEM_ASYNC_SURFACES = {
 		bound: "read-bound",
 		boundMs: MODEM_READ_BOUND_MS,
 		terminal: ["loaded", "empty", "failed", "timed-out"],
-		// The catalog ships with the app, so an answer cannot age while it is open.
-		staleAfterMs: undefined,
+		staleAfterMs: MODEM_READING_STALE_AFTER_MS,
 	},
 	scan: {
 		what: "the operator-initiated network scan",
