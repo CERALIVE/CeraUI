@@ -107,6 +107,26 @@ function exactResolutionRung(
 	return RESOLUTION_ENGINE_DIMS[rung].endsWith(`x${height}`) ? rung : undefined;
 }
 
+/** The capture report, once it agrees with the camera the engine names on air. */
+export function settledCapture(
+	encode: ActiveEncode | null | undefined,
+): CaptureStatus | undefined {
+	const capture = encode?.capture;
+	const active = encode?.active_input ?? capture?.active_source?.input_id;
+	if (
+		!active ||
+		!capture ||
+		capture.transition ||
+		(capture.state !== "normal" && capture.state !== "degraded") ||
+		capture.suspension?.kind === "passthrough_source_absent" ||
+		(capture.active_source && capture.active_source.input_id !== active) ||
+		!capture.live_inputs.includes(active) ||
+		capture.degraded_inputs.some((leg) => leg.input_id === active)
+	)
+		return undefined;
+	return capture;
+}
+
 export function deriveMatchAction(
 	capture: CaptureStatus | undefined,
 ): MatchAction | undefined {

@@ -997,6 +997,86 @@ it("cannot submit a draft from before a successful Switch on retained status", a
 	expect(save().disabled).toBe(true);
 });
 
+const encoderButton = () => screen.queryByTestId("open-encoder-dialog");
+/** The device does this with every cut, before it reports the camera on air again. */
+const withdraw = () =>
+	ingest("status", { active_encode: null, program_session: null });
+
+it.each(
+	(
+		["stays open", "closes before the answer", "closes after it"] as const
+	).flatMap((page) =>
+		(["was seen", "was never seen"] as const).map(
+			(target) => [page, target] as const,
+		),
+	),
+)(
+	"offers the encoder after another browser cut back (Live %s, the Switch target %s)",
+	async (page, target) => {
+		using told = results();
+		const { first, next, reply } = beginSwitch();
+		await fireEvent.click(next);
+		if (page === "closes before the answer") cleanup();
+		reply.resolve({ success: true, active_input: backup.id });
+		await waitFor(() => expect(told.shown()).toHaveLength(1));
+		if (page === "closes after it") cleanup();
+		withdraw();
+		if (target === "was seen") {
+			live(cover());
+			withdraw();
+		}
+		live(first);
+		if (page !== "stays open") render(LiveView);
+		await openEncoder();
+		expect(screen.getByTestId("encoder-active-source").dataset.sourceId).toBe(
+			sony.id,
+		);
+	},
+);
+
+it("takes the withdrawal that came before the answer as the one of its own cut", async () => {
+	const { first, next, reply } = beginSwitch();
+	await fireEvent.click(next);
+	withdraw();
+	reply.resolve({ success: true, active_input: backup.id });
+	await waitFor(() => expect(next.matches(":disabled")).toBe(false));
+	expect(encoderButton()).toBeNull();
+	live(first);
+	expect(encoderButton()).not.toBeNull();
+});
+
+it("does not take a stale report of the old camera as proof while Live is closed", async () => {
+	const { first, next, reply } = beginSwitch();
+	await fireEvent.click(next);
+	reply.resolve({ success: true, active_input: backup.id });
+	await waitFor(() => expect(next.matches(":disabled")).toBe(false));
+	cleanup();
+	live(first);
+	// Another report, but the device never withdrew the old picture before it.
+	live({ ...first, framerate: 30 });
+	render(LiveView);
+	expect(encoderButton()).toBeNull();
+	live(cover());
+	expect(encoderButton()).not.toBeNull();
+});
+
+it("stops waiting for the Switch target after 95 seconds", async () => {
+	const { first, next, reply } = beginSwitch();
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		await fireEvent.click(next);
+		reply.resolve({ success: true, active_input: backup.id });
+		await vi.advanceTimersByTimeAsync(0);
+		live(first);
+		await vi.advanceTimersByTimeAsync(94_999);
+		expect(encoderButton()).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(encoderButton()).not.toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 async function openMatch() {
 	ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
 	live(cover());
@@ -1304,10 +1384,11 @@ it.each(
 	},
 );
 
-it.each([
+const streamEnds = [
 	[
 		"a Stop",
 		() => ingest("status", { is_streaming: false, stream_lifecycle: "idle" }),
+		crypto.randomUUID(),
 	],
 	[
 		"a lost connection",
@@ -1319,16 +1400,35 @@ it.each([
 			ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
 			ingest("capabilities", capabilities);
 		},
+		// The same stream can still run.
+		temporary.temporary_output_for,
 	],
-	["a new stream", () => {}],
-])(
+	["a new stream", () => {}, crypto.randomUUID()],
+] as const;
+
+it.each(streamEnds)(
+	"does not carry an unconfirmed Switch over %s",
+	async (_, end, program) => {
+		const { first, next, reply } = beginSwitch();
+		await fireEvent.click(next);
+		reply.resolve({ success: true, active_input: backup.id });
+		await waitFor(() => expect(next.matches(":disabled")).toBe(false));
+		cleanup();
+		end();
+		live(first, program);
+		render(LiveView);
+		expect(encoderButton()).not.toBeNull();
+	},
+);
+
+it.each(streamEnds)(
 	"frees the next change after %s and drops the old answer",
-	async (_, end) => {
+	async (_, end, program) => {
 		using told = results();
 		const reply = await sendMatch();
 		await expectMatchHeld();
 		end();
-		live(cover(), crypto.randomUUID());
+		live(cover(), program);
 		expectNotHeld();
 		await answer(reply, "refused");
 		expect(told.shown()).toEqual([]);

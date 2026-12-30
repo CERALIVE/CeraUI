@@ -93,6 +93,14 @@ camera, even if another camera offers the requested mode. Scale or retime
 the program, not the camera input. Use fresh `active_encode` values for the
 live edit. Changing just one value keeps the other running value.
 
+After a Switch is answered, Encoder Settings, Match and the Switch that swaps a
+waiting layout stay hidden until the device shows what is on air since
+(`awaitCut` in `live-change.svelte.ts`). It withdraws `active_encode` with every
+cut, so any proven camera after that ends the wait, also the old one after
+another browser cut back. An old camera that was never withdrawn is a stale
+report, not proof. A Stop, a lost link, a new stream and 95 seconds end it too.
+A wait like this must not depend on a mounted page: navigation unmounts Live.
+
 Before dispatch, a live output refusal returns `configChange.result: rejected`
 with a reason and no attempt ID. Missing program, camera, format, output or
 capability evidence is not a hardware verdict. A mode the device cannot do
