@@ -152,6 +152,8 @@ export type UsbTreeNode = {
 export type UsbTreeStatus = "ok" | "unavailable";
 
 export type UsbTree = {
+	/** Local kernel event counter around the device reads, not a wall clock. */
+	readonly uevent?: Readonly<{ start: number; end: number }>;
 	/** Listed paths that failed to resolve are not evidence of removal. */
 	readonly unread?: ReadonlySet<string>;
 	/** Vacant root ports are label evidence, not connections. */
@@ -201,6 +203,16 @@ async function detectProfile(root: string, profiles: readonly BoardProfile[]) {
 	return profiles.find((profile) => profile.compatible === compatible);
 }
 
+async function ueventSequence(root: string) {
+	const raw = await readMaybe(
+		join(root, "sys/kernel/uevent_seqnum"),
+		defaultReadText,
+	);
+	if (!raw || !/^\d+$/.test(raw)) return;
+	const value = Number(raw);
+	return Number.isSafeInteger(value) ? value : undefined;
+}
+
 export async function readUsbTree(
 	options: ReadUsbTreeOptions,
 ): Promise<UsbTree> {
@@ -214,6 +226,7 @@ export async function readUsbTree(
 	options.onProfile?.(profile);
 	const board = profile?.title ?? null;
 	const devicesDir = join(root, "sys/bus/usb/devices");
+	const start = await ueventSequence(root);
 	let names: string[];
 	try {
 		names = await readdir(devicesDir);
@@ -231,6 +244,7 @@ export async function readUsbTree(
 		else unread.add(name);
 	}
 
+	const end = await ueventSequence(root);
 	const byName = new Map(drafts.map((draft) => [draft.kernelName, draft]));
 	const withSpeed = drafts.map((draft) => ({
 		draft,
@@ -379,7 +393,16 @@ export async function readUsbTree(
 			endpoint: nodeKey(end.root.identity, speed, end.port),
 		});
 	}
-	return { board, status: "ok", roots, eventPorts, unread };
+	return {
+		board,
+		status: "ok",
+		roots,
+		eventPorts,
+		unread,
+		...(start !== undefined && end !== undefined && end >= start
+			? { uevent: { start, end } }
+			: {}),
+	};
 }
 
 type Draft = {

@@ -292,9 +292,12 @@ udev child feeds a synchronous observer after modem handling. It records each co
 as events arrive, using the controller, kernel path, bus and device number
 and USB vendor and product IDs. The live indicator turns off when the child
 exits. Buffered events can still match scan results until stdout drains.
-After restart, a new plug cannot match a visit first observed by an earlier
-walk, even when the kernel reuses the device number. A late unplug can
-still confirm the previous departure until that new plug arrives.
+The reader samples `/sys/kernel/uevent_seqnum` before listing devices and
+again after reading them. A delayed add can match a device seen during that
+interval, even across a monitor restart. A device can also appear before the
+kernel numbers its add. An add alone never records an unplug.
+If the counter is unavailable, an open connection remains eligible for a match.
+The sequence numbers stay local.
 The first walk seeds existing devices silently.
 Later walks repair missed changes. Only a connection known at the start of a
 walk can be closed by it. A listed but unreadable path or a changed `devnum`

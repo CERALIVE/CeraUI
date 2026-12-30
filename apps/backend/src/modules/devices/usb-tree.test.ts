@@ -2842,6 +2842,24 @@ describe("stable USB paths", () => {
 			],
 		);
 	});
+	it("bounds the USB read with the kernel event counter and keeps those numbers local", async () => {
+		let counter = "";
+		const snap = await withTree(
+			[{ ...identity, controller, name: "1-4", speed: "480" }],
+			"detect",
+			async (root) => {
+				counter = join(root, "sys/kernel/uevent_seqnum");
+				await mkdir(join(root, "sys/kernel"), { recursive: true });
+				await writeFile(counter, "41\n");
+			},
+			async (path) => {
+				if (path.endsWith("/devnum")) await writeFile(counter, "43\n");
+				return readFile(path, "utf8");
+			},
+		);
+		expect(snap.uevent).toEqual({ start: 41, end: 43 });
+		expect(projectUsbDevices(snap)).not.toHaveProperty("uevent");
+	});
 	it("keeps unsided ROCK internals built in when usb2 has no speed", async () => {
 		const devices = rockNormalTree().filter(
 			(device) =>

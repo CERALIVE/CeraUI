@@ -86,10 +86,13 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 		let held: (() => void) | undefined;
 		const expected = { add: 0, remove: 0 };
 
+		let kernel = 0;
 		const start = () => {
+			const begin = kernel;
 			const mark = log.sequence;
 			const snap = tree(...active.values());
-			return () => log.reconcile(snap, mark);
+			return () =>
+				log.reconcile({ ...snap, uevent: { start: begin, end: kernel } }, mark);
 		};
 		start()();
 		const deliver = (name: string) => {
@@ -128,6 +131,7 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 			else active.set(name, n);
 			if (name !== "2-7") expected[action]++;
 			const q = waiting.get(name) ?? [];
+			kernel = i;
 			q.push(event(n, action, i));
 			waiting.set(name, q);
 			if (roll < 7) deliver(name);
@@ -142,6 +146,7 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 			log.retireMatches();
 			log.live = true;
 			const stale = start();
+			kernel = 721;
 			active.delete(camera.kernelName);
 			expected.remove++;
 			if (pick(2)) {
@@ -159,23 +164,27 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 			// identity field for a second visit with both live events observed.
 			log.live = false;
 			log.retireMatches();
+			kernel = 799;
 			const n = unit("4-6", 2 + pick(3));
 			active.set(n.kernelName, n);
 			expected.add++;
 			start()();
 			const departure = pick(3);
+			kernel = 800;
 			active.delete(n.kernelName);
 			expected.remove++;
 			if (departure === 0) start()();
 			log.live = true;
 			start()();
 			if (departure === 2) log.edge(event(n, "remove", 800));
+			kernel = 801;
 			active.set(n.kernelName, n);
 			expected.add++;
 			if (pick(2)) start()();
 			const add = event(n, "add", 801);
 			const late = pick(2);
 			if (!late) log.edge(add);
+			kernel = 802;
 			active.delete(n.kernelName);
 			expected.remove++;
 			if (pick(2)) start()();
@@ -536,14 +545,17 @@ for (const phase of [
 		h.live = false;
 		h.retireMatches();
 		const mark = h.sequence;
-		if (phase === "restart walk still running") scan(h, n);
+		const first = { ...tree(n), uevent: { start: 38, end: 40 } };
+		if (phase === "restart walk still running") h.reconcile(first, mark);
 		h.live = true;
 		if (phase === "outage walk still running") {
-			h.reconcile(tree(n), mark);
+			h.reconcile(first, mark);
 			scan(h);
 		}
 		const restart = h.sequence;
 		h.edge(event(n, "add", 42));
+		if (phase === "restart walk still running")
+			expect(h.snapshot().rows.some((r) => r.reason === "remove")).toBe(false);
 		h.edge(event(n, "remove", 43));
 		h.reconcile(tree(), restart);
 		scan(h);
@@ -553,3 +565,126 @@ for (const phase of [
 		]);
 	});
 }
+
+// Keep the physical order within each stream. The USB device list is read
+// somewhere between the kernel sequence samples, not at walk creation.
+function* interleave(
+	a: readonly string[],
+	b: readonly string[],
+): Generator<string[]> {
+	if (!a.length || !b.length) {
+		yield [...a, ...b];
+		return;
+	}
+	for (const rest of interleave(a.slice(1), b)) yield [a[0] ?? "", ...rest];
+	for (const rest of interleave(a, b.slice(1))) yield [b[0] ?? "", ...rest];
+}
+
+it("counts one continuous attachment at every scan placement around exit, restart and delayed delivery", () => {
+	let schedules = 0;
+	for (const timeline of interleave(
+		["exit", "drain", "restart"],
+		["connect", "deliver"],
+	)) {
+		const at = (step: string) => timeline.indexOf(step);
+		// No child can receive new events while down. Only the old child's
+		// pre-exit events can still be delivered from its pipe before drain.
+		if (
+			at("deliver") < at("restart") &&
+			(at("deliver") > at("drain") || at("connect") > at("exit"))
+		)
+			continue;
+		for (const steps of interleave(timeline, ["begin", "read", "finish"])) {
+			++schedules;
+			const h = new UsbHistory();
+			h.live = true;
+			scan(h);
+			const camera = unit("1-4", 2);
+			let start = 0,
+				mark = 0,
+				seq = 41;
+			let snapshot = tree();
+			for (const step of steps) {
+				switch (step) {
+					case "exit":
+						h.live = false;
+						break;
+					case "drain":
+						h.retireMatches();
+						break;
+					case "restart":
+						h.live = true;
+						break;
+					case "connect":
+						seq = 42;
+						break;
+					case "deliver":
+						h.edge(event(camera, "add", 42));
+						break;
+					case "begin":
+						start = seq;
+						mark = h.sequence;
+						break;
+					case "read":
+						snapshot = seq === 42 ? tree(camera) : tree();
+						break;
+					case "finish":
+						h.reconcile({ ...snapshot, uevent: { start, end: seq } }, mark);
+						break;
+				}
+				if (
+					step === "deliver" ||
+					(step === "finish" &&
+						steps.indexOf("deliver") < steps.indexOf("finish"))
+				)
+					expect(h.snapshot().rows, steps.join(" ")).toMatchObject([
+						{ reason: "add", count: 1 },
+					]);
+			}
+			scan(h, camera);
+			expect(h.snapshot().rows, steps.join(" ")).toMatchObject([
+				{ reason: "add", count: 1, kind: "capture", speeds: [480] },
+			]);
+		}
+	}
+	expect(schedules).toBe(336);
+});
+
+it("a removal emitted before the walk cannot own a later sample with the same number", () => {
+	const h = new UsbHistory(),
+		n = unit("1-4", 2);
+	scan(h, n);
+	const mark = h.sequence;
+	h.edge(event(n, "remove", 41));
+	h.reconcile(
+		{ ...tree({ ...n, speedMbps: 12 }), uevent: { start: 41, end: 42 } },
+		mark,
+	);
+	expect(h.snapshot().rows).toMatchObject([
+		{ reason: "add", count: 1, speeds: [12] },
+		{ reason: "remove", count: 1, speeds: [480] },
+	]);
+	h.edge(event(n, "add", 42));
+	expect(h.snapshot().rows.map((r) => r.count)).toEqual([1, 1]);
+});
+
+it("does not split a continuously visible device when sysfs precedes allocation of its add sequence", () => {
+	const h = new UsbHistory();
+	h.live = true;
+	scan(h);
+	h.live = false;
+	h.retireMatches();
+	const mark = h.sequence;
+	h.live = true;
+	const camera = unit("1-4", 2);
+	h.reconcile({ ...tree(camera), uevent: { start: 41, end: 41 } }, mark);
+	h.edge(event(camera, "add", 42));
+	h.reconcile({ ...tree(camera), uevent: { start: 42, end: 42 } }, h.sequence);
+	expect(h.snapshot().rows).toMatchObject([{ reason: "add", count: 1 }]);
+	h.edge(event(camera, "remove", 43));
+	scan(h);
+	expect(h.snapshot().rows.map((r) => [r.reason, r.count])).toEqual([
+		["remove", 1],
+		["add", 1],
+	]);
+});

@@ -570,3 +570,35 @@ it("publishes fresh counts and times for a short live visit after a scan-only ou
 		clock.mockRestore();
 	}
 });
+
+it("does not report a dropout when an outage walk sees a post-restart camera before its add", async () => {
+	const { reader, tick } = monitor(async () => snapshot());
+	await drain();
+	monitorApi.observeUsb(true);
+	await drain();
+	monitorApi.observeUsb(false);
+	monitorApi.observeUsb("drained");
+	const held = Promise.withResolvers<usb.UsbTree>();
+	const occupied = snapshot(device("capture"));
+	reader
+		.mockReturnValueOnce(held.promise)
+		.mockResolvedValue({ ...occupied, uevent: { start: 43, end: 44 } });
+	tick();
+	monitorApi.observeUsb(true);
+	held.resolve({ ...occupied, uevent: { start: 40, end: 43 } });
+	await drain();
+	const before = history();
+	expect(before.rows).toMatchObject([
+		{ reason: "add", kind: "capture", count: 1, speeds: [480] },
+	]);
+	monitorApi.observeUsb({
+		...identity,
+		devpath: "/devices/platform/fc400000.usb/usb1/1-1",
+		interfaces: ":0e0100:",
+		action: "add",
+		seqnum: 42,
+	});
+	expect(history()).toEqual(before);
+	await drain();
+	expect(history()).toEqual(before);
+});

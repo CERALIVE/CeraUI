@@ -19,6 +19,7 @@ type Visit = Place & {
 	kind: Row["kind"];
 	speed: number | null;
 	opened: number;
+	seenThrough?: number;
 	add?: Stamp;
 	remove?: Stamp;
 	addSeq?: number;
@@ -151,22 +152,21 @@ export class UsbHistory {
 		// Per-path delivery is FIFO. A walk may have seen multiple uses of the same number.
 		let v: Visit;
 		if (e.action === "add") {
-			// For this path the new add follows every prior removal. Retire
-			// older matches now, not on restart: a delayed removal alone can
-			// still confirm the departure recorded by the first restart walk.
+			// A device can appear in sysfs just before its add gets SEQNUM.
+			// Keep a current, open observation eligible. For older visits use
+			// the kernel window, not when the monitor delivered the event.
 			for (const prior of same) {
-				if (prior.opened >= this.#listeningSince) break;
-				if (
-					e.seqnum !== undefined &&
-					prior.addSeq !== undefined &&
-					e.seqnum <= prior.addSeq
-				)
-					return;
-				prior.remove ??= this.#stamp();
+				if (prior.removed) continue;
+				if (!prior.remove && prior.opened >= this.#listeningSince) break;
+				const afterScan =
+					e.seqnum !== undefined && prior.seenThrough !== undefined
+						? e.seqnum > prior.seenThrough
+						: prior.remove && prior.opened < this.#listeningSince;
+				if (!afterScan) break;
 				prior.removed = true;
 			}
 			const last = same.at(-1);
-			if (last?.added && !last.remove) return;
+			if (last?.added && !last.removed && !last.remove) return;
 			v = same.find((r) => !r.added && !r.removed) ?? open();
 			v.added = true;
 			if (e.seqnum !== undefined) v.addSeq = e.seqnum;
@@ -189,7 +189,7 @@ export class UsbHistory {
 		if (tree.status !== "ok") return;
 		this.#ports = new Map(tree.eventPorts);
 		const unread = new Set(tree.unread);
-		const seen = new Set<Visit>();
+		const seen = new Set<string>();
 		const arrivals: Visit[] = [];
 		const visit = (n: UsbTreeNode) => {
 			n.children.forEach(visit);
@@ -216,16 +216,21 @@ export class UsbHistory {
 			let v = same.at(-1);
 			// Number reuse during a walk makes its sample ambiguous. Wait for a clean measurement, never for the events.
 			if (v && same.some((r) => r !== v && r.remove && r.remove.seq > start)) {
-				seen.add(v);
+				seen.add(id);
 				return;
 			}
-			if (!v || (v.remove && v.remove.seq <= start)) {
+			// A removal already emitted before enumeration rules out that
+			// incarnation even when its notification arrived during the walk.
+			const goneBeforeRead =
+				v?.removeSeq !== undefined &&
+				tree.uevent &&
+				v.removeSeq <= tree.uevent.start;
+			if (!v || (v.remove && (v.remove.seq <= start || goneBeforeRead))) {
 				v = this.#open(id, name, { host, port: n.portPath, side });
-				// The walk may have crossed a monitor restart before it completed.
-				v.opened = start;
+				if (tree.uevent) v.seenThrough = tree.uevent.end;
 				if (this.#seeded) arrivals.push(v);
 			}
-			seen.add(v);
+			seen.add(id);
 			if (n.kind !== "other") v.kind = n.kind;
 			v.side ??= side;
 			v.speed ??= n.speedMbps;
@@ -233,7 +238,12 @@ export class UsbHistory {
 		tree.roots.forEach(visit);
 		// An older walk cannot close a connection first learned during that walk.
 		for (const v of this.#visits)
-			if (!v.remove && v.opened <= start && !seen.has(v) && !unread.has(v.name))
+			if (
+				!v.remove &&
+				v.opened <= start &&
+				!seen.has(v.id) &&
+				!unread.has(v.name)
+			)
 				v.remove = this.#stamp();
 		for (const v of arrivals) v.add = this.#stamp();
 		this.#seeded = true;
