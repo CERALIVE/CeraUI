@@ -3226,7 +3226,12 @@ export class CerastreamBackend implements StreamingBackend {
 				if (engineAdvertises("capture-standby")) {
 					void import("./capture-resilience.ts").then(
 						({ noteCaptureStatus }) => {
-							if (current()) noteCaptureStatus(capture, event.state !== "idle");
+							if (current())
+								noteCaptureStatus(
+									capture,
+									event.state !== "idle",
+									event.active_encode?.active_input,
+								);
 						},
 					);
 				}

@@ -373,12 +373,16 @@ describe("LiveCockpit — suspension bands", () => {
 
 	it("names no backup once the picked camera is on air again, before passthrough resumes", async () => {
 		// It can be back under another number, and an empty HDMI input keeps the state degraded.
-		for (const source of ["cam0", "cam0-before-replug"]) {
+		for (const config of [
+			{ source: "cam0" },
+			{ source: "cam0-before-replug" },
+			{ source: "hdmi", selected_video_input: "cam0" },
+		]) {
 			for (const state of ["normal", "degraded"]) {
 				const { queryByTestId, unmount } = render(
 					LiveCockpit,
 					baseProps({
-						config: { source },
+						config,
 						sources: {
 							hardware: [],
 							sources: [

@@ -113,6 +113,19 @@ in (`no_signal`), for the whole stream. So:
   has the missing camera too (`second_camera_left_out`), so the warning is there again after
   a restart of CeraUI, or when an engine failure has restored the stream without it.
 
+The engine reports what it cannot run right now in `capture.suspension`: the layout,
+passthrough or the set rate. That says nothing about the picture, so what viewers see
+decides on the notice here and on the band in Live (`deriveCaptureBands`):
+
+- On standby viewers see black. Only the standby notice stands.
+- With another camera on air, the notice names what waits: the layout, passthrough or
+  the rate.
+- After a passthrough loss the engine first encodes the returned camera, for about three
+  seconds, or until Stop when passthrough fails to resume three times. That camera is the
+  picked one, by `active_encode.active_input`, not a backup, so there is no notice.
+  `capture.active_source` cannot tell, because it is absent when the stream has no set size.
+  Nor can `capture.state`: an empty HDMI input keeps it at `degraded`.
+
 Every notice of this module, including the standby notice and its 10-minute
 reminder, is taken down when the session reaches `idle`
 (`stream-session-production.ts`). That covers Stop, a failed Start and an engine

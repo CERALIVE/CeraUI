@@ -482,6 +482,7 @@ function isLeftOutOnAir(
 export function noteCaptureStatus(
 	capture: CaptureStatus | undefined,
 	streaming: boolean,
+	activeInput = capture?.active_source?.input_id,
 ): void {
 	if (!streaming) {
 		retractAll();
@@ -560,6 +561,8 @@ export function noteCaptureStatus(
 			activeCamera: id === activeId,
 		});
 	}
+	const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
+	const selected = deps.selectedInputs().map(currentId);
 	const lost = new Set<string>();
 	if (capture.state !== "standby" && activeCamera !== undefined) {
 		const raiseLost = (id: string, name: string) => {
@@ -578,8 +581,6 @@ export function noteCaptureStatus(
 				: byNumber;
 			raiseLost(camera.notice, camera.name);
 		};
-		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
-		const selected = deps.selectedInputs().map(currentId);
 		for (const { input_id } of capture.degraded_inputs) {
 			const camera = cameraAt(input_id);
 			if (camera === undefined || input_id === activeId) continue;
@@ -685,7 +686,17 @@ export function noteCaptureStatus(
 		retract("capture-standby-long");
 	}
 
-	const suspension = capture.suspension?.kind;
+	// The engine keeps reporting a suspension while viewers see black. After a passthrough
+	// loss it also does while the picked camera is back on air, encoded until passthrough
+	// resumes. No backup is on air in either case.
+	const isPickOnAir =
+		activeInput !== undefined && selected.includes(currentId(activeInput));
+	const reported = capture.suspension?.kind;
+	const suspension =
+		capture.state === "standby" ||
+		(reported === "passthrough_source_absent" && isPickOnAir)
+			? undefined
+			: reported;
 	const notices = [
 		[
 			"composition_primary_absent",

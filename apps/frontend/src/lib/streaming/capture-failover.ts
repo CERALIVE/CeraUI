@@ -74,25 +74,31 @@ export function isCaptureStandby(
 	return capture?.state === "standby" || activeInput === STANDBY_LEG_ID;
 }
 
+/**
+ * At most one band, for what viewers see now. The engine keeps reporting a suspension
+ * while the program is black. After a passthrough loss it also does while the picked
+ * camera is back on air (`isPickOnAir`), encoded until passthrough resumes. No backup
+ * is on air in either case.
+ */
 export function deriveCaptureBands(
 	capture: CaptureStatus | undefined,
+	isPickOnAir = false,
 ): CaptureBand[] {
 	if (!capture) return [];
-	const bands: CaptureBand[] = [];
-	if (capture.state === "standby") bands.push({ kind: "standby" });
+	if (capture.state === "standby") return [{ kind: "standby" }];
 	const suspended = capture.suspension
 		? SUSPENSION_BANDS[capture.suspension.kind]
 		: undefined;
-	if (suspended === "rate-adapted") {
-		const source = capture.active_source;
-		bands.push({
+	if (suspended === undefined) return [];
+	if (suspended === "passthrough-suspended" && isPickOnAir) return [];
+	if (suspended !== "rate-adapted") return [{ kind: suspended }];
+	const source = capture.active_source;
+	return [
+		{
 			kind: "rate-adapted",
 			mode: formatCaptureMode(source?.width, source?.height, source?.framerate),
-		});
-	} else if (suspended !== undefined) {
-		bands.push({ kind: suspended });
-	}
-	return bands;
+		},
+	];
 }
 
 function exactResolutionRung(

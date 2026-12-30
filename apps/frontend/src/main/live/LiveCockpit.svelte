@@ -61,7 +61,7 @@ import { deriveCaptureBands, type MatchAction } from '$lib/streaming/capture-fai
 import { compositionGeometrySupported, compositionSupported } from '$lib/streaming/compositionSupport';
 import type { EncoderLoadReading } from '$lib/streaming/encoder-load';
 import { deriveLiveSourceState } from '$lib/streaming/live-source-state';
-import type { ActiveSummary } from '$lib/streaming/sourceSummary';
+import { type ActiveSummary, findSourceById } from '$lib/streaming/sourceSummary';
 import type { LinkSignal } from '$lib/types/hud';
 
 import AudioMixer from './AudioMixer.svelte';
@@ -287,6 +287,15 @@ const liveSource = $derived(
 	}),
 );
 const activeSourceLost = $derived(liveSource.sourceLost);
+const pickedSource = $derived(
+	findSourceById(config?.source, sources?.sources) ??
+		findSourceById(config?.selected_video_input, sources?.sources),
+);
+const isPickOnAir = $derived(
+	activeEncode?.active_input !== undefined &&
+		pickedSource !== undefined &&
+		pickedSource.id === liveSource.runningSource?.id,
+);
 
 // Capture failover bands, derived from the engine's own capture block. Standby
 // takes precedence over the source-lost and signal-lost alerts: all three name
@@ -294,7 +303,7 @@ const activeSourceLost = $derived(liveSource.sourceLost);
 // about it. The all-links-down alert stays independent — a dead bond is a
 // different fact from a dead camera.
 const captureBands = $derived(
-	isStreaming && !summaryMode ? deriveCaptureBands(activeEncode?.capture) : [],
+	isStreaming && !summaryMode ? deriveCaptureBands(activeEncode?.capture, isPickOnAir) : [],
 );
 const onStandby = $derived(
 	isStreaming && !summaryMode && (liveSource.standby || captureBands.some((band) => band.kind === 'standby')),
@@ -509,10 +518,9 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 			     switch while streaming (SourceSection's streaming branch never mounts
 			     here). Self-gates: renders nothing unless the running source is capture
 			     AND ≥2 capture sources exist — plus `sourceLost`, which keeps the card
-			     up for exactly the alert above. The lost banner tells the operator to
-			     "switch to another source to keep your stream alive", so the two MUST
-			     be driven by one verdict; when they were derived independently the
-			     alert outlived the affordance and instructed an impossible action. -->
+			     up for exactly the alert above. Switching is the way out of a lost
+			     source while live, so the two MUST be driven by one verdict; when they
+			     were derived independently the alert outlived the affordance. -->
 			<LiveSourceSwitch
 				{sources}
 				{config}
