@@ -1703,7 +1703,7 @@ const configRows = $derived<ConfigRow[]>([
 			<Loader2 class="size-4 shrink-0 animate-spin" />
 			<span
 				>{configChangeApplying
-					? m['live.encoder.applyPhase.applying']()
+					? m['network.os.applying']()
 					: m['live.encoder.applyPhase.pending']()}</span
 			>
 		</div>
@@ -1906,7 +1906,7 @@ const configRows = $derived<ConfigRow[]>([
 	<Encoder
 		activeEncode={getStatus()?.active_encode ?? null}
 		liveProgram={encoderOpen && liveChange ? undefined : liveProgram}
-		lockReason={liveChange && m['live.encoder.applyPhase.applying']()}
+		lockReason={liveChange && m['network.os.applying']()}
 		bind:open={encoderOpen}
 		onResetPassthrough={handleResetPassthrough}
 		onSave={handleEncoderSave}

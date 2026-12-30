@@ -388,7 +388,6 @@
 	"live.encoder.applyChoice.now": "Apply now (briefly restarts the stream)",
 	"live.encoder.applyChoice.title": "Apply now or on next start?",
 	"live.encoder.applyPhase.applied": "New settings are live",
-	"live.encoder.applyPhase.applying": "Applying — restarting the stream…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "The change took longer than expected.",
 	"live.encoder.applyPhase.reasonEngineLost": "The device's streaming engine stopped responding.",
 	"live.encoder.applyPhase.reasonRejected": "The device couldn't use those settings.",

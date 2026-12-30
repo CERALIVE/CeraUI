@@ -25,7 +25,9 @@ reconciliation) is documented in
   `reconfiguring` lifecycle covers local dispatch and locks competing composition
   writes. Before admission, Live says it is waiting for the engine to accept the
   change, including on passive tabs. Only the `config-change` stream can show
-  the restart banner, after the producer reports `applying` for that attempt.
+  the **Applying…** banner, after the producer reports `applying` for that
+  attempt. It never claims a restart: many changes keep the stream running, and
+  the phase does not say which rebuild it.
   An admitted phase stays visible while Stop owns lifecycle. `reduceConfigChange`
   (`lib/streaming/configChangePhase.ts`) drops a terminal phase that contradicts
   a KNOWN current attempt, but ADOPTS one for an unknown attempt — a client that

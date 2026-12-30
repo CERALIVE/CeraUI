@@ -502,7 +502,7 @@ test.describe("Capture failover (functional)", () => {
 			await encoder.click();
 			const save = page.getByRole("dialog").getByRole("button", { name: "Save", exact: true });
 			await expect(save).toBeDisabled();
-			await expect(save).toHaveAccessibleDescription(/^Applying/);
+			await expect(save).toHaveAccessibleDescription("Applying…");
 			await expect(page.getByTestId("app-dialog-primary-reason")).toBeInViewport({ ratio: 1 });
 			await page.keyboard.press("Escape");
 			await expect(page.getByRole("dialog")).toHaveCount(0);
