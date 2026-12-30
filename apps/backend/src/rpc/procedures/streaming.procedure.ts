@@ -1160,19 +1160,25 @@ export const setConfigProcedure = liveWriteProcedure
 			inputMode: effectiveInputMode,
 			orientation: effectiveOrientation,
 		});
+		if (typeof program === "object") return dispatchStagedChange(program, {});
 		// A delayed temporary edit must never enter the native or idle save path.
-		if (
-			program === false ||
-			(input.temporary_output_for !== undefined &&
-				(program === undefined || program === "native"))
-		)
+		const refusal = program === "native" ? undefined : program;
+		if (refusal || input.temporary_output_for !== undefined) {
+			const reason = refusal ?? "live_session_mismatch";
+			logger.warn("setConfig: live output refused before dispatch", {
+				module: "streaming",
+				reason,
+			});
 			return {
 				success: false,
-				error: DEVICE_MODE_UNSUPPORTED_ERROR,
+				error: reason,
 				applied: {},
+				// The UI tells the person what to change when it is the mode itself.
+				...(reason !== DEVICE_MODE_UNSUPPORTED_ERROR && {
+					configChange: { result: "rejected" as const, reason },
+				}),
 			};
-		if (program && program !== "native")
-			return dispatchStagedChange(program, {});
+		}
 		delete input.source_orientation;
 
 		// Validate pipeline overrides at save time (QW-I)

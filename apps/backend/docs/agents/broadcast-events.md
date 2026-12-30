@@ -230,8 +230,10 @@ NOT the 5-signal `device-stats` channel (S1 lock untouched). `extractBufferingSt
 returns `null` when the engine does not advertise `buffering` (the capability gate
 the HUD honors), so an older engine surfaces no indicator. The wire shape lives in
 `@ceraui/rpc/schemas` (`bufferingStatusSchema`, `buffering` on `statusResponseSchema`);
-fields are read defensively so a partial frame never throws. Coverage:
-`tests/buffering-status.test.ts`.
+fields are read defensively so a partial frame never throws. The engine sends
+these fields without `active_encode` or audio fields. That is no news about
+either, so the backend keeps the program and audio mode it last read. Coverage:
+`tests/buffering-status.test.ts`, `tests/engine-recovery-evidence.test.ts`.
 
 ### srtla link telemetry (`status.linkTelemetry`)
 

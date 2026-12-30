@@ -4,12 +4,14 @@ import {
 	beforeAll,
 	beforeEach,
 	expect,
+	onTestFinished,
 	spyOn,
 	test,
 } from "bun:test";
 import {
 	type ActiveEncode,
 	CerastreamConnectionError,
+	type EventParams,
 	type GetCapabilitiesResult,
 	SCHEMA_VERSION,
 } from "@ceraui/cerastream";
@@ -48,7 +50,10 @@ import { buildInitialStatus } from "../rpc/procedures/status.procedure.ts";
 import { useConfigClient } from "./helpers/config-client.ts";
 import { cap, engineDevice, MJPEG, osmo } from "./helpers/dual-mode-camera.ts";
 import { useScratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
-import { evidenceHarness } from "./helpers/stream-engine-evidence.ts";
+import {
+	bufferingFrame,
+	evidenceHarness,
+} from "./helpers/stream-engine-evidence.ts";
 
 useScratchWorkingDirectory();
 const { tab, socket } = useConfigClient();
@@ -221,7 +226,11 @@ test.each(["Stop", "replacement", "native", "feature loss"])(
 		expect(readArmedStreamMarker()).toEqual(armed);
 		expect(readInflightMarker()).toBeUndefined();
 		expect(deltas).toEqual([]);
-		expect(result).toMatchObject({ success: false, applied: {} });
+		expect(result).toMatchObject({
+			success: false,
+			applied: {},
+			error: "live_session_mismatch",
+		});
 	},
 );
 
@@ -490,10 +499,12 @@ test("an ordinary degraded graph needs the named live leg, not just any survivor
 	expect(deltas).toEqual([output]);
 });
 
-test("adopted session needs a producing frame on its own connection after a switch", async () => {
-	const instanceId = crypto.randomUUID();
+/** Saves go through a real adopted backend; only the engine's answer is a stub. */
+async function adoptProgram(
+	sameRead: (stream_id: string) => EventParams[] = () => [],
+) {
 	const peer = evidenceHarness(true, {
-		instanceId,
+		instanceId: crypto.randomUUID(),
 		schemaVersion: SCHEMA_VERSION,
 	});
 	const session = evidenceHarness(true, {
@@ -505,77 +516,309 @@ test("adopted session needs a producing frame on its own connection after a swit
 			}),
 		}),
 	});
-	try {
-		const adoption = session.session.reconcile();
-		await peer.firstSubscription;
-		const client = peer.clients[0];
-		if (!client) throw new Error("No session");
-		const frame = {
+	onTestFinished(() => {
+		session.dispose();
+		peer.dispose();
+	});
+	const adoption = session.session.reconcile();
+	await peer.firstSubscription;
+	const client = peer.clients[0];
+	if (!client) throw new Error("No session");
+	const frame = {
+		type: "status",
+		state: "streaming",
+		streaming: true,
+		stream_id: crypto.randomUUID(),
+		active_encode: encode,
+	} as const;
+	client.emit({ ...frame, seq: 1, snapshot: true });
+	for (const event of sameRead(frame.stream_id)) client.emit(event);
+	expect(await adoption).toBe("streaming");
+	setApplyNowGateForTest({
+		isStreamLive: () => true,
+		liveProgram: () => session.backend.liveProgram(),
+		dispatch: async (delta) => {
+			deltas.push(delta);
+			return { result: "applied", attemptId: "adopted" };
+		},
+	});
+	return { session, client, frame };
+}
+
+test("adopted session needs a producing frame on its own connection after a switch", async () => {
+	const { session, client, frame } = await adoptProgram();
+	const resize = () => save({ ...output, apply_now: true });
+	expect((await resize()).success).toBe(false);
+	client.emit({ ...frame, seq: 2 });
+	using _registry = spyOn(engine, "getStreamingBackend").mockReturnValue(
+		session.backend,
+	);
+	const offer = statusResponseSchema.parse(buildInitialStatus().status);
+	expect(offer.program_session).toBeString();
+	const boundResize = () =>
+		save({
+			...output,
+			apply_now: true,
+			temporary_output_for: offer.program_session,
+		});
+	expect((await boundResize()).success).toBe(true);
+	client.emit({
+		type: "switch",
+		active_input: "video2",
+		mode: "manual",
+		seq: 3,
+	});
+	expect((await resize()).success).toBe(false);
+	const { stream_id, ...heartbeat } = frame;
+	encode.active_input = "video2";
+	encode.input_codec = "h264";
+	encode.resolution = "1280x720";
+	encode.framerate = 30;
+	if (!encode.capture) throw new Error("Missing capture");
+	encode.capture.live_inputs = ["video1", "video2"];
+	client.emit({ ...heartbeat, attempt_id: stream_id, seq: 4 });
+	expect((await save({ framerate: 25, apply_now: true })).success).toBe(true);
+	expect(readArmedStreamMarker()?.liveOutput).toEqual({
+		resolution: "720p",
+		framerate: 25,
+	});
+	client.emit({ ...frame, stream_id: crypto.randomUUID(), seq: 5 });
+	expect(buildInitialStatus().status.program_session).toBeNull();
+	expect((await boundResize()).success).toBe(false);
+	expect((await resize()).success).toBe(false);
+	client.emit({ ...heartbeat, attempt_id: stream_id, seq: 6 });
+	expect(session.backend.liveProgram()?.encode?.active_input).toBe("video2");
+	// A finished change ends the proof but not the displayed healthy Pocket.
+	encode.capture.state = "degraded";
+	encode.capture.live_inputs = ["video2"];
+	encode.capture.degraded_inputs = [{ input_id: "video1", cause: "no_signal" }];
+	// The UI always names the program it edits. Unproven is not another one.
+	const upsize = () =>
+		save({
+			resolution: "1080p",
+			apply_now: true,
+			temporary_output_for: offer.program_session,
+		});
+	client.emit({ ...heartbeat, attempt_id: stream_id, seq: 7 });
+	client.emit({
+		type: "config-change",
+		attempt_id: "earlier",
+		phase: "applied",
+		seq: 1,
+	});
+	const disk = await Bun.file(getConfigFilePath()).text();
+	expect(session.backend.getTelemetry()).toMatchObject({
+		active_encode: { resolution: "1280x720", active_input: "video2" },
+	});
+	expect(await upsize()).toEqual({
+		success: false,
+		applied: {},
+		error: "live_program_unconfirmed",
+		configChange: { result: "rejected", reason: "live_program_unconfirmed" },
+	});
+	expect(await Bun.file(getConfigFilePath()).text()).toBe(disk);
+	expect(readInflightMarker()).toBeUndefined();
+	expect(deltas).toEqual([output, { framerate: 25 }]);
+	client.emit({ ...heartbeat, attempt_id: stream_id, seq: 8 });
+	expect((await upsize()).success).toBe(true);
+	client.disconnect(new CerastreamConnectionError("lost", undefined, "lost"));
+	expect((await resize()).success).toBe(false);
+	expect(deltas).toEqual([output, { framerate: 25 }, { resolution: "1080p" }]);
+});
+
+test("an edit waits for the status after a change in the take-over read", async () => {
+	const { client, frame } = await adoptProgram((attempt_id) => [
+		{
 			type: "status",
 			state: "streaming",
 			streaming: true,
-			stream_id: crypto.randomUUID(),
+			attempt_id,
 			active_encode: encode,
-		} as const;
-		client.emit({ ...frame, seq: 1, snapshot: true });
-		expect(await adoption).toBe("streaming");
-		setApplyNowGateForTest({
-			isStreamLive: () => true,
-			liveProgram: () => session.backend.liveProgram(),
-			dispatch: async (delta) => {
-				deltas.push(delta);
-				return { result: "applied", attemptId: "adopted" };
-			},
-		});
-		const resize = () => save({ ...output, apply_now: true });
-		expect((await resize()).success).toBe(false);
-		client.emit({ ...frame, seq: 2 });
-		using _registry = spyOn(engine, "getStreamingBackend").mockReturnValue(
-			session.backend,
-		);
-		const offer = statusResponseSchema.parse(buildInitialStatus().status);
-		expect(offer.program_session).toBeString();
-		const boundResize = () =>
-			save({
-				...output,
-				apply_now: true,
-				temporary_output_for: offer.program_session,
-			});
-		expect((await boundResize()).success).toBe(true);
-		client.emit({
-			type: "switch",
-			active_input: "video2",
-			mode: "manual",
-			seq: 3,
-		});
-		expect((await resize()).success).toBe(false);
-		const { stream_id, ...heartbeat } = frame;
-		encode.active_input = "video2";
-		encode.input_codec = "h264";
-		encode.resolution = "1280x720";
-		encode.framerate = 30;
-		if (!encode.capture) throw new Error("Missing capture");
-		encode.capture.live_inputs = ["video1", "video2"];
-		client.emit({ ...heartbeat, attempt_id: stream_id, seq: 4 });
-		expect((await save({ framerate: 25, apply_now: true })).success).toBe(true);
-		expect(readArmedStreamMarker()?.liveOutput).toEqual({
-			resolution: "720p",
-			framerate: 25,
-		});
-		client.emit({ ...frame, stream_id: crypto.randomUUID(), seq: 5 });
-		expect(buildInitialStatus().status.program_session).toBeNull();
-		expect((await boundResize()).success).toBe(false);
-		expect((await resize()).success).toBe(false);
-		client.emit({ ...heartbeat, attempt_id: stream_id, seq: 6 });
-		expect(session.backend.liveProgram()?.encode?.active_input).toBe("video2");
-		client.disconnect(new CerastreamConnectionError("lost", undefined, "lost"));
-		expect((await resize()).success).toBe(false);
-		expect(deltas).toEqual([output, { framerate: 25 }]);
-	} finally {
-		session.dispose();
-		peer.dispose();
-	}
+			seq: 2,
+		},
+		{
+			type: "config-change",
+			attempt_id: "another writer",
+			phase: "applied",
+			seq: 1,
+		},
+	]);
+	const { stream_id, ...status } = frame;
+	client.emit(bufferingFrame(stream_id, 3, true));
+	const resize = () => save({ ...output, apply_now: true });
+	expect(await resize()).toEqual(refusal("live_program_unconfirmed"));
+	expect(deltas).toEqual([]);
+	client.emit({ ...status, attempt_id: stream_id, seq: 4 });
+	expect((await resize()).success).toBe(true);
+	expect(deltas).toEqual([output]);
 });
+
+/** The ROCK's program at its refused upsize: 720p30 on air, an unused input dark. */
+async function adoptSmallProgram() {
+	const { session, client, frame } = await adoptProgram();
+	const { stream_id, ...status } = frame;
+	const heartbeat = (seq: number, patch: Partial<ActiveEncode> = {}) => ({
+		...status,
+		attempt_id: stream_id,
+		seq,
+		active_encode: {
+			...encode,
+			active_input: "video2",
+			input_codec: "h264",
+			resolution: "1280x720",
+			framerate: 30,
+			capture: {
+				state: "degraded",
+				live_inputs: ["video2"],
+				degraded_inputs: [{ input_id: "video1", cause: "no_signal" }],
+				failover_rate_policy: "retime",
+			},
+			...patch,
+		},
+	});
+	client.emit(heartbeat(85));
+	const programSession = session.backend.liveProgram()?.sessionId;
+	if (!programSession) throw new Error("The program is not proven");
+	return {
+		backend: session.backend,
+		client,
+		heartbeat,
+		programSession,
+		stream_id,
+		upsize: () =>
+			save({
+				resolution: "1080p",
+				apply_now: true,
+				temporary_output_for: programSession,
+			}),
+	};
+}
+
+test.each([
+	["starts", [true]],
+	["starts and clears", [true, false]],
+	["lasts", [true, true, true]],
+] as const)(
+	"an edit is dispatched once when buffering %s after the last full status",
+	async (_, edges) => {
+		const { backend, client, programSession, stream_id, upsize } =
+			await adoptSmallProgram();
+		for (const [i, active] of edges.entries())
+			client.emit(bufferingFrame(stream_id, 86 + i, active));
+		// The browser drops its live controls when a status withdraws this.
+		using _registry = spyOn(engine, "getStreamingBackend").mockReturnValue(
+			backend,
+		);
+		expect(buildInitialStatus().status.program_session).toBe(programSession);
+		expect(await upsize()).toEqual({
+			success: true,
+			applied: { resolution: "1080p" },
+			configChange: { result: "applied", attemptId: "adopted" },
+		});
+		expect(deltas).toEqual([{ resolution: "1080p" }]);
+	},
+);
+
+const losses: [
+	string,
+	(program: Awaited<ReturnType<typeof adoptSmallProgram>>) => void,
+	string,
+][] = [
+	[
+		"a Switch",
+		({ client }) =>
+			client.emit({
+				type: "switch",
+				active_input: "video1",
+				mode: "manual",
+				seq: 1,
+			}),
+		"live_program_unconfirmed",
+	],
+	[
+		"another stream",
+		({ client, heartbeat }) =>
+			client.emit({ ...heartbeat(86), attempt_id: crypto.randomUUID() }),
+		"live_program_unconfirmed",
+	],
+	[
+		"a lost connection",
+		({ client }) =>
+			client.disconnect(
+				new CerastreamConnectionError("lost", undefined, "lost"),
+			),
+		"live_program_unconfirmed",
+	],
+	[
+		"a stopped pipeline",
+		({ client, heartbeat }) =>
+			client.emit(heartbeat(86, { pipeline_playing: false })),
+		"live_program_unconfirmed",
+	],
+	[
+		"a camera transition",
+		({ client, heartbeat }) =>
+			client.emit(
+				heartbeat(86, {
+					capture: {
+						state: "normal",
+						live_inputs: ["video2"],
+						degraded_inputs: [],
+						failover_rate_policy: "retime",
+						transition: { kind: "adapt", since_ms: 1 },
+					},
+				}),
+			),
+		"live_camera_unconfirmed",
+	],
+	[
+		"an unplugged camera",
+		({ client, heartbeat }) =>
+			client.emit(
+				heartbeat(86, {
+					capture: {
+						state: "degraded",
+						live_inputs: ["video1"],
+						degraded_inputs: [{ input_id: "video2" }],
+						failover_rate_policy: "retime",
+					},
+				}),
+			),
+		"live_camera_unconfirmed",
+	],
+	[
+		"standby",
+		({ client, heartbeat }) =>
+			client.emit(
+				heartbeat(86, {
+					capture: {
+						state: "standby",
+						live_inputs: [],
+						degraded_inputs: [{ input_id: "video2" }],
+						failover_rate_policy: "retime",
+					},
+				}),
+			),
+		"live_camera_unconfirmed",
+	],
+];
+test.each(losses)(
+	"buffering cannot hide %s from an edit",
+	async (_, lose, reason) => {
+		const program = await adoptSmallProgram();
+		const disk = await Bun.file(getConfigFilePath()).text();
+		lose(program);
+		for (const [seq, active] of [
+			[87, true],
+			[88, false],
+		] as const)
+			program.client.emit(bufferingFrame(program.stream_id, seq, active));
+		expect(await program.upsize()).toEqual(refusal(reason));
+		expect(deltas).toEqual([]);
+		expect(readInflightMarker()).toBeUndefined();
+		expect(await Bun.file(getConfigFilePath()).text()).toBe(disk);
+	},
+);
 
 test("reversion leaves both program recovery and the preset untouched", async () => {
 	revert = true;
@@ -681,15 +924,29 @@ test.each([
 			caps.sources = [];
 		},
 	],
-] as const)("refuses a widened pair: %s", async (_, prepare) => {
+] as const)("refuses a widened pair: %s", async (scenario, prepare) => {
 	prepare();
 	const saved = structuredClone(getConfig());
 	const disk = await Bun.file(getConfigFilePath()).text();
-	expect(await save({ ...output, apply_now: true })).toEqual({
-		success: false,
-		applied: {},
-		error: "device_mode_unsupported",
-	});
+	const reasons = {
+		idle: undefined,
+		"old engine": "device_mode_unsupported",
+		passthrough: "live_program_unconfirmed",
+		"unknown route": "live_program_unconfirmed",
+		"not playing": "live_program_unconfirmed",
+		"invalid running rate": "live_output_unconfirmed",
+		"impossible dimensions": "live_output_unconfirmed",
+		"pending transition": "live_camera_unconfirmed",
+		"suspended passthrough": "live_camera_unconfirmed",
+		"no capture": "live_camera_unconfirmed",
+		"no live camera": "live_camera_unconfirmed",
+		"platform limit": "device_mode_unsupported",
+		"unavailable running family": "live_format_unconfirmed",
+		"unknown pipeline": "live_capabilities_unconfirmed",
+	};
+	expect(await save({ ...output, apply_now: true })).toEqual(
+		refusal(reasons[scenario]),
+	);
 	expect(deltas).toEqual([]);
 	expect(getConfig()).toEqual(saved);
 	expect(await Bun.file(getConfigFilePath()).text()).toBe(disk);
@@ -937,7 +1194,7 @@ test("legacy flat caps alone cannot invent automatic H.264 capture", async () =>
 	await selectFamily(legacy);
 	expect((await save({ video_codec: "h264" })).success).toBe(true);
 	await refusesEdit({ resolution: "720p", apply_now: false });
-	await refusesEdit({ resolution: "720p" });
+	await refusesEdit({ resolution: "720p" }, "device_mode_unsupported");
 });
 
 async function automaticHevc() {
@@ -1197,13 +1454,27 @@ test("a proven native family edit still saves both it and a defined sibling", as
 	});
 });
 
-async function refusesEdit(edit: object) {
+/** A mode the device cannot do keeps the plain error the UI has advice for. */
+function refusal(reason = "device_mode_unsupported") {
+	return {
+		success: false,
+		error: reason,
+		applied: {},
+		...(reason !== "device_mode_unsupported" && {
+			configChange: { result: "rejected", reason },
+		}),
+	};
+}
+
+async function refusesEdit(edit: object, reason = "live_output_mixed") {
 	const config = structuredClone(getConfig());
 	const disk = await Bun.file(getConfigFilePath()).text();
 	const marker = readArmedStreamMarker();
 	const reply = await save({ apply_now: true, ...edit });
 	expect({ reply, deltas, relay: getConfig().relay_protocol }).toEqual({
-		reply: { success: false, error: "device_mode_unsupported", applied: {} },
+		reply: refusal(
+			"apply_now" in edit && edit.apply_now === false ? undefined : reason,
+		),
 		deltas: [],
 		relay: "rist",
 	});
@@ -1311,7 +1582,7 @@ test.each(["rtmp", "srt"] as const)(
 test("a saved test source cannot authorize a missing serving camera", async () => {
 	expect((await save({ source: "test", ...native })).success).toBe(true);
 	delete encode.capture;
-	await refusesEdit(output);
+	await refusesEdit(output, "live_camera_unconfirmed");
 });
 
 async function rawHdmi() {
@@ -1368,17 +1639,16 @@ test("a raw HDMI signal permits native downscale with no compressed codec", asyn
 test("a native resize cannot smuggle a different non-dispatched pipeline", async () => {
 	await selectFamily(dualCodec, "uvc_h265");
 	encode.input_codec = "h265";
-	await refusesEdit({
-		resolution: "720p",
-		pipeline: "usb_mjpeg",
-		relay_protocol: "srtla",
-	});
+	await refusesEdit(
+		{ resolution: "720p", pipeline: "usb_mjpeg", relay_protocol: "srtla" },
+		"live_route_mismatch",
+	);
 });
 
 test.each([23.98, 24])(
 	"the engine cannot apply film output %s",
 	async (framerate) => {
-		await refusesEdit({ framerate });
+		await refusesEdit({ framerate }, "device_mode_unsupported");
 	},
 );
 
@@ -1395,7 +1665,14 @@ test.each([
 	"refuses invalid running status %j even when replacing both axes",
 	async (patch) => {
 		Object.assign(encode, patch);
-		await refusesEdit(output);
+		await refusesEdit(
+			output,
+			"input_codec" in patch
+				? "live_format_unconfirmed"
+				: "route_reason" in patch
+					? "live_program_unconfirmed"
+					: "live_output_unconfirmed",
+		);
 	},
 );
 
@@ -1417,7 +1694,7 @@ test.each([
 				gates: { "4k60": "untested" },
 			},
 		];
-		await refusesEdit(output);
+		await refusesEdit(output, "device_mode_unsupported");
 	},
 );
 
