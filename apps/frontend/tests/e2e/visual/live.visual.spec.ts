@@ -487,6 +487,7 @@ for (const condition of [
 			status = coveringStatus(true);
 			inject({ status });
 			await expect(button).not.toHaveAttribute('aria-disabled', 'true');
+			await expect(button).toHaveCSS('opacity', '1');
 			await expect(button).toBeFocused();
 			expect(await button.boundingBox(), 'nothing moves').toEqual(place);
 			await picture('waiting');
