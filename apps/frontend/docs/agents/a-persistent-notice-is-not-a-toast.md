@@ -82,9 +82,13 @@ a revision number. View logs uses the arrival time only for a live arrival
 A replay that names its `publisher` lists every notice that backend process shows
 now, so the store ends an earlier notice of the same `publisher` that is missing
 from it: it was withdrawn while the tab was offline. A missing notice of another
-`publisher` is never treated as withdrawn: a restarted backend has not re-raised
-anything yet. Neither is one from a replay without a `publisher` (an older
-backend), nor the page's own notices, which have none. A live withdrawal sends
+`publisher` stays at first: a restarted backend has not re-raised anything yet. Once
+it knows the state behind some kinds of notices, it says so with `settled`, a list
+of name prefixes, live and in every later replay. Then the store ends the notices
+of those kinds that another `publisher` raised (`endEarlierNotifications`). Only the
+notices about lost cameras use this so far. A replay without a `publisher` (an older
+backend) ends nothing, and the page's own notices, which have none, stay. A live
+withdrawal sends
 a typed `remove` frame this frontend applies, and for the CeraLive update notice
 also a bare-string one for frontends before #183, which this frontend's schema
 rejects and ignores. The tab open during an update still runs the previous

@@ -506,6 +506,7 @@ const mainIsLive = (id = "video1", ...others: string[]) =>
 			failover_rate_policy: "retime",
 		}),
 		true,
+		id,
 	);
 const LEFT_OUT = "Camera INSET lost \u2014 streaming continues on MAIN";
 
@@ -3960,6 +3961,7 @@ describe("a camera goes on air before the engine's list names it", () => {
 							failover_rate_policy: "retime",
 						}),
 						true,
+						on[0],
 					);
 				await comesBack();
 				await save(pick);

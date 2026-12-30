@@ -285,7 +285,8 @@ export function replayNotification(
  * Fold the whole replay a connection opens with. A full list names its
  * `publisher`: an earlier notice of that same device process which it leaves out
  * ended while this page was away. One of an earlier process stays, because a
- * restarted device has not raised its notices again yet.
+ * restarted device has not raised its notices again yet, until it says that it knows:
+ * see {@link endEarlierNotifications}.
  */
 export function replayNotifications(
 	active: ReadonlyMap<string, ActiveNotification>,
@@ -309,6 +310,24 @@ export function replayNotifications(
 }
 
 /**
+ * End what an earlier device process said about `kinds`, which are name prefixes:
+ * `publisher` knows by now. What it raised as well has replaced the earlier entry.
+ */
+export function endEarlierNotifications(
+	active: ReadonlyMap<string, ActiveNotification>,
+	kinds: readonly string[],
+	publisher: string,
+): Map<string, ActiveNotification> {
+	return new Map(
+		[...active].filter(
+			([, entry]) =>
+				entry.publisher === publisher ||
+				!kinds.some((kind) => entry.name.startsWith(kind)),
+		),
+	);
+}
+
+/**
  * Remove the entry named `name`. Returns a new map; the input is never mutated.
  * A no-op for an unknown name (still returns a fresh equivalent map).
  */
@@ -328,6 +347,7 @@ export function dismissNotification(
 interface NotificationStore {
 	push(notification: Notification): void;
 	replay(standing: readonly Notification[], publisher?: string): void;
+	endEarlier(kinds: readonly string[], publisher: string): void;
 	dismiss(name: string): void;
 	getActive(): ActiveNotification[];
 	getPersistent(): ActiveNotification[];
@@ -364,6 +384,9 @@ function createNotificationStore(): NotificationStore {
 		},
 		replay: (standing, publisher) => {
 			active = replayNotifications(active, standing, publisher, m, Date.now());
+		},
+		endEarlier: (kinds, publisher) => {
+			active = endEarlierNotifications(active, kinds, publisher);
 		},
 		dismiss: (name) => {
 			active = dismissNotification(active, name);
@@ -421,6 +444,11 @@ export function replay(
 	publisher?: string,
 ): void {
 	store().replay(standing, publisher);
+}
+
+/** End the notices of these kinds that an earlier device process raised. */
+export function endEarlier(kinds: readonly string[], publisher: string): void {
+	store().endEarlier(kinds, publisher);
 }
 
 /** Dismiss the active notification with the given `name`. */
