@@ -87,9 +87,10 @@ the camera that has just become the main one.
   ([one live change at a time](agents/apply-now-config-change-frontend-half.md)).
 - **Press.** `judgeSwitch` judges a press right before the engine is asked, by the same rule,
   and refuses with `SWITCH_FAILED` without sending anything. With nothing reported of the
-  program, it refuses too, unless the record says that the stream has no layout. Another tab can
-  press the camera on air before it has seen the swap: that is answered with success, and
-  nothing is sent.
+  program, it refuses before anything else, unless the record says that the stream has no layout.
+  Another tab can press the camera on air before it has seen the swap: that is answered with
+  success, and nothing is sent. This needs the identity of the main camera, or its number while
+  the engine reports live that the layout does not wait: another camera can have that number.
 - **Save.** The judged pair goes with the request. When the engine has made the switch,
   `applySwitchInputFollow` saves exactly that pair, in the settings and in the record of the
   running stream. Nothing is looked up by number after the press, and nothing is saved later. If

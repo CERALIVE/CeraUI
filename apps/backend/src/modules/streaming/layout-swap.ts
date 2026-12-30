@@ -135,22 +135,25 @@ export function judgeSwitch(
 	inputId: string,
 	isOnAir: boolean,
 ): LayoutSwitch | "send" | "done" | "refuse" {
-	const encode =
-		getStreamingBackend().liveProgram()?.encode ?? getActiveEncodeStatus();
-	const isWaiting = encode?.capture?.suspension?.kind === WAITS_FOR_MAIN;
+	const live = getStreamingBackend().liveProgram()?.encode;
+	const encode = live ?? getActiveEncodeStatus();
 	const running = runningSize();
+	// With nothing reported, only a stream without a layout is known not to wait.
+	if (!encode && (!running || running.composition)) return "refuse";
+	const isWaiting = encode?.capture?.suspension?.kind === WAITS_FOR_MAIN;
 	if (isOnAir && running === undefined) return "refuse";
 	if (isOnAir && running?.composition !== undefined) {
 		const main = running.source_stable_id;
 		const isMain =
 			(main !== undefined && provenCamera(inputId) === currentStableId(main)) ||
-			(!isWaiting &&
+			// The second camera can have this number by now, so only a live report counts.
+			(live !== undefined &&
+				!isWaiting &&
 				[running.source, running.selected_video_input].includes(inputId));
 		if (isMain) return "done";
 		if (!isWaiting) return "refuse";
 	}
 	if (isWaiting)
 		return (getLayoutSwitch()?.[inputId] && switchTo(inputId)) || "refuse";
-	// With nothing reported, only a stream without a layout is known not to wait.
-	return encode || (running && !running.composition) ? "send" : "refuse";
+	return "send";
 }
