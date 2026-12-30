@@ -1,4 +1,4 @@
-import { expect, onTestFinished, test } from "bun:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,10 @@ import {
 	SCHEMA_VERSION,
 	subscribeEventsParamsSchema,
 } from "@ceraui/cerastream";
-import { evidenceHarness } from "./helpers/stream-engine-evidence.ts";
+import {
+	bufferingFrame,
+	evidenceHarness,
+} from "./helpers/stream-engine-evidence.ts";
 
 const stream = crypto.randomUUID();
 const features = [
@@ -394,6 +397,108 @@ test("Switch following the adoption status in the same read revokes it", async (
 	expect(backend.liveProgram()?.encode).toBeUndefined();
 	emit(heartbeat("B", 2));
 	expect(backend.liveProgram()?.encode?.active_input).toBe("B");
+});
+
+test("buffering frames keep the program and audio mode of the last full status", async () => {
+	const { backend, deliver } = await adoptWire({
+		...heartbeat("A", 84),
+		snapshot: true,
+		stream_id: stream,
+	});
+	await deliver({ ...heartbeat("A", 85), audio_launch: "single" });
+	const proof = () => ({
+		encode: backend.liveProgram()?.encode,
+		audioOff: backend.getAudioOffActive(),
+	});
+	const proven = proof();
+	expect(proven).toMatchObject({
+		encode: { active_input: "A" },
+		audioOff: false,
+	});
+	for (const frame of [
+		bufferingFrame(stream, 86, true),
+		bufferingFrame(stream, 87, false),
+	]) {
+		await deliver(frame);
+		expect(proof()).toEqual(proven);
+	}
+});
+
+test("repeated buffering frames never renew the five second limit", async () => {
+	const { backend, emit } = await programSession(false);
+	let now = Math.ceil(performance.now());
+	const clock = spyOn(performance, "now").mockImplementation(() => now);
+	onTestFinished(() => {
+		clock.mockRestore();
+	});
+	emit(heartbeat("A", 3));
+	for (let second = 1; second <= 5; second++) {
+		now += 1000;
+		emit(bufferingFrame(stream, 3 + second, true));
+		expect(backend.liveProgram()?.encode?.active_input).toBe("A");
+	}
+	now += 1;
+	emit(bufferingFrame(stream, 9, true));
+	expect(backend.liveProgram()?.encode).toBeUndefined();
+	emit(heartbeat("A", 10));
+	expect(backend.liveProgram()?.encode?.active_input).toBe("A");
+});
+
+const edge = bufferingFrame(stream, 3, true);
+const endings: [string, EventParams][] = [
+	["a Switch", cut],
+	[
+		"a finished change",
+		{ type: "config-change", seq: 1, attempt_id: "other", phase: "applied" },
+	],
+	[
+		"a Stop",
+		{
+			type: "status",
+			seq: 3,
+			state: "stopping",
+			streaming: false,
+			stream_id: stream,
+			vacant: false,
+		},
+	],
+	["another stream", { ...edge, attempt_id: foreign }],
+	["an unnamed stream", { ...bare, seq: 3 }],
+	["conflicting identifiers", { ...edge, stream_id: foreign }],
+	["another camera", { ...edge, active_input: "B" }],
+	["a snapshot", { ...edge, snapshot: true }],
+	["a capture transition", { ...edge, capture_transition_active: true }],
+	["a repeated sequence", { ...edge, seq: 2 }],
+	[
+		"a stopped pipeline",
+		{
+			...heartbeat("A", 3),
+			active_encode: {
+				...heartbeat("A", 3).active_encode,
+				pipeline_playing: false,
+			},
+		},
+	],
+];
+test.each(endings)(
+	"%s ends the program and buffering cannot bring it back",
+	async (_, ending) => {
+		const { backend, emit } = await programSession(true);
+		emit(ending);
+		expect(backend.liveProgram()?.encode).toBeUndefined();
+		emit(bufferingFrame(stream, 4, false));
+		expect(backend.liveProgram()?.encode).toBeUndefined();
+	},
+);
+
+test("a new subscription cannot borrow the program an old one proved", async () => {
+	const { backend } = await programSession(true);
+	let subscribed = true;
+	backend.handleEvent(heartbeat("A", 3), () => subscribed);
+	expect(backend.liveProgram()?.encode?.active_input).toBe("A");
+	subscribed = false;
+	backend.handleEvent(bufferingFrame(stream, 4, true));
+	expect(backend.liveProgram()?.encode).toBeUndefined();
 });
 
 test.each(["starting", "streaming"] as const)(

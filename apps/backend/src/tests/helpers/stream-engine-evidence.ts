@@ -36,6 +36,27 @@ const unused = async (): Promise<never> => {
 	throw new Error("unexpected fake engine operation");
 };
 
+/**
+ * What the engine sends when buffering starts, clears or lasts: every field it
+ * put on the ROCK's frames 86 and 87, and nothing about the encode or audio.
+ */
+export const bufferingFrame = (
+	attempt_id: string,
+	seq: number,
+	buffering: boolean,
+) =>
+	({
+		type: "status",
+		seq,
+		attempt_id,
+		state: "streaming",
+		streaming: true,
+		buffering,
+		spooled_bytes: 1533140,
+		data_headroom_bytes: 341860,
+		disk_warning: false,
+	}) as const;
+
 /** Engine truth changes at effect submission/ack, never from a production guard. */
 export function evidenceHarness(
 	protectedAtBoot = false,
