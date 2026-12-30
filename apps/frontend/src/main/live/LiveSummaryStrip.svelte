@@ -108,8 +108,9 @@ const hasAudioLine = $derived(audioEmbedded || Boolean(audioCurrent) || Boolean(
 				</span>
 			</span>
 		{/if}
-		{#if onOpenAudioSettings}
-			<Button class="ms-auto min-h-11" onclick={onOpenAudioSettings} size="sm" variant="ghost">
+		{#if onOpenAudioSettings || onOpenEncoderSettings}
+			<!-- Without its action it only keeps Encoder Settings in place. -->
+			<Button class={['ms-auto min-h-11', !onOpenAudioSettings && 'invisible']} onclick={onOpenAudioSettings} size="sm" variant="ghost">
 				{m["general.audioSettings"]()}
 			</Button>
 		{/if}

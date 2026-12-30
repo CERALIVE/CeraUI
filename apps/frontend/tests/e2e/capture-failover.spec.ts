@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import type { Page, WebSocketRoute } from "@playwright/test";
 
 import { expect, test } from "./fixtures/index.js";
@@ -21,6 +22,10 @@ import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
 let pageWs: WebSocketRoute | null = null;
 let activeEncode: Record<string, unknown> | undefined;
 const setConfigCalls: Record<string, unknown>[] = [];
+/** Extra status fields of the test's stream. With a program, capabilities are the test's too. */
+let program: { program_session?: string | null; stream_lifecycle?: string } = {};
+/** Set to `[]` to keep the device from answering until the test does. */
+let heldReplies: ((result: unknown) => void)[] | undefined;
 
 function send(payload: unknown): void {
 	pageWs?.send(JSON.stringify(payload));
@@ -140,7 +145,12 @@ function networkStandby(autoResume: boolean): Record<string, unknown> {
 // The mock backend stays idle. Its echoes must describe the same live
 // lifecycle as the injected pictures or the cockpit cannot offer Match.
 function liveStatus() {
-	return { is_streaming: true, stream_lifecycle: "streaming", active_encode: activeEncode };
+	return {
+		is_streaming: true,
+		stream_lifecycle: "streaming",
+		active_encode: activeEncode,
+		...program,
+	};
 }
 
 function publishStatus(): void {
@@ -157,6 +167,8 @@ test.describe("Capture failover (functional)", () => {
 		pageWs = null;
 		activeEncode = NORMAL;
 		setConfigCalls.length = 0;
+		program = {};
+		heldReplies = undefined;
 
 		await page.routeWebSocket(/:(3002|31\d\d|6173|8090|8091)\//, (ws) => {
 			pageWs = ws;
@@ -174,12 +186,10 @@ test.describe("Capture failover (functional)", () => {
 					if (rpc === "streaming.setConfig") {
 						setConfigCalls.push(frame.input ?? {});
 						if (frame.id !== undefined) {
-							ws.send(
-								JSON.stringify({
-									id: frame.id,
-									result: { success: true, applied: frame.input ?? {} },
-								}),
-							);
+							const answer = (result: unknown) =>
+								ws.send(JSON.stringify({ id: frame.id, result }));
+							if (heldReplies) heldReplies.push(answer);
+							else answer({ success: true, applied: frame.input ?? {} });
 						}
 						return;
 					}
@@ -195,6 +205,7 @@ test.describe("Capture failover (functional)", () => {
 					const frame = JSON.parse(text) as { status?: Record<string, unknown> };
 					if ("devices" in (frame as object)) return;
 					if ("sources" in (frame as object)) return;
+					if ("capabilities" in (frame as object) && "program_session" in program) return;
 					if (frame?.status && typeof frame.status === "object") {
 						Object.assign(frame.status, liveStatus());
 						ws.send(JSON.stringify(frame));
@@ -389,4 +400,126 @@ test.describe("Capture failover (functional)", () => {
 		await expect(page.getByTestId("source-retimed-indicator")).toHaveCount(0);
 		await expect(page.getByTestId("match-camera-action")).toHaveCount(0);
 	});
+
+	for (const width of [1280, 390]) {
+		test(`a running change holds Match in place at ${width}px, says why and keeps keyboard focus`, async ({
+			page,
+		}: {
+			page: Page;
+		}) => {
+			await page.setViewportSize({ width, height: 900 });
+			const session = crypto.randomUUID();
+			program = { program_session: session };
+			heldReplies = [];
+			activeEncode = { ...RATE_ADAPTED_RETIMED, input_codec: "h264", passthrough: false };
+			send({
+				capabilities: {
+					features: ["live-program-output"],
+					platform: {
+						supports_h265: true,
+						hardware_accelerated: true,
+						max_resolution: "2160p",
+					},
+					encoder: {
+						codecs: ["h264", "h265"],
+						bitrate_range: { min: 500, max: 20000, unit: "kbps" },
+					},
+					sources: [
+						{
+							id: "libuvch264",
+							supports_audio: false,
+							supports_resolution_override: true,
+							supports_framerate_override: true,
+							default_resolution: "1920x1080",
+							default_framerate: 30,
+						},
+					],
+				},
+			});
+			publishStatus();
+			const match = page.getByRole("button", { name: /Match this camera \(1080p30\)/ });
+			await expect(match).toBeVisible();
+			const encoder = page.getByTestId("open-encoder-dialog");
+			await expect(encoder).toBeVisible();
+			const label = await new AxeBuilder({ page })
+				.include('[data-testid="match-camera-action"]')
+				.withRules("color-contrast")
+				.analyze();
+			// White on white counts as "incomplete" there, not as a violation.
+			expect([...label.violations, ...label.incomplete]).toEqual([]);
+			expect(label.passes).toHaveLength(1);
+			// Each control inside its own card: the card's height, then the control's box.
+			const places = () =>
+				page.evaluate(() =>
+					[
+						["live-summary-strip", "open-encoder-dialog"],
+						["live-source-switch", "match-camera-action"],
+					].map((ids) => {
+						const [card, control] = ids.map((id) =>
+							document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect(),
+						);
+						if (!card || !control) return ids;
+						return [
+							card.height,
+							control.left - card.left,
+							control.top - card.top,
+							control.width,
+							control.height,
+						].map(Math.round);
+					}),
+				);
+			const before = await places();
+
+			await match.focus();
+			await page.keyboard.press("Enter");
+			const dialog = page.getByRole("alertdialog");
+			await dialog.getByRole("button", { name: "Match camera", exact: true }).focus();
+			await page.keyboard.press("Enter");
+			await expect(dialog).toHaveCount(0);
+			expect(setConfigCalls).toEqual([
+				{
+					resolution: "1080p",
+					framerate: 30,
+					apply_now: true,
+					temporary_output_for: session,
+				},
+			]);
+
+			// The device starts the change and names no program until it is over.
+			program = { program_session: null, stream_lifecycle: "reconfiguring" };
+			publishStatus();
+			await expect(page.getByTestId("config-change-pending")).toBeVisible();
+			await expect(match).toHaveAttribute("aria-disabled", "true");
+			await expect(match).toHaveAccessibleDescription("Applying…");
+			await expect(page.getByTestId("match-camera-reason")).toBeVisible();
+			await expect(match).toBeFocused();
+			expect(await places()).toEqual(before);
+			await page.keyboard.press("Enter");
+			await expect(dialog).toHaveCount(0);
+			expect(setConfigCalls).toHaveLength(1);
+
+			// Beside the locked Save, not at the end of what the dialog scrolls.
+			await encoder.click();
+			const save = page.getByRole("dialog").getByRole("button", { name: "Save", exact: true });
+			await expect(save).toBeDisabled();
+			await expect(save).toHaveAccessibleDescription("Applying…");
+			await expect(page.getByTestId("app-dialog-primary-reason")).toBeInViewport({ ratio: 1 });
+			await page.keyboard.press("Escape");
+			await expect(page.getByRole("dialog")).toHaveCount(0);
+			await match.focus();
+
+			program = { program_session: session };
+			for (const answer of heldReplies)
+				answer({
+					success: false,
+					applied: {},
+					configChange: { result: "rejected", reason: "live_output_unconfirmed" },
+				});
+			publishStatus();
+			await expect(page.getByText("Failed to save").first()).toBeVisible();
+			await expect(match).not.toHaveAttribute("aria-disabled", "true");
+			await expect(match).toBeFocused();
+			expect(await places()).toEqual(before);
+		});
+	}
 });

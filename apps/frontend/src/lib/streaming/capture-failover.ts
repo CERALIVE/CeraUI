@@ -33,6 +33,8 @@ export interface MatchAction {
 	resolution: Resolution;
 	framerate: Framerate;
 	temporaryOutputFor?: string;
+	/** Shown but inert: this browser's live change is still running. */
+	held?: boolean;
 }
 
 // LiveView owns current-link and Switch evidence. Both the confirmation and

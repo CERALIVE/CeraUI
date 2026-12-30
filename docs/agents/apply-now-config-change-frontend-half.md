@@ -25,7 +25,9 @@ reconciliation) is documented in
   `reconfiguring` lifecycle covers local dispatch and locks competing composition
   writes. Before admission, Live says it is waiting for the engine to accept the
   change, including on passive tabs. Only the `config-change` stream can show
-  the restart banner, after the producer reports `applying` for that attempt.
+  the **Applying…** banner, after the producer reports `applying` for that
+  attempt. It never claims a restart: many changes keep the stream running, and
+  the phase does not say which rebuild it.
   An admitted phase stays visible while Stop owns lifecycle. `reduceConfigChange`
   (`lib/streaming/configChangePhase.ts`) drops a terminal phase that contradicts
   a KNOWN current attempt, but ADOPTS one for an unknown attempt — a client that
@@ -99,7 +101,15 @@ camera advice, a temporary one says the device couldn't use those settings.
 `live_session_mismatch` means the edit is no longer a temporary change of that
 program: another stream, a Stop, lost support or a pair that is native by now.
 The device keeps the stream and preset unchanged. A displayed size can outlive permission to edit it.
-Use the existing localized save failure, never the raw reason or a retry.
+Never show the raw reason or retry. `configChangeReport` words every refusal:
+
+- `busy`: **Device is busy, try again in a moment**.
+- `live_session_mismatch`, `live_program_unconfirmed`: the device never judged
+  the settings, and another browser can have put the same ones on air. Say the
+  device is busy while another change is known to run, otherwise **Change not
+  confirmed.** After a mismatch the page also reads the status again.
+- Every other reason: the device looked and refused, and nothing was applied or
+  saved. Only these are the localized save failure.
 
 Idle and next Start saves still require a compatible camera preset. Keep
 the native save path only when the camera and pipeline match and the edit
@@ -111,10 +121,25 @@ Reject stale or mixed edits rather than saving them for next Start. An omitted
 `relay_protocol` stays absent from `setConfig` and its `applied` reply.
 Temporary success saves neither value and must not be reported as **Saved**.
 
-If `program_session` becomes null while Apply or Match is in flight, hold
-the result notice until the device identifies the program again. Show it
-once for the same stream. Discard it on Stop, disconnect or a different
-program. Never resend the request.
+A browser runs one live change at a time (`live-change.svelte.ts`), saved or
+temporary, because the device refuses a second one meanwhile. From the press
+until its result is shown, Match stays in place as an inert `aria-disabled`
+button described by **Applying…**, and Encoder Settings opens with Save locked
+and the reason beside it. Leaving Live changes neither the lock nor the result.
+Switch, Stop and Audio Settings are not part of it, and a change from another
+browser does not start it.
+
+If `program_session` becomes null meanwhile, the result waits until the device
+identifies the program again. Show it once, on whatever page the operator is by
+then. A Stop, a disconnect or a different program ends the lock and discards the
+result of a temporary change, except that the change itself stopped the stream.
+A saved change still reports its own result. After 95 seconds without an answer
+or a named program, say **Change not confirmed.** and unlock. A lost answer says
+the same, never that the save failed. Never resend the request.
+
+The device can still refuse because of another browser's change, which can be the
+same one. It announces that change before it refuses, so the page can name it. A
+refusal for a program that was replaced meanwhile stays silent.
 
 The stream keeps its live resolution and frame rate when a camera rejoins
 or CeraUI adopts that same stream. Read both values again after reconnecting.

@@ -105,7 +105,8 @@ const retimedInputId = $derived(
 const currentMatch = getContext<(() => MatchAction | undefined) | undefined>(CAMERA_MATCH);
 const matchAction = $derived(currentMatch ? currentMatch() : deriveMatchAction(activeEncode?.capture));
 
-const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm' });
+// The dialog's own button is filled, and outline names no text colour to replace its white.
+const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm', class: 'text-foreground' });
 
 const showCard = $derived(
 	sessionTargets === undefined
@@ -163,6 +164,16 @@ function kindBadgeClass(kind: DeviceKind): string {
 			<div class="flex items-center gap-1.5">
 				<RefreshCw aria-hidden={true} class="text-primary size-4 shrink-0" />
 				<span class="text-sm font-semibold">{m["live.summary.switchTitle"]()}</span>
+				{#if matchAction?.held}
+					<!-- On this line, so that nothing below it moves. -->
+					<span
+						class="text-muted-foreground ms-auto text-xs"
+						data-testid="match-camera-reason"
+						id="match-camera-reason"
+					>
+						{m["network.os.applying"]()}
+					</span>
+				{/if}
 			</div>
 
 			<ul class="space-y-2">
@@ -235,6 +246,7 @@ function kindBadgeClass(kind: DeviceKind): string {
 												buttonClasses={matchButtonClasses}
 												buttonText={m["live.capture.matchCamera"]({ mode: action.mode })}
 												confirmButtonText={m["live.capture.matchConfirmAction"]()}
+												heldBy={action.held ? 'match-camera-reason' : undefined}
 												onconfirm={() => onMatchCamera?.(action)}
 											>
 												{#snippet dialogTitle()}
