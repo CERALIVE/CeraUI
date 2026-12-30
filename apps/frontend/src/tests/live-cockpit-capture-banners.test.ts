@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import type { ActiveEncode } from "@ceraui/rpc/schemas";
 import { cleanup, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { deriveActiveSummary } from "$lib/streaming/sourceSummary";
 import { en } from "./helpers/catalog";
 
 vi.mock("$lib/components/custom/IngestStats.svelte", async () => ({
@@ -456,29 +458,57 @@ describe("LiveCockpit — suspension bands", () => {
 		},
 	);
 
-	it("names the backup camera's mode on the rate-adapted band", async () => {
+	// The camera on air sends 720p30. The engine keeps a smaller or a differently shaped
+	// picture as it is, so what viewers get can have another size.
+	it.each([
+		[
+			"a smaller vertical picture",
+			{ resolution: "480x852", tier: "480p", picture_shape: "vertical" },
+			"480p vertical 30fps",
+		],
+		[
+			"a picture in the shape of the feed",
+			{ resolution: "960x720", tier: "720p", picture_shape: "match-feed" },
+			"960x720 30fps",
+		],
+		["the camera's own size", { resolution: "1280x720" }, "720p 30fps"],
+		[
+			"another frame rate",
+			{ resolution: "1280x720", framerate: 25 },
+			"720p 25fps",
+		],
+	])("names the real output on the band: %s", async (_, output, mode) => {
+		const encode = {
+			...activeEncode(
+				"cam1",
+				captureBlock({
+					state: "degraded",
+					suspension: {
+						kind: "rate_adapted",
+						since_ms: 1,
+						resume_attempts: 0,
+					},
+					active_source: {
+						input_id: "cam1",
+						width: 1280,
+						height: 720,
+						framerate: 30,
+						retimed: false,
+						rescaled: false,
+					},
+				}),
+			),
+			...output,
+		};
 		const { getByTestId } = render(
 			LiveCockpit,
 			baseProps({
 				...twoCameras,
-				activeEncode: activeEncode(
-					"cam1",
-					captureBlock({
-						state: "degraded",
-						suspension: {
-							kind: "rate_adapted",
-							since_ms: 1,
-							resume_attempts: 0,
-						},
-						active_source: {
-							input_id: "cam1",
-							width: 1280,
-							height: 720,
-							framerate: 30,
-							retimed: false,
-							rescaled: false,
-						},
-					}),
+				activeEncode: encode,
+				liveSummary: deriveActiveSummary(
+					undefined,
+					encode as ActiveEncode,
+					undefined,
 				),
 			}),
 		);
@@ -486,12 +516,12 @@ describe("LiveCockpit — suspension bands", () => {
 		const band = getByTestId("rate-adapted-banner");
 		expect(band.textContent).toContain(en.live.capture.rateAdaptedTitle);
 		expect(band.textContent).toContain(
-			en.live.capture.rateAdaptedBody.replace("{mode}", "720p30"),
+			en.live.capture.rateAdaptedBody.replace("{mode}", mode),
 		);
-		expect(band.getAttribute("data-mode")).toBe("720p30");
+		expect(band.getAttribute("data-mode")).toBe(mode);
 	});
 
-	it("falls back to mode-less copy when the engine names no active source", async () => {
+	it("names no size on the rate-adapted band while the real output is unknown", async () => {
 		const { getByTestId } = render(
 			LiveCockpit,
 			baseProps({
