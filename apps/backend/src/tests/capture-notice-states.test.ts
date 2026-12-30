@@ -194,6 +194,29 @@ const sorted = (notices: readonly unknown[]) =>
 		JSON.stringify(a).localeCompare(JSON.stringify(b)),
 	);
 
+/** Of another kind, so what happens to the cameras says nothing about it. */
+const OTHER = ["notifications.noInternet", undefined];
+/** All that a page can still list from before a restart of CeraUI. */
+const BEFORE_RESTART = Object.entries({
+	"capture-standby": BLACK,
+	"capture-input-lost:video1": LOST("A", "B"),
+	"capture-input-lost:video9": LOST("B", "A"),
+	"capture-input-lost:unnamed": UNNAMED,
+	"active-source-lost": SOURCE_LOST,
+	no_internet: OTHER,
+}).map(([name, [key, params]]) => ({
+	name,
+	key,
+	params,
+	type: "warning",
+	msg: "From the last run.",
+	is_dismissable: true,
+	is_persistent: true,
+	duration: 0,
+	revision: 1,
+	publisher: "the last run",
+}));
+
 /** The standing notices of one open page, folded as the page's own store does it. */
 function page() {
 	const listed = new Map<
@@ -202,8 +225,13 @@ function page() {
 	>();
 	return {
 		receive(data: unknown) {
-			const { show, remove, replay, publisher } =
-				notificationsMessageSchema.parse(data);
+			const {
+				show,
+				remove,
+				replay,
+				publisher,
+				settled = [],
+			} = notificationsMessageSchema.parse(data);
 			const names = new Set(show?.map(({ name }) => name));
 			if (replay)
 				for (const [name, entry] of listed)
@@ -213,6 +241,9 @@ function page() {
 				if (is_persistent)
 					listed.set(name, { from: sent.publisher, notice: [key, params] });
 			for (const { id } of remove ?? []) listed.delete(id);
+			for (const [name, { from }] of listed)
+				if (from !== publisher && settled.some((kind) => name.startsWith(kind)))
+					listed.delete(name);
 		},
 		notices: () => sorted([...listed.values()].map(({ notice }) => notice)),
 	};
@@ -362,11 +393,13 @@ describe.each(Object.entries(ROWS))("%s", (_, row) => {
 
 		const reloaded = page();
 		const second = page();
-		for (const tab of [away, reloaded, second]) {
+		const restarted = page();
+		restarted.receive({ show: BEFORE_RESTART });
+		for (const tab of [away, reloaded, second, restarted]) {
 			tab.receive(buildNotificationReplay(true));
 			open.add(tab);
 		}
-		const pages = { watching, away, reloaded, second };
+		const pages = { watching, away, reloaded, second, restarted };
 		const shown = () =>
 			Object.fromEntries(
 				Object.entries(pages).map(([which, tab]) => [which, tab.notices()]),
@@ -376,6 +409,7 @@ describe.each(Object.entries(ROWS))("%s", (_, row) => {
 			away: notices,
 			reloaded: notices,
 			second: notices,
+			restarted: sorted([...notices, OTHER]),
 		});
 		const notices = sorted(row.notices);
 		expect(shown()).toEqual(each(notices));
@@ -400,5 +434,9 @@ describe.each(Object.entries(ROWS))("%s", (_, row) => {
 		const reloaded = page();
 		reloaded.receive(buildNotificationReplay(true));
 		expect(reloaded.notices()).toEqual([]);
+		const restarted = page();
+		restarted.receive({ show: BEFORE_RESTART });
+		restarted.receive(buildNotificationReplay(true));
+		expect(restarted.notices()).toEqual([OTHER]);
 	});
 });

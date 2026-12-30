@@ -133,8 +133,16 @@ the backup or the second camera of the layout, C one that nobody chose:
 | A is back, encoded until passthrough resumes | none | none |
 
 Every page has the same list: `replay` carries all standing notices, each by its name, so it
-replaces what a page has and drops what has ended. `src/tests/capture-notice-states.test.ts`
-runs the table for an open page, one that reconnects, one that is reloaded and a second tab.
+replaces what a page has and drops what has ended. After a restart of CeraUI a page that
+stayed open still has the notices of the last run, which the new one never raised and cannot
+take down by name. So with its first full status `noteCaptureStatus` says that it knows the
+cameras (`settleNotifications`), and each page drops what an earlier run said about them.
+Until then the old notice stays. `src/tests/capture-notice-states.test.ts` runs the table for
+an open page, one that reconnects, one that is reloaded, a second tab and one from before a
+restart.
+
+There is one exception: after a restart of CeraUI, a lost second camera whose name nobody
+knows has no notice. Its number alone could be another camera's by now.
 
 - The engine reports what it cannot run right now in `capture.suspension`: the layout,
   passthrough or the set rate. That is no loss of its own and has no notice, only the band
@@ -144,6 +152,9 @@ runs the table for an open page, one that reconnects, one that is reloaded and a
   place, and A does not come back by itself. Once the operator has [swapped a waiting
   layout](../../../../docs/LIVE-SESSION-SWITCHING.md#swapping-a-waiting-layout-partial), its
   main camera is on air and the engine reports no suspension, so there is no band.
+- The quality band names the size and frame rate that viewers get, as the summary strip above
+  it does (`outputMode`). That is not always the size of the camera on air: the engine keeps
+  a smaller or a differently shaped picture as it is.
 - The source notice comes from the camera list, for the same loss. It is down while a
   notice here covers that loss (`noteSourceLossTold`). When the engine no longer reports the
   loss and A is still away, the next list raises it.

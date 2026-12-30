@@ -75,6 +75,9 @@ export const notificationsMessageSchema = z.object({
 	// Set on a replay that lists every standing notice: the backend process whose
 	// earlier notices have ended when they are not in `show`.
 	publisher: z.string().min(1).optional(),
+	// Kinds of notices, as name prefixes, whose state `publisher` knows by now. One that a
+	// page has from an earlier process has ended, unless `publisher` raised it as well.
+	settled: z.array(z.string().min(1)).optional(),
 	show: z.array(notificationSchema).optional(),
 	remove: z.array(notificationRemoveSchema).optional(),
 });

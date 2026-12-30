@@ -61,6 +61,7 @@ import { deriveCaptureBands, type MatchAction } from '$lib/streaming/capture-fai
 import { compositionGeometrySupported, compositionSupported } from '$lib/streaming/compositionSupport';
 import type { EncoderLoadReading } from '$lib/streaming/encoder-load';
 import { deriveLiveSourceState } from '$lib/streaming/live-source-state';
+import { outputMode } from '$lib/streaming/output-mode';
 import { type ActiveSummary, findSourceById } from '$lib/streaming/sourceSummary';
 import type { LinkSignal } from '$lib/types/hud';
 
@@ -309,6 +310,12 @@ const isPickOnAir = $derived(
 const captureBands = $derived(
 	isStreaming && !summaryMode ? deriveCaptureBands(activeEncode?.capture, isPickOnAir) : [],
 );
+// What viewers get, as the summary strip says it. The size of the camera on air can be
+// another one, and before the engine has reported, the summary has the saved settings.
+const adaptedMode = $derived.by(() => {
+	const { resolution, framerate } = outputMode(liveSummary);
+	return liveSummary.live && resolution && framerate ? `${resolution} ${framerate}` : undefined;
+});
 const onStandby = $derived(
 	isStreaming && !summaryMode && (liveSource.standby || captureBands.some((band) => band.kind === 'standby')),
 );
@@ -409,14 +416,14 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 						</div>
 					</div>
 				{:else if band.kind === 'rate-adapted'}
-					<div class={BAND_CLASS} data-mode={band.mode} data-testid="rate-adapted-banner" role="status">
+					<div class={BAND_CLASS} data-mode={adaptedMode} data-testid="rate-adapted-banner" role="status">
 						<Gauge aria-hidden={true} class={BAND_ICON_CLASS} />
 						<div class="min-w-0 space-y-0.5">
 							<p class="text-status-warning text-sm font-medium">{m["live.capture.rateAdaptedTitle"]()}</p>
 							<p class="text-muted-foreground text-xs">
-								{band.mode === undefined
+								{adaptedMode === undefined
 									? m["live.capture.rateAdaptedBodyUnknownMode"]()
-									: m["live.capture.rateAdaptedBody"]({ mode: band.mode })}
+									: m["live.capture.rateAdaptedBody"]({ mode: adaptedMode })}
 							</p>
 						</div>
 					</div>

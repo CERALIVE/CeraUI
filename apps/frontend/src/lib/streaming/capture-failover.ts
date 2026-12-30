@@ -21,11 +21,13 @@ export type CaptureStatus = NonNullable<ActiveEncode["capture"]>;
 /** The engine's synthetic black leg; never listed in `switch_targets`. */
 export const STANDBY_LEG_ID = "standby";
 
-export type CaptureBand =
-	| { kind: "standby" }
-	| { kind: "composition-suspended" }
-	| { kind: "passthrough-suspended" }
-	| { kind: "rate-adapted"; mode: string | undefined };
+export interface CaptureBand {
+	kind:
+		| "standby"
+		| "composition-suspended"
+		| "passthrough-suspended"
+		| "rate-adapted";
+}
 
 export interface MatchAction {
 	inputId: string;
@@ -91,14 +93,7 @@ export function deriveCaptureBands(
 		: undefined;
 	if (suspended === undefined) return [];
 	if (suspended === "passthrough-suspended" && isPickOnAir) return [];
-	if (suspended !== "rate-adapted") return [{ kind: suspended }];
-	const source = capture.active_source;
-	return [
-		{
-			kind: "rate-adapted",
-			mode: formatCaptureMode(source?.width, source?.height, source?.framerate),
-		},
-	];
+	return [{ kind: suspended }];
 }
 
 function exactResolutionRung(

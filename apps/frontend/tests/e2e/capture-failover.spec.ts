@@ -250,15 +250,15 @@ test.describe("Capture failover (functional)", () => {
 		await expect(page.getByTestId("match-camera-action")).toHaveCount(0);
 
 		// DEGRADED: the engine failed over to the slower backup and is repeating
-		// frames to keep the operator's 2160p60 — the band names the backup's mode,
-		// the active row shows the indicator, and the match action is offered.
+		// frames to keep the operator's 2160p60 — the band names that real output, not the
+		// backup's 1080p30, the active row shows the indicator, and the match action is offered.
 		activeEncode = RATE_ADAPTED_RETIMED;
 		publishStatus();
 		const adapted = page.getByTestId("rate-adapted-banner");
 		await expect(adapted).toBeVisible();
 		await expect(adapted).toHaveAttribute("role", "status");
-		await expect(adapted).toHaveAttribute("data-mode", "1080p30");
-		await expect(adapted).toContainText("1080p30");
+		await expect(adapted).toHaveAttribute("data-mode", "2160p 60fps");
+		await expect(adapted).toContainText("2160p 60fps");
 		await expect(page.getByTestId("source-selected-video1")).toBeVisible();
 		await expect(page.getByTestId("source-retimed-indicator")).toBeVisible();
 		await expect(page.getByTestId("source-retimed-indicator")).toContainText(

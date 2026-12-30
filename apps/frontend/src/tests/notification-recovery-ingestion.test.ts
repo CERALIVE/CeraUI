@@ -187,6 +187,78 @@ describe("persistent notifications are retractable", () => {
 		});
 	});
 
+	// The page stays open while CeraUI restarts and the engine streams on. The new process
+	// has never raised what the last one did, so it cannot take that down by name.
+	describe("once a restarted device knows its cameras, only its own notices about them stand", () => {
+		const LOST_CAMERAS = ["capture-", "active-source-lost"];
+		const sent = (publisher: string) => (name: string, revision: number) => ({
+			...notice(name, name, revision),
+			publisher,
+		});
+		const frame = (data: object) => handlers.message?.("notification", data);
+		const states: [string, string[], string[]][] = [
+			[
+				"black, then a backup is on air",
+				["capture-standby"],
+				["capture-input-lost:video1"],
+			],
+			[
+				"a backup, then black",
+				["capture-input-lost:video1"],
+				["capture-standby"],
+			],
+			["black before and after", ["capture-standby"], ["capture-standby"]],
+			["a lost camera, back meanwhile", ["capture-input-lost:video1"], []],
+			[
+				"a lost camera that another number names now",
+				["capture-input-lost:video1"],
+				["capture-input-lost:video4"],
+			],
+			[
+				"the loss by the camera list, then by the engine",
+				["active-source-lost"],
+				["capture-input-lost:video1"],
+			],
+			[
+				"two lost cameras, then one",
+				["capture-input-lost:video1", "capture-input-lost:video2"],
+				["capture-input-lost:video2"],
+			],
+			[
+				"a stream that ended meanwhile",
+				["capture-standby", "active-source-lost"],
+				[],
+			],
+		];
+		const standing = () => persistentNames().sort();
+
+		beforeEach(() => frame({ show: [sent("last-run")("hdmi_error", 1)] }));
+
+		it.each(states)("%s, when it knows at the login", (_, before, now) => {
+			frame({ show: before.map(sent("last-run")) });
+
+			frame({
+				replay: true,
+				show: now.map(sent("this-run")),
+				publisher: "this-run",
+				settled: LOST_CAMERAS,
+			});
+
+			expect(standing()).toEqual([...now, "hdmi_error"].sort());
+		});
+
+		it.each(states)("%s, when it knows after the login", (_, before, now) => {
+			frame({ show: before.map(sent("last-run")) });
+
+			frame({ replay: true, show: [], publisher: "this-run" });
+			expect(standing()).toEqual([...before, "hdmi_error"].sort());
+
+			for (const show of now.map(sent("this-run"))) frame({ show: [show] });
+			frame({ publisher: "this-run", settled: LOST_CAMERAS });
+			expect(standing()).toEqual([...now, "hdmi_error"].sort());
+		});
+	});
+
 	it("ignores the pre-#183 string removal that accompanies a typed one", () => {
 		show("ceralive_update", "A CeraLive update is available.", 7);
 
