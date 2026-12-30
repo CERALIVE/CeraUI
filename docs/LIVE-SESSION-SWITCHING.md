@@ -63,54 +63,54 @@ swaps the two and keeps the layout: it returns with the cameras in their new pla
 the missing one is back. Any other `switch-input` ends the layout, also a second one to
 the camera that has just become the main one.
 
-- **Offer.** `status.layout_swap_input` names the camera on air whose Switch swaps the
-  pair, or is null. `getLayoutSwapInput` needs a proven program, a layout that waits for
-  its main camera, no change under way, a leg that can be switched to, a record of the
-  running pair with a camera as the main source, and the second camera in the camera list
-  under that number. The engine can have it on air again up to one list earlier. A picture that a failed live change
-  could not prove withholds it, because the engine would end the layout. So does an engine
-  without `live-program-output`: that feature and the swap come in the same release.
+- **One rule.** While a layout waits, a switch to a camera is offered and made only when it can
+  be saved at once: both cameras of the resulting pair have a proven identity. The engine's
+  status names a camera by its number alone. So `provenCamera` takes the identity from the
+  engine's own list, and only while no plugged in or pulled camera is still to be listed and
+  the kernel has no other camera on that number. The missing main camera is known from the
+  record of the running stream.
+- **Offer.** `status.layout_switch` names each camera that has Switch while the layout waits,
+  and whether it can be pressed now. The camera on air is there only for the swap: not
+  without a proven program, a stable identity of the main camera or a leg that can be switched
+  to, not during a change, and not after one that left a picture the engine could not prove.
+  Nor with an engine without `live-program-output`: that feature and the swap come in the same
+  release. The field is null when no layout waits.
 - **Control.** `LiveSourceSwitch` shows the ordinary Switch beside Active on that row, also
-  when it is the only one. A press uses the offer up until the next status. While Match or an
-  Encoder Apply of this browser runs, it stays there inert beside Match, with the same
-  **Applying…**, so nothing moves
+  when it is the only one. A Switch that cannot be pressed yet stays in its place, inert, and is
+  described by **Checking…** until a list has the camera. A press uses the swap up until the
+  next status. While Match or an Encoder Apply of this browser runs, it is inert beside Match,
+  with the same **Applying…**
   ([one live change at a time](agents/apply-now-config-change-frontend-half.md)).
-- **Late press.** Another tab can press before it has seen the swap. `judgeOnAirSwitch`
-  lets a press on the camera on air through only when it is the offered swap, or when that
-  camera is surely not one of the pair. For the main camera it answers success and sends
-  nothing. For any other, and as long as an earlier switch is not saved yet, it answers
-  `SWITCH_FAILED` and sends nothing.
-- **Save.** The engine's answer decides what is saved, and the pair is judged by the stable
-  identity of each camera, never by its number: a camera can come back under another number,
-  or under the one that the missing camera had. `applySwitchInputFollow` takes the identity
-  from when the engine was asked, if the engine's list was up to date about that number then.
-  If not, `saveSwitch` holds the switch. The saved pair and the record of the running stream
-  stay as they are until a list names the camera by its USB device, and later switches wait
-  behind it, so all are saved in their order. A Stop, a new launch or a main camera saved
-  since ends the wait, and the last good pair stays. `layoutAfterSwitch` gives the old main
-  camera the second place, and gives no pair unless it is two different cameras. So the next
-  Start and a restart after a crash run the swapped pair.
+- **Press.** `judgeSwitch` judges a press right before the engine is asked, by the same rule,
+  and refuses with `SWITCH_FAILED` without sending anything. Another tab can press the camera
+  on air before it has seen the swap: that is answered with success, and nothing is sent.
+- **Save.** The judged pair goes with the request. When the engine has made the switch,
+  `applySwitchInputFollow` saves exactly that pair, in the settings and in the record of the
+  running stream. Nothing is looked up by number after the press, and nothing is saved later. If
+  the stream has ended meanwhile, the switch counts as failed and nothing is saved.
+- **Place of a lost camera.** The engine gives a camera that nobody chose the place of a lost
+  one when it gets that one's number. So Switch to such a camera on the number of the second one
+  swaps too. While one has the place of the main camera, there is no swap to save.
 
-A is the main camera and missing, B the second one, C one that nobody chose.
-`src/tests/layout-swap.test.ts` and `src/tests/layout-swap-identity.test.ts` run the table:
+Without a waiting layout, a switch is made and saved as before.
 
-| Situation | Offer | Press on the camera on air | Saved |
-|---|---|---|---|
-| B is on air and in the list, under any number, also A's old one | B | swaps | B and A |
-| B is on air and not in the list yet, or the list has another camera on its number | none | refused | nothing |
-| Another camera is on air on the number where the list still has B | none | refused | nothing |
-| The list loses B, or gives its number to another camera, before the engine answers | B, before | swaps | B and A |
-| Second press, from any tab, also after a restart of CeraUI | none | success, nothing sent | B and A already |
-| Second press after an answer of the engine that got lost | none | refused, nothing sent | nothing |
-| Nobody knows what the stream runs | none | refused | nothing |
-| C covers, B is back under any number and not in the list yet, Switch on B | none | refused until B is named | B and A, with the first list that names B |
-| The same, then a Stop, or B goes again before a list names it | none | refused | A and B, as before |
-| The same, then Switch on C before a list names B | none | refused until B is named | C and A, with the first list that names B |
-| C covers, A is back, Switch on A | none | success, nothing sent | A and B, as before |
-| C covers for both | none | ends the layout | C, and B stays the second camera |
+A is the main camera and missing, B the second one, C and D ones that nobody chose.
+`src/tests/layout-swap.test.ts` runs the table:
 
-A third camera that covers for both cameras of the layout is not one of the pair, so its row
-has no Switch.
+| Situation | Switch | Saved after a press |
+|---|---|---|
+| B is on air and listed, under any number, also A's old one | can be pressed | B and A |
+| B is on air and not listed yet, or the list has another camera on its number | Checking… | nothing |
+| B is on air, and D has got A's number and place | Checking… | nothing |
+| B is on air, and A has no stable identity | none | nothing |
+| C covers, B is back and listed, under any number | can be pressed | B and A |
+| C covers, B or D is there and not listed yet | Checking… | nothing |
+| C covers, A is back and listed | can be pressed, ends the layout | A and B, as before |
+| C covers, D is listed on B's old number | can be pressed | D and A |
+| C covers, D is listed on another number | can be pressed, ends the layout | D and B |
+| C covers for both | none on C | nothing |
+| Second press, from any tab, also after a restart of CeraUI | | B and A already, nothing sent |
+| Second press after an answer of the engine that got lost, or nobody knows what the stream runs | none | nothing |
 
 ## Historical npm dependency boundary (September 2026)
 

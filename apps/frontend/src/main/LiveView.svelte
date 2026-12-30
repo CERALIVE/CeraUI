@@ -1000,11 +1000,15 @@ const awaitingSwitch = $derived.by(() => {
 	);
 });
 const liveProgram = $derived(awaitingSwitch ? undefined : reportedProgram);
-// Only the device knows the pair it runs, so it names the camera whose Switch swaps a
-// waiting layout. One press uses the offer up: the last status can still carry it.
+// Only the device knows the pair it runs, so it says which cameras have Switch while a layout
+// waits for its main one, and whether it knows them well enough to save the switch.
+const layoutSwitch = $derived(statusFieldIsCurrent('layout_switch') ? getStatus()?.layout_switch : undefined);
+// The camera on air whose Switch swaps the pair. One press uses that up: the last status can
+// still carry it.
 const layoutSwapInput = $derived.by(() => {
-	const id = statusFieldIsCurrent('layout_swap_input') ? getStatus()?.layout_swap_input : undefined;
-	return id && (switchingInput === id || (currentCameraEncode && !awaitingSwitch)) ? id : undefined;
+	const id = getStatus()?.active_encode?.active_input;
+	if (!id || layoutSwitch?.[id] === undefined) return undefined;
+	return switchingInput === id || (currentCameraEncode && !awaitingSwitch) ? id : undefined;
 });
 $effect(() => {
 	if (awaitingCamera && !awaitingSwitch) awaitingCamera = undefined;
@@ -1785,6 +1789,7 @@ const configRows = $derived<ConfigRow[]>([
 			{switchingInput}
 			layoutSwapInput={liveChange ? liveChange.swapInput : layoutSwapInput}
 			layoutSwapHeld={liveChange !== undefined}
+			{layoutSwitch}
 			onSwitch={handleSwitchInput}
 			onMatchCamera={handleMatchCamera}
 			capabilities={getCapabilities()}

@@ -47,6 +47,8 @@ interface Props {
 	layoutSwapInput?: string | undefined;
 	/** That Switch is shown but inert: this browser's live change is still running. */
 	layoutSwapHeld?: boolean;
+	/** While a layout waits: false for a camera that the device does not know yet. */
+	layoutSwitch?: Readonly<Record<string, boolean>> | null | undefined;
 	/** Dispatch a live input switch (LiveView's handleSwitchInput). */
 	onSwitch?: (id: string) => void;
 	/** Adopt the backup camera's mode as the stream settings, after the operator confirms. */
@@ -68,6 +70,7 @@ const {
 	switchingInput,
 	layoutSwapInput = undefined,
 	layoutSwapHeld = false,
+	layoutSwitch = undefined,
 	onSwitch,
 	onMatchCamera = undefined,
 	sourceLost = false,
@@ -115,8 +118,14 @@ const matchAction = $derived(currentMatch ? currentMatch() : deriveMatchAction(a
 // The dialog's own button is filled, and outline names no text colour to replace its white.
 const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm', class: 'text-foreground' });
 
-/** Why Match and the swap of a waiting layout have to wait. */
+/** Why Match or a Switch has to wait. */
 const HELD_REASON_ID = 'match-camera-reason';
+const isUnknown = (id: string) => layoutSwitch?.[id] === false;
+const heldReason = $derived.by(() => {
+	if (matchAction?.held || (layoutSwapHeld && layoutSwapInput !== undefined))
+		return m["network.os.applying"]();
+	return rows.some(({ id }) => isUnknown(id)) ? m["network.devices.checkingTitle"]() : undefined;
+});
 
 const showCard = $derived(
 	sessionTargets === undefined
@@ -194,14 +203,14 @@ function kindBadgeClass(kind: DeviceKind): string {
 			<div class="flex items-center gap-1.5">
 				<RefreshCw aria-hidden={true} class="text-primary size-4 shrink-0" />
 				<span class="text-sm font-semibold">{m["live.summary.switchTitle"]()}</span>
-				{#if matchAction?.held || (layoutSwapHeld && layoutSwapInput !== undefined)}
+				{#if heldReason}
 					<!-- On this line, so that nothing below it moves. -->
 					<span
 						class="text-muted-foreground ms-auto text-xs"
 						data-testid="match-camera-reason"
 						id={HELD_REASON_ID}
 					>
-						{m["network.os.applying"]()}
+						{heldReason}
 					</span>
 				{/if}
 			</div>
@@ -295,11 +304,11 @@ function kindBadgeClass(kind: DeviceKind): string {
 									{/key}
 								{/if}
 								{#if source.id === layoutSwapInput}
-									{@render switchButton(source.id, displayName, false, layoutSwapHeld)}
+									{@render switchButton(source.id, displayName, false, layoutSwapHeld || isUnknown(source.id))}
 								{/if}
 							</span>
 						{:else}
-							{@render switchButton(source.id, displayName, source.lost)}
+							{@render switchButton(source.id, displayName, source.lost, isUnknown(source.id))}
 						{/if}
 					</li>
 				{/each}

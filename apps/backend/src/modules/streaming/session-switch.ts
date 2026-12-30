@@ -6,7 +6,8 @@ import {
 	SWITCH_INPUT_ERRORS,
 	type SwitchInputOutput,
 } from "@ceraui/rpc/schemas";
-import type { judgeOnAirSwitch } from "./layout-swap.ts";
+
+import type { judgeSwitch, LayoutSwitch } from "./layout-swap.ts";
 
 export interface SessionSwitchDeps {
 	readonly isStreaming: () => boolean;
@@ -16,9 +17,9 @@ export interface SessionSwitchDeps {
 	readonly captureFollow: (
 		id: string,
 		result: SwitchInputOutput,
+		change?: LayoutSwitch,
 	) => SwitchInputOutput;
-	/** Asked only for the camera that is on air already. */
-	readonly judgeOnAirSwitch: typeof judgeOnAirSwitch;
+	readonly judgeSwitch: typeof judgeSwitch;
 	readonly now: () => number;
 }
 
@@ -35,13 +36,14 @@ export async function switchSessionInput(
 	);
 	if (target === undefined)
 		return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
-	if (roster.active_input === inputId) {
-		const verdict = deps.judgeOnAirSwitch(inputId);
-		if (verdict === "refuse")
-			return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
-		if (verdict === "already-main")
-			return { success: true, active_input: inputId, gap_ms: 0 };
-	}
+	const verdict =
+		target.kind === "capture"
+			? deps.judgeSwitch(inputId, roster.active_input === inputId)
+			: "send";
+	if (verdict === "refuse")
+		return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
+	if (verdict === "done")
+		return { success: true, active_input: inputId, gap_ms: 0 };
 	const switched = await deps.switchTarget(target.input_id);
 	const result = {
 		success: true,
@@ -50,7 +52,11 @@ export async function switchSessionInput(
 	};
 	switch (target.kind) {
 		case "capture":
-			return deps.captureFollow(switched.active_input, result);
+			return deps.captureFollow(
+				switched.active_input,
+				result,
+				verdict === "send" ? undefined : verdict,
+			);
 		case "synthetic":
 		case "network":
 			return result;

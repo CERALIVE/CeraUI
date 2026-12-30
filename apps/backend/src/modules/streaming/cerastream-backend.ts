@@ -378,7 +378,7 @@ function defaultBridge(): CerastreamBridge {
 						{ broadcastMsg },
 						{ getIsStreaming },
 						{ getActiveEncodeStatus, getProgramSession },
-						{ getLayoutSwapInput },
+						{ getLayoutSwitch },
 						{ getActiveAudio, getAudioMixActive, getAudioOffActive },
 						{ getEngineBitrateStatus },
 						{ getPreviewEncoderRealizedStatus },
@@ -408,7 +408,7 @@ function defaultBridge(): CerastreamBridge {
 						active_audio: getActiveAudio(),
 						active_encode: getActiveEncodeStatus(),
 						program_session: getProgramSession(),
-						layout_swap_input: getLayoutSwapInput(),
+						layout_switch: getLayoutSwitch(),
 						engine_bitrate: getEngineBitrateStatus(),
 						preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 					});
