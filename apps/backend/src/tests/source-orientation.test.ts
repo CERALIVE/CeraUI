@@ -949,6 +949,87 @@ describe("saving the orientation", () => {
 		expect((await fixture.read()).source_orientation).toBeUndefined();
 	});
 
+	test.each(
+		(["with a layout", "without a layout"] as const).flatMap((layout) => [
+			[layout, "with its identity", "video1"] as const,
+			[layout, "with its identity", "video5"] as const,
+			[layout, "by its number alone", "video1"] as const,
+		]),
+	)(
+		"a replug keeps everything saved, %s, the camera saved %s, back as %s",
+		async (layout, saved, number) => {
+			const second = engineDevice(
+				"video2",
+				"uvc_h264",
+				POCKET3_MODES,
+				"SECOND",
+				"usb:2ca3:0023:SECOND",
+			);
+			const fixture = await sourceSelectionFixture(undefined, [
+				pocket3(),
+				second,
+				{ ...HDMI },
+			]);
+			const plug = (...cameras: typeof fixture.devices) => {
+				fixture.devices.splice(0, Number.POSITIVE_INFINITY, ...cameras);
+				return refreshSourcesForHotplug(cameras, {
+					fetchEngineDevices: async () => ({ devices: cameras }) as never,
+				});
+			};
+			const camera = () =>
+				getSourcesMessage().sources.find(({ id }) => id === number);
+			await plug(pocket3(number), second, { ...HDMI });
+			const { modes } = camera() as { modes?: unknown };
+			expect(modes).toBeDefined();
+			await plug(pocket3(), second, { ...HDMI });
+
+			await fixture.write({
+				input_mode: "uvc_h264",
+				source_orientation: "portrait",
+			});
+			Object.assign(getConfig(), {
+				...(saved === "by its number alone" && { source_stable_id: undefined }),
+				composition:
+					layout === "with a layout"
+						? {
+								secondary_input_id: "video2",
+								secondary_stable_id: "usb:2ca3:0023:SECOND",
+								layout: "pip-top-right",
+								alpha: 1,
+							}
+						: undefined,
+			});
+			saveConfig();
+			const choice = ({
+				source_orientation,
+				input_mode,
+				composition,
+			}: ReturnType<typeof getConfig>) => ({
+				source_orientation,
+				input_mode,
+				composition,
+			});
+			const before = choice(await fixture.read());
+
+			await plug(second, { ...HDMI });
+			expect(choice(await fixture.read())).toEqual(before);
+			await plug(pocket3(number), second, { ...HDMI });
+
+			expect(camera()).toMatchObject({ modes });
+			const after = await fixture.read();
+			expect(choice(after)).toEqual(before);
+			expect(after.source).toBe(number);
+			// The page can save the same camera, and its format, again.
+			for (const again of [
+				{ source: number },
+				{ input_mode: "uvc_h264", source_orientation: "portrait" },
+			] as const)
+				expect(await fixture.write(again)).toMatchObject({ success: true });
+			expect(choice(await fixture.read())).toEqual(before);
+			expect((await fixture.read()).source).toBe(number);
+		},
+	);
+
 	test("a live switch to another camera clears the saved choice and the restore snapshot, never the running camera's", async () => {
 		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
 		await fixture.write({ source_orientation: "portrait" });

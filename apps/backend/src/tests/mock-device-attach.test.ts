@@ -153,6 +153,18 @@ describe("setMockDeviceAttached seam (C7)", () => {
 		expect(live?.lost).toBeUndefined();
 	});
 
+	test("a camera is back with its formats at once, not at the next rescan", () => {
+		const camera = () =>
+			getSourcesMessage().sources.find((s) => s.id === USB_INPUT_ID);
+		const before = camera();
+		expect(before?.origin === "capture" && before.modes?.length).toBeTruthy();
+
+		setMockDeviceAttached(USB_INPUT_ID, false);
+		setMockDeviceAttached(USB_INPUT_ID, true);
+
+		expect(camera()).toEqual(before);
+	});
+
 	test("detach rebroadcasts BOTH devices and sources (combined transition)", () => {
 		const sink: string[] = [];
 		const client = {
