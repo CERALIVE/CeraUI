@@ -195,11 +195,10 @@ function kindBadgeClass(kind: DeviceKind): string {
 					<!-- A running source that VANISHED gets no lime affirmation — the lost
 					     banner is up and the operator is being told to leave this row. -->
 					{const affirmActive = $derived(isActive && source.lost !== true)}
-					{const canSwap = $derived(affirmActive && source.id === layoutSwapInput)}
 					<li
-						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 {canSwap
-							? 'flex-wrap'
-							: ''} {isActive ? 'border-primary/40 bg-primary/5' : 'border-border'}"
+						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 {isActive
+							? 'border-primary/40 bg-primary/5 flex-wrap'
+							: 'border-border'}"
 						data-source-switch-row={source.id}
 						data-active={isActive}
 					>
@@ -274,7 +273,7 @@ function kindBadgeClass(kind: DeviceKind): string {
 										</span>
 									{/key}
 								{/if}
-								{#if canSwap}
+								{#if source.id === layoutSwapInput}
 									{@render switchButton(source.id, displayName)}
 								{/if}
 							</span>

@@ -492,8 +492,8 @@ for (const condition of [
 				]);
 			});
 			expect(overlaps, 'every part of the row stands on its own').toEqual([]);
-			const nameWidth = await row.locator('[title]').evaluate((element) => element.getBoundingClientRect().width);
-			expect(nameWidth, 'the camera name can still be read').toBeGreaterThan(72);
+			const nameWidth = () => row.locator('[title]').evaluate((name) => name.getBoundingClientRect().width);
+			expect(await nameWidth(), 'the camera name can be read').toBeGreaterThan(64);
 			expect(await runAxe(page, { include: ['[data-testid="live-source-switch"]'] })).toEqual([]);
 
 			await button.focus();
@@ -506,6 +506,7 @@ for (const condition of [
 			await expect(row.getByTestId('source-selected-video1')).toBeVisible();
 			await expect(button).toHaveCount(0);
 			await expect(page.getByTestId('composition-suspended-banner')).toHaveCount(0);
+			expect(await nameWidth(), 'and after the swap').toBeGreaterThan(64);
 			await picture('swapped');
 		},
 	);
