@@ -9,6 +9,7 @@ import { emitEvent } from "../events/emit.ts";
 import {
 	notificationBroadcast,
 	notificationRemove,
+	settleNotifications,
 } from "../ui/notifications.ts";
 import {
 	type ArmedStreamConfig,
@@ -102,6 +103,8 @@ type BlackInput = keyof typeof BLACK_NOTICES;
 /** Each standing notice and the text it shows now. */
 const standing = new Map<string, string>();
 const UNNAMED_LOSS = "capture-input-lost:unnamed";
+/** Every notice about a lost camera, also the one that comes from the camera list. */
+const CAMERA_NOTICES = ["capture-", "active-source-lost"];
 /** A camera as the source list described it. The engine names an identity or not. */
 interface SeenCamera {
 	readonly id: string;
@@ -515,6 +518,7 @@ export function noteCaptureStatus(
 ): void {
 	if (!streaming) {
 		retractAll();
+		settleNotifications(CAMERA_NOTICES);
 		return;
 	}
 	if (capture === undefined) return;
@@ -723,4 +727,5 @@ export function noteCaptureStatus(
 		standbySince = undefined;
 		retract("capture-standby");
 	}
+	settleNotifications(CAMERA_NOTICES);
 }

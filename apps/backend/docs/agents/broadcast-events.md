@@ -188,7 +188,9 @@ and `tests/logger-listeners.test.ts`.
 `notifications.getPersistent` returns the live persistent set via
 `getPersistentNotifications(true)` (not an empty stub). The post-auth replay
 frame adds `replay: true` and the process's `publisher`, which tells a page that
-the list is complete. The one other notification frame a login gets shows or
+the list is complete, and `settled`: the kinds of notices this process knows the state
+of, so a page can end those from before a restart (`settleNotifications`, also sent live
+once). The one other notification frame a login gets shows or
 removes the "reload this page" notice (`rpc/middleware/ui-build.middleware.ts`).
 A login runs no command, and the CeraLive update notice is removed only live, from
 connected tabs. The frontend

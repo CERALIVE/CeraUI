@@ -225,9 +225,13 @@ function page() {
 	>();
 	return {
 		receive(data: unknown) {
-			const { show, remove, replay, publisher } =
-				notificationsMessageSchema.parse(data);
-			const { settled = [] } = data as { settled?: readonly string[] };
+			const {
+				show,
+				remove,
+				replay,
+				publisher,
+				settled = [],
+			} = notificationsMessageSchema.parse(data);
 			const names = new Set(show?.map(({ name }) => name));
 			if (replay)
 				for (const [name, entry] of listed)
