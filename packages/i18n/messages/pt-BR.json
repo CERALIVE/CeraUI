@@ -621,6 +621,7 @@
 	"live.inputPicker.switch": "Alternar",
 	"live.inputPicker.switchFailed": "Falha ao alternar entrada",
 	"live.inputPicker.switched": "Alternado em {ms}ms",
+	"live.inputPicker.savedChoiceUnchanged": "Alternado ao vivo, mas sua escolha salva para o próximo início não mudou.",
 	"live.inputPicker.switching": "Alternando…",
 	"live.inputPicker.title": "Fontes de entrada",
 	"live.modes.label": "Modo",

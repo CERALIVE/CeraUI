@@ -142,8 +142,12 @@ and the restoration marker carry it with no field of their own.
 - **The pair stays** when the second camera is picked and no camera can take its place: the main
   source is a test pattern or a network source, none is chosen, or the main camera was saved by a
   number alone that the picked one has now. A pick is refused as `composition_same_camera`, and
-  Switch changes only what is on air and answers with `source_saved: false`. The layout is not
-  turned off by itself, except on an engine without layouts, which cannot run it.
+  Switch changes only what is on air and answers with `source_saved: false`. It answers the same
+  for an input that CeraUI does not know, and the page says that the saved choice has not changed.
+  The layout is not turned off by itself, except on an engine without layouts, which cannot run it.
+- **A layout alone cannot name the main camera.** It is refused as `composition_same_camera` when
+  both have the same identity, or the same number and no identity. While only one of them has an
+  identity nothing tells, and it is saved.
 - **A save with a camera and a layout is judged once,** as the pair it leaves, before anything is
   written or sent. A refusal changes nothing. One camera named for both places is refused, as the
   engine does. The second camera picked together with another opacity or position is saved for the

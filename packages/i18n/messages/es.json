@@ -621,6 +621,7 @@
 	"live.inputPicker.switch": "Cambiar",
 	"live.inputPicker.switchFailed": "Error al cambiar la entrada",
 	"live.inputPicker.switched": "Cambiado en {ms}ms",
+	"live.inputPicker.savedChoiceUnchanged": "Cambiado en vivo, pero tu elección guardada para el próximo inicio no cambió.",
 	"live.inputPicker.switching": "Cambiando…",
 	"live.inputPicker.title": "Fuentes de entrada",
 	"live.modes.label": "Modo",

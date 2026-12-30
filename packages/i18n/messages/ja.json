@@ -573,6 +573,7 @@
 	"live.inputPicker.switch": "切り替え",
 	"live.inputPicker.switchFailed": "入力の切り替えに失敗しました",
 	"live.inputPicker.switched": "{ms}msで切り替え完了",
+	"live.inputPicker.savedChoiceUnchanged": "配信中の入力は切り替わりましたが、次回の開始用に保存された選択は変わっていません。",
 	"live.inputPicker.switching": "切り替え中…",
 	"live.inputPicker.title": "入力ソース",
 	"live.modes.label": "モード",

@@ -573,6 +573,7 @@
 	"live.inputPicker.switch": "전환",
 	"live.inputPicker.switchFailed": "입력 전환 실패",
 	"live.inputPicker.switched": "{ms}ms 만에 전환됨",
+	"live.inputPicker.savedChoiceUnchanged": "방송 중인 입력은 전환되었지만, 다음 시작을 위해 저장된 선택은 바뀌지 않았습니다.",
 	"live.inputPicker.switching": "전환 중…",
 	"live.inputPicker.title": "입력 소스",
 	"live.modes.label": "모드",
