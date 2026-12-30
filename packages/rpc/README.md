@@ -15,10 +15,11 @@ and lower facing the sockets with the components up. The ROCK's upper
 blue socket showed both halves of one hub on separate controllers. The
 Orange Pi's two blue sockets share one USB 3 connection through the onboard
 hub. These checks establish positions, not every speed or orientation.
-The December 15, 2026 ROCK capture (`S1_UP.trace`, lines 26 and 3675)
-also recorded a hub on `fc400000.usb` port 1 at 480 Mb/s and a device on
-`fc000000.usb` port 1 at 5000 Mb/s. The ROCK's internal modem slot remains
-unmapped.
+
+On December 15, 2026, the ROCK recorded a hub on `fc400000.usb` port 1
+at 480 Mb/s and a device on `fc000000.usb` port 1 at 5000 Mb/s. On
+December 30 at 17:00:44 UTC, a YubiKey in the upper blue socket appeared
+on `fc8c0000.usb` port 1 at 12 Mb/s. The internal modem slot remains unmapped.
 
 On the Orange Pi, full-speed devices use separate controllers for the
 upper and lower USB 2 sockets. Both blue sockets were observed at 480 and

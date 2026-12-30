@@ -2314,7 +2314,7 @@ it("groups both halves of the ROCK 5B+ upper blue hub and counts one unplug", as
 	]);
 });
 
-it("names the ROCK 5B+ reader positions but not the unverified slot or OHCI host", async () => {
+it("names the ROCK 5B+ reader and full-speed YubiKey positions but not the unverified slot", async () => {
 	const tree = await withTree(
 		[
 			...rockNormalTree(),
@@ -2329,15 +2329,26 @@ it("names the ROCK 5B+ reader positions but not the unverified slot or OHCI host
 				controller: "fc8c0000.usb",
 				busDriver: "ehci",
 				speed: "12",
+				vendor: "1050",
+				productId: "0407",
 			},
 		],
 		"detect",
 		(root) => rauc(root, "ceralive-rock-5b-plus"),
 	);
 	expect(tree.board).toBe("ROCK 5B+");
-	expect(pageFor(tree).groups.map((group) => group.nameKey)).not.toContain(
-		"network.devices.port.blueUpper",
+	expect(nodeNamed(tree, "6-1")).toMatchObject({
+		rootSpeedClass: "full",
+		speedMbps: 12,
+		socketKey: "blue-upper",
+		port: { scope: "socket", nameKey: "network.devices.port.blueUpper" },
+	});
+	const upper = pageFor(tree).groups.filter(
+		(group) => group.id === "blue-upper",
 	);
+	expect(upper.map((group) => group.rows.map((row) => row.state))).toEqual([
+		["on"],
+	]);
 	for (const [name, position] of Object.entries({
 		"1-1": "blueLower",
 		"2-1.1": "otherLower",
@@ -2351,12 +2362,10 @@ it("names the ROCK 5B+ reader positions but not the unverified slot or OHCI host
 	for (const name of ["2-1", "2-1.3"]) {
 		expect(nodeNamed(tree, name).port.scope).toBe("built-in");
 	}
-	for (const name of ["2-1.4", "6-1"]) {
-		expect(nodeNamed(tree, name).port).toMatchObject({
-			scope: "generic",
-			nameKey: null,
-		});
-	}
+	expect(nodeNamed(tree, "2-1.4").port).toMatchObject({
+		scope: "generic",
+		nameKey: null,
+	});
 });
 
 describe("Orange Pi 5 Plus plug captures, December 30, 2026", () => {

@@ -1,6 +1,7 @@
 [
 	"fc880000.usb:usb2:1",
 	"fcd00000.usb:usb3:1",
+	"fc8c0000.usb:1",
 	"fc400000.usb:usb2:1",
 	"fc400000.usb:usb3:1",
 	"fc800000.usb:usb2:1.1",
