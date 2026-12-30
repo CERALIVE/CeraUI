@@ -121,7 +121,7 @@ import {
 	resolveRoute,
 	routeCopy,
 } from '$lib/streaming/outputFormat';
-import { showWhenProgramReturns } from '$lib/streaming/pending-apply-notice.svelte';
+import { claimLiveApply, showWhenProgramReturns } from '$lib/streaming/pending-apply-notice.svelte';
 import {
 	buildServerSummary,
 	type Destination,
@@ -1053,13 +1053,14 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	// Neither the directive nor temporary output axes have a saved-config echo.
 	const fields = saved.temporaryOutputFor ? [] : Object.entries(input).filter(([field]) => field !== 'apply_now');
 	const currentEdit = captureStreamingEdit();
+	const replaced = saved.applyNow ? claimLiveApply() : () => false;
 	const session = getStreamSessionEpoch();
-	const current = () => currentEdit() && (!saved.temporaryOutputFor ||
-		(session === getStreamSessionEpoch() && saved.temporaryOutputFor === getStatus()?.program_session));
+	const current = () => currentEdit() && (!saved.temporaryOutputFor || (!replaced() &&
+		session === getStreamSessionEpoch() && saved.temporaryOutputFor === getStatus()?.program_session));
 	function notify(show: () => void) {
 		if (current()) show();
-		else if (saved.temporaryOutputFor && currentEdit() && session === getStreamSessionEpoch() &&
-			getStatus()?.program_session === null) {
+		else if (saved.temporaryOutputFor && currentEdit() && !replaced() &&
+			session === getStreamSessionEpoch() && getStatus()?.program_session === null) {
 			showWhenProgramReturns(() => { if (current()) show(); });
 		}
 	}
