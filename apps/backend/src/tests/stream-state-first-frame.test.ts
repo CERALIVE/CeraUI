@@ -173,6 +173,12 @@ describe("the first frame after a sign-in", () => {
 						throw new Error("inventory unavailable");
 					});
 				observeUsb({
+					busnum: 1,
+					devnum: 2,
+					product: "0bda:0066",
+					side: "usb2",
+					type: "0/0/0",
+					interfaces: "",
 					action: "remove",
 					devpath: "/devices/platform/aaaa0000.usb/usb1/1-1",
 				});

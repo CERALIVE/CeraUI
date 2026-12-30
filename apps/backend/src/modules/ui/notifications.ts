@@ -129,6 +129,21 @@ export function nextRevision(): number {
 	return ++revisionCounter;
 }
 
+const settled = new Set<string>();
+
+/**
+ * This process knows by now what the notices whose names start with `kinds` tell about. A
+ * page can still have some from before a restart of CeraUI. This process never raised them,
+ * so it cannot take them down by name. It says that only its own count from now on: once to
+ * the open pages, and to every later login with the replay.
+ */
+export function settleNotifications(kinds: readonly string[]): void {
+	const added = kinds.filter((kind) => !settled.has(kind));
+	if (added.length === 0) return;
+	for (const kind of added) settled.add(kind);
+	broadcastMsg("notification", { settled: added, publisher });
+}
+
 export function buildNotificationMsg(
 	n: Notification,
 	duration: number,
@@ -408,8 +423,8 @@ export function buildNotificationReplay(isAuthed: boolean) {
 	return {
 		...getPersistentNotifications(isAuthed),
 		replay: true as const,
-		// Only the full list tells a page which of this process's notices ended.
-		...(isAuthed ? { publisher } : {}),
+		// Only the full list tells a page which notices ended.
+		...(isAuthed ? { publisher, settled: [...settled] } : {}),
 	};
 }
 

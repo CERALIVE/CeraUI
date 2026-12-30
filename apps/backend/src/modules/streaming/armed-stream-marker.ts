@@ -255,11 +255,17 @@ export function launchSize(
 
 type RunningSize = Pick<
 	ArmedStreamConfig,
-	"picture_shape" | "composition" | "second_camera_left_out" | keyof HeldSize
+	| "picture_shape"
+	| "source"
+	| "source_stable_id"
+	| "selected_video_input"
+	| "composition"
+	| "second_camera_left_out"
+	| keyof HeldSize
 >;
 
 /**
- * The shape, size and layout of the stream that runs, or just ran: this process's own
+ * The shape, size and cameras of the stream that runs, or just ran: this process's own
  * launch, or the marker of a stream it adopted. Undefined when neither is there.
  */
 export function runningSize(): RunningSize | undefined {

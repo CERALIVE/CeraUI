@@ -549,6 +549,11 @@ export const statusResponseSchema = z.object({
 	active_encode: activeEncodeSchema.nullable().optional(),
 	// CeraUI binding for a temporary output edit, not an engine field.
 	program_session: z.uuid().nullable().optional(),
+	// While a layout waits for its main camera: the sources that have Switch, and whether it can
+	// be pressed now. False while the device still checks which camera has that id. One that it
+	// cannot name is left out. The one on air is here only if its Switch swaps the pair. Null
+	// when no layout waits.
+	layout_switch: z.record(z.string(), z.boolean()).nullable().optional(),
 	engine_bitrate: engineBitrateSchema.nullable().optional(),
 	preview_encoder_realized: previewEncoderRealizedSchema.nullable().optional(),
 	network_ingest: networkIngestSchema.nullable().optional(),

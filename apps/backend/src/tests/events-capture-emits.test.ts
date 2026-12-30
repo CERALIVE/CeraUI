@@ -180,7 +180,7 @@ test("input loss dedupes and each camera returns independently with product name
 
 test("a returned camera can become the active input", () => {
 	noteCaptureStatus(lost(0), true);
-	noteCaptureStatus(status(), true);
+	noteCaptureStatus(status(), true, "private-serial-0");
 	expect(events.at(-1)).toEqual({
 		code: "capture_input_returned",
 		params: { name: "Camera A", activeCamera: true },

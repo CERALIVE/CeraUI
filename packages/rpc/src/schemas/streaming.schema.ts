@@ -1551,6 +1551,9 @@ export const switchInputOutputSchema = z.object({
 	// input in Auto mode but the live follow could not be applied now and will be
 	// applied at the next stream start. Additive + optional; absent = no deferral.
 	audio_follow_pending: z.boolean().optional(),
+	// The picture is this input's, but the choice for the next start stays as it was: the saved
+	// layout has this camera already, or CeraUI does not know the input.
+	source_saved: z.literal(false).optional(),
 });
 export type SwitchInputOutput = z.infer<typeof switchInputOutputSchema>;
 

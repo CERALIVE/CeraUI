@@ -25,7 +25,10 @@ import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { getApplyNowGate } from "./config-change-bridge.ts";
 import { changesRunningStream } from "./config-change-candidate.ts";
 import type { InflightConfigMarker } from "./config-change-staging.ts";
-import { captureMode } from "./device-mode-guard.ts";
+import {
+	captureMode,
+	DEVICE_MODE_UNSUPPORTED_ERROR,
+} from "./device-mode-guard.ts";
 import { findSavedSource } from "./sources.ts";
 import { newAttemptId } from "./start-failure-taxonomy.ts";
 
@@ -142,24 +145,37 @@ type Selection = {
 	orientation: RuntimeConfig["source_orientation"];
 };
 
-/** Undefined keeps native save semantics. False refuses before any sibling write. */
+type LiveRefusal =
+	| "live_session_mismatch"
+	| "live_program_unconfirmed"
+	| "live_camera_unconfirmed"
+	| "live_output_unconfirmed"
+	| "live_format_unconfirmed"
+	| "live_capabilities_unconfirmed"
+	| "live_route_mismatch"
+	| "live_output_mixed"
+	| typeof DEVICE_MODE_UNSUPPORTED_ERROR;
+
+/** Undefined keeps native save semantics. Refusals precede every sibling write. */
 export function liveProgramChange(
 	input: StreamingSetConfigInput,
 	config: RuntimeConfig,
 	sources: readonly StreamSource[],
 	{ target, inputMode, orientation }: Selection,
-): InflightConfigMarker | "native" | false | undefined {
+): InflightConfigMarker | "native" | LiveRefusal | undefined {
 	if (
 		(input.resolution === undefined && input.framerate === undefined) ||
 		!changesRunningStream(input)
 	)
 		return;
 	const program = getApplyNowGate().liveProgram?.();
+	// Without an encode the program is unproven, which is not another session.
 	if (
+		program?.encode &&
 		input.temporary_output_for !== undefined &&
-		input.temporary_output_for !== program?.sessionId
+		input.temporary_output_for !== program.sessionId
 	)
-		return false;
+		return "live_session_mismatch";
 	if (!program?.caps.features?.includes(LIVE_PROGRAM_OUTPUT_FEATURE)) return;
 	const { caps, encode } = program;
 	const saved = findSavedSource(config, sources);
@@ -171,7 +187,7 @@ export function liveProgramChange(
 		encode.route_reason === "passthrough" ||
 		!id
 	)
-		return false;
+		return "live_program_unconfirmed";
 	if (saved?.pipelineId === config.pipeline && ordinarySource(saved, encode))
 		return;
 	// A compositor briefly keeps the missing main's name until suspension.
@@ -195,11 +211,11 @@ export function liveProgramChange(
 		capture.degraded_inputs.some((row) => row.input_id === camera.id) ||
 		(capture.active_source && capture.active_source.input_id !== camera.id)
 	)
-		return false;
+		return "live_camera_unconfirmed";
 
 	const tier = outputTier(encode);
 	const rate = AVAILABLE_FRAMERATES.find((value) => value === encode.framerate);
-	if (!tier || !rate) return false;
+	if (!tier || !rate) return "live_output_unconfirmed";
 	const resolution = input.resolution ?? tier;
 	const framerate = input.framerate ?? rate;
 	const pair = { resolution, framerate };
@@ -214,25 +230,26 @@ export function liveProgramChange(
 			: !codec ||
 				(!mode && (camera.inputModes?.length || camera.kind !== family)))
 	)
-		return false;
+		return "live_format_unconfirmed";
 	const pipeline = mode?.pipelineId ?? camera.pipelineId;
 	const source = caps.sources.find((row) => row.id === pipeline);
 	const encoder = caps.encoders?.find((row) => row.codec === encode.codec);
+	if (!source || (caps.encoders && !encoder))
+		return "live_capabilities_unconfirmed";
 	if (
-		!source?.supports_resolution_override ||
+		!source.supports_resolution_override ||
 		!source.supports_framerate_override ||
 		!AVAILABLE_FRAMERATES.includes(framerate) ||
 		!fits(tier, caps.platform.max_resolution) ||
 		!fits(resolution, caps.platform.max_resolution) ||
 		!caps.encoder.codecs.includes(encode.codec) ||
-		(caps.encoders &&
-			(!encoder ||
-				!fits(tier, encoder.max_resolution) ||
+		(encoder &&
+			(!fits(tier, encoder.max_resolution) ||
 				!fits(resolution, encoder.max_resolution) ||
 				rate > encoder.max_framerate ||
 				framerate > encoder.max_framerate))
 	)
-		return false;
+		return DEVICE_MODE_UNSUPPORTED_ERROR;
 
 	if (input.source !== undefined && target?.origin !== "capture") return;
 	const selected =
@@ -257,7 +274,7 @@ export function liveProgramChange(
 		(input.selected_video_input !== undefined &&
 			input.selected_video_input !== selected.id)
 	)
-		return false;
+		return "live_route_mismatch";
 
 	// Only a genuine pick replaces the observed capture family. Even then the
 	// live delta inherits missing axes from the program, not the saved preset.
@@ -317,7 +334,7 @@ export function liveProgramChange(
 				key !== "framerate",
 		)
 	)
-		return false;
+		return "live_output_mixed";
 	return {
 		attemptId: newAttemptId(),
 		startedAt: Date.now(),

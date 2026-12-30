@@ -181,6 +181,8 @@ for (const [width, height, languages, tag] of [
 			await page.goto(width === 800 ? "/?mode=touch" : "/");
 			await ensureAuthenticated(page);
 			await navigateTo(page, "settings");
+			// The first reading takes a second line at 320 px, which moves an open menu down.
+			await expect(page.getByTestId("device-stat-network-value")).toBeVisible({ timeout: 10_000 });
 			const root = page.locator("html");
 			await expect(root).toHaveAttribute("lang", "en");
 			if (width === 800) await expect(root).toHaveAttribute("data-layout-mode", "touch");

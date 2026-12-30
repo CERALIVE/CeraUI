@@ -69,6 +69,7 @@ import { ingestBuffering } from "$lib/stores/buffering.svelte";
 import { markSessionExpired } from "$lib/stores/connection-ux.svelte";
 import {
 	dismiss as dismissNotification,
+	endEarlier as endEarlierNotifications,
 	push as pushNotification,
 	replay as replayNotifications,
 } from "$lib/stores/notifications.svelte";
@@ -1390,6 +1391,8 @@ function handleMessage(
 			for (const entry of message.remove ?? []) {
 				dismissNotification(entry.id);
 			}
+			if (message.settled && message.publisher)
+				endEarlierNotifications(message.settled, message.publisher);
 			break;
 		}
 

@@ -773,26 +773,43 @@ The full table, evidence and the fixed findings are in
 - **Exit condition:** both boards show a drawing that matches a check on the real hardware,
   an unconfirmed board shows none, and browser tests cover both cases.
 
-### DF-41: Recent changes can be wrong in rare USB timing cases
+### DF-41: Verify USB history with physical connections before release (resolved)
 
-- **Origin:** reviews of the USB history added in PR #1000. All cases come from simulated
-  data; none has been reproduced on a board.
-- **Where:** `apps/backend/src/modules/devices/usb-history.ts` and `usb-tree.ts`, mainly the
-  way a socket is identified before a scan has confirmed it.
-- **Cases:**
-  1. An unidentified device on a hub outlet, unplugged before a scan finishes and plugged
-     in again, shows as two entries instead of one counted twice.
-  2. A port speed that cannot be read for one scan records an unplug and a plug that did
-     not happen.
-  3. When the system renumbers a USB bus, one hub outlet splits into two histories and a
-     speed change is lost.
-  4. A healthy USB 3 hub, whose two halves arrive and leave at different moments, can show
-     a drop from 5000 to 480 Mb/s.
-- **Impact:** only the Recent changes list. Streaming, modems and the device list are not
-  affected.
-- **Do it better:** capture real event and scan sequences on the ROCK 5B+ and Orange Pi 5
-  Plus first. Then record a change only once a scan confirms the socket, keep state per
-  port half, and test many event and scan orderings automatically.
+- **Origin:** review of Recent changes. Synthetic tests now cover short hub outlet
+  visits, missing root speed, renumbering and staggered USB 3 hub halves.
+  Renumbering alone did not split a row: another drop before a scan, a change
+  in visible roots or an unrecognized host could also be involved.
+- **Where:** `apps/backend/src/modules/devices/usb-history.ts` and
+  `apps/backend/src/modules/cellular/udev-monitor.ts`.
+- **Resolved:** on December 30, 2026, the maintainer accepted the ROCK 5B+
+  hub results as sufficient. No further hardware test is required.
+- **ROCK 5B+:** the checks covered a card reader in all four USB-A sockets
+  and a Pocket 3 camera connecting and disconnecting. An external USB 3 hub
+  with two modems reconnected twice in the upper blue socket (both USB 2
+  and USB 3 halves) and once in the other upper socket. One brief modem
+  storage connection had no measured speed.
+- **Orange Pi 5 Plus:** the checks covered the reader, Pocket 3, receivers
+  and an FX30 in storage mode. No external hub return was recorded on this
+  board. Its blue sockets share an onboard hub.
+- **Replay:** replaying the recorded events on main produced no false,
+  duplicate or missing counts after the scans settled on either board.
+- **Limits:** the replay did not exercise rare monitor restarts. A scan
+  can see a short connection before the monitor exits. A delayed notification
+  after restart can count it twice.
+  Conversely, if a controller reuses the same number, path and model during
+  the gap, a scan can miss a replug. The monitor can report live before it
+  starts listening. Unseen visits and unmeasured speeds cannot be reconstructed.
+
+### DF-42: Check USB labels and confirmed port names after release
+
+- **Origin:** USB devices release checklist, items 11 and 15.
+- **Where:** `packages/i18n/messages/`, `packages/rpc/src/boards/` and the English
+  and es-419 board, System and stream troubleshooting pages on docs.ceralive.tv.
 - **Owner:** the CeraUI maintainer.
-- **Exit condition:** the four cases and the recorded board sequences pass as tests, before
-  the release that first ships Recent changes.
+- **Status:** open. System and stream troubleshooting already describe Recent
+  changes in both languages as Planned. Local drafts for both boards use the
+  [dated socket checks](../packages/rpc/README.md#usb-devices-exists) and explain
+  that the Orange Pi's blue sockets share one USB 3 connection.
+- **Exit condition:** as each feature ships, check both languages against the
+  released catalogs, review the Planned badges and verify the port names and
+  Recent changes guidance on the published site.

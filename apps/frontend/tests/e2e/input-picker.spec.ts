@@ -212,25 +212,38 @@ test.describe("input picker mock negative coverage (Task 34)", () => {
 		backendRpc,
 		page,
 	}) => {
-		await setDeviceAttached(backendRpc, "usb", false);
-		await setDeviceAttached(backendRpc, "usb", true);
-
-		const row = deviceRow(page, "usb");
-		await expect(row).toBeVisible({ timeout: 8000 });
-
-		await row.locator("[data-switch-input]").click();
-		await page.waitForFunction(
-			(inputId) => window.__cera.switchResult(inputId) !== undefined,
-			"usb",
-			{ timeout: 8000 },
-		);
-		expect(await switchResult(page, "usb")).toEqual({
-			success: false,
-			error: "SOURCE_LOST",
+		// The device refuses a switch without a stream, so the page's status alone is not enough.
+		await backendRpc.call(["streaming", "setConfig"], {
+			srtla_addr: "127.0.0.1",
+			srtla_port: 5000,
+			srt_streamid: "e2e",
 		});
-		await expect(page.getByText(/source unavailable/i)).toBeVisible({
-			timeout: 8000,
-		});
+		expect(
+			await backendRpc.call(["streaming", "start"], { source: "hdmi" }),
+		).toMatchObject({ success: true });
+		try {
+			await setDeviceAttached(backendRpc, "usb", false);
+			await setDeviceAttached(backendRpc, "usb", true);
+
+			const row = deviceRow(page, "usb");
+			await expect(row).toBeVisible({ timeout: 8000 });
+
+			await row.locator("[data-switch-input]").click();
+			await page.waitForFunction(
+				(inputId) => window.__cera.switchResult(inputId) !== undefined,
+				"usb",
+				{ timeout: 8000 },
+			);
+			expect(await switchResult(page, "usb")).toEqual({
+				success: false,
+				error: "SOURCE_LOST",
+			});
+			await expect(page.getByText(/source unavailable/i)).toBeVisible({
+				timeout: 8000,
+			});
+		} finally {
+			await backendRpc.call(["streaming", "stop"], {});
+		}
 	});
 
 	test("a just-unplugged device that was never streamed leaves the live-switch list", async ({

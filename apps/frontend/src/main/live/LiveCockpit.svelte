@@ -61,7 +61,8 @@ import { deriveCaptureBands, type MatchAction } from '$lib/streaming/capture-fai
 import { compositionGeometrySupported, compositionSupported } from '$lib/streaming/compositionSupport';
 import type { EncoderLoadReading } from '$lib/streaming/encoder-load';
 import { deriveLiveSourceState } from '$lib/streaming/live-source-state';
-import type { ActiveSummary } from '$lib/streaming/sourceSummary';
+import { outputMode } from '$lib/streaming/output-mode';
+import { type ActiveSummary, findSourceById } from '$lib/streaming/sourceSummary';
 import type { LinkSignal } from '$lib/types/hud';
 
 import AudioMixer from './AudioMixer.svelte';
@@ -95,6 +96,9 @@ interface Props {
 	activeEncode?: ActiveEncode | null | undefined;
 	activeInput?: string | undefined;
 	switchingInput?: string | undefined;
+	layoutSwapInput?: string | undefined;
+	layoutSwapHeld?: boolean;
+	layoutSwitch?: Readonly<Record<string, boolean>> | null | undefined;
 	onSwitch?: (id: string) => void;
 	/** Adopt the backup camera's mode as the stream settings (LiveView's apply-now save). */
 	onMatchCamera?: (action: MatchAction) => void;
@@ -181,6 +185,9 @@ const {
 	activeEncode = undefined,
 	activeInput = undefined,
 	switchingInput = undefined,
+	layoutSwapInput = undefined,
+	layoutSwapHeld = false,
+	layoutSwitch = undefined,
 	onSwitch = undefined,
 	onMatchCamera = undefined,
 	capabilities = undefined,
@@ -287,6 +294,17 @@ const liveSource = $derived(
 	}),
 );
 const activeSourceLost = $derived(liveSource.sourceLost);
+const pickedSource = $derived(
+	findSourceById(config?.source, sources?.sources) ??
+		findSourceById(config?.selected_video_input, sources?.sources),
+);
+// Without a row for the picked camera, the ids the backend compares are all there is.
+const isPickOnAir = $derived(
+	activeEncode?.active_input !== undefined &&
+		(pickedSource
+			? pickedSource.id === liveSource.runningSource?.id
+			: [config?.source, config?.selected_video_input].includes(activeEncode.active_input)),
+);
 
 // Capture failover bands, derived from the engine's own capture block. Standby
 // takes precedence over the source-lost and signal-lost alerts: all three name
@@ -294,8 +312,14 @@ const activeSourceLost = $derived(liveSource.sourceLost);
 // about it. The all-links-down alert stays independent — a dead bond is a
 // different fact from a dead camera.
 const captureBands = $derived(
-	isStreaming && !summaryMode ? deriveCaptureBands(activeEncode?.capture) : [],
+	isStreaming && !summaryMode ? deriveCaptureBands(activeEncode?.capture, isPickOnAir) : [],
 );
+// What viewers get, as the summary strip says it. The size of the camera on air can be
+// another one, and before the engine has reported, the summary has the saved settings.
+const adaptedMode = $derived.by(() => {
+	const { resolution, framerate } = outputMode(liveSummary);
+	return liveSummary.live && resolution && framerate ? `${resolution} ${framerate}` : undefined;
+});
 const onStandby = $derived(
 	isStreaming && !summaryMode && (liveSource.standby || captureBands.some((band) => band.kind === 'standby')),
 );
@@ -396,14 +420,14 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 						</div>
 					</div>
 				{:else if band.kind === 'rate-adapted'}
-					<div class={BAND_CLASS} data-mode={band.mode} data-testid="rate-adapted-banner" role="status">
+					<div class={BAND_CLASS} data-mode={adaptedMode} data-testid="rate-adapted-banner" role="status">
 						<Gauge aria-hidden={true} class={BAND_ICON_CLASS} />
 						<div class="min-w-0 space-y-0.5">
 							<p class="text-status-warning text-sm font-medium">{m["live.capture.rateAdaptedTitle"]()}</p>
 							<p class="text-muted-foreground text-xs">
-								{band.mode === undefined
+								{adaptedMode === undefined
 									? m["live.capture.rateAdaptedBodyUnknownMode"]()
-									: m["live.capture.rateAdaptedBody"]({ mode: band.mode })}
+									: m["live.capture.rateAdaptedBody"]({ mode: adaptedMode })}
 							</p>
 						</div>
 					</div>
@@ -509,16 +533,18 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 			     switch while streaming (SourceSection's streaming branch never mounts
 			     here). Self-gates: renders nothing unless the running source is capture
 			     AND ≥2 capture sources exist — plus `sourceLost`, which keeps the card
-			     up for exactly the alert above. The lost banner tells the operator to
-			     "switch to another source to keep your stream alive", so the two MUST
-			     be driven by one verdict; when they were derived independently the
-			     alert outlived the affordance and instructed an impossible action. -->
+			     up for exactly the alert above. Switching is the way out of a lost
+			     source while live, so the two MUST be driven by one verdict; when they
+			     were derived independently the alert outlived the affordance. -->
 			<LiveSourceSwitch
 				{sources}
 				{config}
 				{activeEncode}
 				{activeInput}
 				{switchingInput}
+				{layoutSwapInput}
+				{layoutSwapHeld}
+				{layoutSwitch}
 				{onSwitch}
 				{onMatchCamera}
 				sourceLost={activeSourceLost}

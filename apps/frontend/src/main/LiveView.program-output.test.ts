@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { m } from "@ceraui/i18n/svelte";
-import type {
-	ActiveEncode,
-	CapabilitiesMessage,
-	CaptureStreamSource,
+import {
+	type ActiveEncode,
+	type CapabilitiesMessage,
+	type CaptureStreamSource,
+	CONFIG_CHANGE_EVENT,
 } from "@ceraui/rpc/schemas";
 import {
 	cleanup,
@@ -20,6 +21,7 @@ import {
 	destroyDirtyRegistry,
 	isPending,
 } from "$lib/rpc/dirty-registry.svelte";
+import { CallTimeoutError } from "$lib/rpc/rpc-timeouts";
 import { destroyStreamingOptimism } from "$lib/rpc/streaming-optimism.svelte";
 import {
 	getConfig,
@@ -35,13 +37,17 @@ import LiveView from "./LiveView.svelte";
 
 const setConfig = vi.hoisted(() => vi.fn());
 const switchInput = vi.hoisted(() => vi.fn());
+const readStatus = vi.hoisted(() => vi.fn());
 const connection = vi.hoisted(() => vi.fn<(state: string) => void>());
 vi.mock("$lib/config", () => ({
 	navElements: { network: { label: "Network" } },
 }));
 vi.mock("$lib/rpc/client", async (original) => ({
 	...(await original<Record<string, unknown>>()),
-	rpc: { streaming: { setConfig, switchInput } },
+	rpc: {
+		streaming: { setConfig, switchInput },
+		status: { getStatus: readStatus },
+	},
 	rpcClient: {
 		onMessage: vi.fn(),
 		onConnectionChange: (receive: (state: string) => void) => {
@@ -136,6 +142,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
 	switchInput.mockReset();
+	readStatus.mockReset().mockResolvedValue({});
 	setConfig
 		.mockReset()
 		.mockImplementation(({ apply_now, temporary_output_for: _, ...applied }) =>
@@ -746,6 +753,105 @@ it("restores legacy Match Camera after Switch without offering program editing",
 	]);
 });
 
+/** Sony, the main camera of a layout, is away. The backup covers for it alone. */
+function waitForSony(
+	cameras: Record<string, boolean> | null = { [backup.id]: true },
+	listed = Object.keys(cameras ?? { [backup.id]: true }),
+) {
+	const layout_switch = cameras && { a: true, ...cameras };
+	ingest("status", {
+		is_streaming: true,
+		stream_lifecycle: "streaming",
+		program_session: temporary.temporary_output_for,
+		layout_switch,
+		active_encode: {
+			...cover(),
+			switch_targets: [
+				...listed.map((input_id) => ({ kind: "capture" as const, input_id })),
+				{ kind: "synthetic", input_id: "a" },
+			],
+			capture: {
+				...cover().capture,
+				state: "degraded",
+				live_inputs: [backup.id],
+				degraded_inputs: [{ input_id: sony.id, cause: "no_signal" }],
+				...(layout_switch && {
+					suspension: {
+						kind: "composition_primary_absent",
+						since_ms: 1,
+						resume_attempts: 0,
+					},
+				}),
+			},
+		} satisfies ActiveEncode,
+	});
+}
+const swapButton = () =>
+	screen.queryByRole("button", {
+		name: `${m["live.inputPicker.switch"]()} \u2013 ${backup.displayName}`,
+	});
+
+it("offers Switch on the camera that covers for a layout's main camera, once", async () => {
+	ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+	waitForSony();
+	render(LiveView);
+	const reply = Promise.withResolvers<{
+		success: true;
+		active_input: string;
+	}>();
+	switchInput.mockReturnValueOnce(reply.promise);
+	const offered = swapButton();
+	if (!offered) throw new Error("Missing Switch on the covering camera");
+	expect(offered.textContent?.trim()).toBe(m["live.inputPicker.switch"]());
+	expect(screen.getByTestId(`source-selected-${backup.id}`)).toBeTruthy();
+	await fireEvent.click(offered);
+	expect(switchInput.mock.calls).toEqual([[{ input_id: backup.id }]]);
+	expect(swapButton()?.matches(":disabled")).toBe(true);
+	expect(swapButton()?.textContent?.trim()).toBe(
+		m["live.inputPicker.switching"](),
+	);
+	reply.resolve({ success: true, active_input: backup.id });
+	// The last status still has the offer, but the press has used it.
+	await waitFor(() => expect(swapButton()).toBeNull());
+	waitForSony(null);
+	expect(swapButton()).toBeNull();
+	expect(screen.getByTestId(`source-selected-${backup.id}`)).toBeTruthy();
+	// The pair can wait again later in the stream.
+	waitForSony();
+	expect(swapButton()).not.toBeNull();
+});
+
+it("offers the swap again after the device refuses it", async () => {
+	ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+	waitForSony();
+	render(LiveView);
+	using refused = vi.spyOn(toast, "error");
+	switchInput.mockResolvedValueOnce({ success: false, error: "SWITCH_FAILED" });
+	const offered = swapButton();
+	if (!offered) throw new Error("Missing Switch on the covering camera");
+	await fireEvent.click(offered);
+	await waitFor(() =>
+		expect(refused.mock.calls).toEqual([
+			[m["live.inputPicker.switchFailed"]()],
+		]),
+	);
+	expect(swapButton()?.matches(":disabled")).toBe(false);
+});
+
+it("takes the swap away when the device withdraws it, and never offers it on its own", () => {
+	ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+	waitForSony();
+	render(LiveView);
+	expect(swapButton()).not.toBeNull();
+	// Another tab has swapped the pair, or the program is no longer proven.
+	ingest("status", { layout_switch: null });
+	expect(swapButton()).toBeNull();
+	waitForSony();
+	expect(swapButton()).not.toBeNull();
+	ingest("status", { is_streaming: false, stream_lifecycle: "idle" });
+	expect(swapButton()).toBeNull();
+});
+
 it("accepts another tab's confirmed C cut instead of waiting forever for B", async () => {
 	const third = {
 		...backup,
@@ -891,6 +997,86 @@ it("cannot submit a draft from before a successful Switch on retained status", a
 	expect(save().disabled).toBe(true);
 });
 
+const encoderButton = () => screen.queryByTestId("open-encoder-dialog");
+/** The device does this with every cut, before it reports the camera on air again. */
+const withdraw = () =>
+	ingest("status", { active_encode: null, program_session: null });
+
+it.each(
+	(
+		["stays open", "closes before the answer", "closes after it"] as const
+	).flatMap((page) =>
+		(["was seen", "was never seen"] as const).map(
+			(target) => [page, target] as const,
+		),
+	),
+)(
+	"offers the encoder after another browser cut back (Live %s, the Switch target %s)",
+	async (page, target) => {
+		using told = results();
+		const { first, next, reply } = beginSwitch();
+		await fireEvent.click(next);
+		if (page === "closes before the answer") cleanup();
+		reply.resolve({ success: true, active_input: backup.id });
+		await waitFor(() => expect(told.shown()).toHaveLength(1));
+		if (page === "closes after it") cleanup();
+		withdraw();
+		if (target === "was seen") {
+			live(cover());
+			withdraw();
+		}
+		live(first);
+		if (page !== "stays open") render(LiveView);
+		await openEncoder();
+		expect(screen.getByTestId("encoder-active-source").dataset.sourceId).toBe(
+			sony.id,
+		);
+	},
+);
+
+it("takes the withdrawal that came before the answer as the one of its own cut", async () => {
+	const { first, next, reply } = beginSwitch();
+	await fireEvent.click(next);
+	withdraw();
+	reply.resolve({ success: true, active_input: backup.id });
+	await waitFor(() => expect(next.matches(":disabled")).toBe(false));
+	expect(encoderButton()).toBeNull();
+	live(first);
+	expect(encoderButton()).not.toBeNull();
+});
+
+it("does not take a stale report of the old camera as proof while Live is closed", async () => {
+	const { first, next, reply } = beginSwitch();
+	await fireEvent.click(next);
+	reply.resolve({ success: true, active_input: backup.id });
+	await waitFor(() => expect(next.matches(":disabled")).toBe(false));
+	cleanup();
+	live(first);
+	// Another report, but the device never withdrew the old picture before it.
+	live({ ...first, framerate: 30 });
+	render(LiveView);
+	expect(encoderButton()).toBeNull();
+	live(cover());
+	expect(encoderButton()).not.toBeNull();
+});
+
+it("stops waiting for the Switch target after 95 seconds", async () => {
+	const { first, next, reply } = beginSwitch();
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		await fireEvent.click(next);
+		reply.resolve({ success: true, active_input: backup.id });
+		await vi.advanceTimersByTimeAsync(0);
+		live(first);
+		await vi.advanceTimersByTimeAsync(94_999);
+		expect(encoderButton()).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(encoderButton()).not.toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 async function openMatch() {
 	ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
 	live(cover());
@@ -975,21 +1161,30 @@ it("does not promise saved settings for Match Camera on a temporary cover", asyn
 	expect(setConfig).not.toHaveBeenCalled();
 });
 
-it.each(["same", "replacement", "reconnected"])(
-	"reports a Match refusal after missing telemetry only for the original stream (%s)",
-	async (stream) => {
+it.each(
+	["same", "replacement", "reconnected", "stopped"].flatMap((stream) =>
+		["stays open", "closes before the reply", "closes after the reply"].map(
+			(page) => [stream, page] as const,
+		),
+	),
+)(
+	"reports a Match refusal after missing telemetry only for the original stream (%s, Live %s)",
+	async (stream, page) => {
 		const dialog = await openMatch();
 		const reply = Promise.withResolvers<unknown>();
 		setConfig.mockReturnValueOnce(reply.promise);
 		using error = vi.spyOn(toast, "error");
 		await fireEvent.click(button(dialog, "Match camera"));
 		ingest("status", { active_encode: null, program_session: null });
+		// Navigation unmounts Live. The change and its answer go on.
+		if (page === "closes before the reply") cleanup();
 		reply.resolve({
 			success: false,
 			configChange: { result: "rejected", attemptId: "refused" },
 		});
 		await reply.promise;
 		await tick();
+		if (page === "closes after the reply") cleanup();
 		expect(error).not.toHaveBeenCalled();
 
 		if (stream === "reconnected") {
@@ -997,14 +1192,593 @@ it.each(["same", "replacement", "reconnected"])(
 			connection("connected");
 		}
 		if (stream === "replacement") live(cover(), crypto.randomUUID());
+		if (stream === "stopped")
+			ingest("status", { is_streaming: false, stream_lifecycle: "idle" });
 		live(cover());
 		live(cover());
+		// Coming back to Live must not repeat it.
+		if (page !== "stays open") render(LiveView);
 		expect(error.mock.calls.map(([message]) => message)).toEqual(
 			stream === "same" ? [m["notifications.saveFailed"]()] : [],
 		);
 		expect(setConfig).toHaveBeenCalledOnce();
 	},
 );
+
+const match720 = { resolution: "720p", framerate: 30 } as const;
+const answers = {
+	accepted: {
+		success: true,
+		applied: match720,
+		configChange: { result: "applied", attemptId: "match" },
+	},
+	saved: {
+		success: true,
+		applied: match720,
+		configChange: {
+			result: "applied",
+			attemptId: "match",
+			confirmation: "saved",
+		},
+	},
+	refused: {
+		success: false,
+		applied: {},
+		configChange: { result: "rejected", reason: "live_output_unconfirmed" },
+	},
+	"the end of the stream": {
+		success: false,
+		applied: {},
+		configChange: {
+			result: "rollback_failed",
+			attemptId: "match",
+			reason: "teardown_timeout",
+		},
+	},
+	"cut short by Stop": {
+		success: false,
+		applied: {},
+		configChange: {
+			result: "rollback_failed",
+			attemptId: "match",
+			reason: "stopped",
+		},
+	},
+	busy: { success: false, applied: {}, configChange: { result: "busy" } },
+	live_session_mismatch: {
+		success: false,
+		error: "live_session_mismatch",
+		applied: {},
+		configChange: { result: "rejected", reason: "live_session_mismatch" },
+	},
+	live_program_unconfirmed: {
+		success: false,
+		error: "live_program_unconfirmed",
+		applied: {},
+		configChange: { result: "rejected", reason: "live_program_unconfirmed" },
+	},
+} as const;
+type Answer = keyof typeof answers | "timed out";
+
+/** The device keeps its last picture settings but names no program meanwhile. */
+const changing = { stream_lifecycle: "reconfiguring", program_session: null };
+const matched = () => ({
+	...cover(),
+	resolution: "1280x720",
+	framerate: 30,
+});
+
+/** What the operator was told, on any page. */
+function results() {
+	const spies = (["success", "warning", "error"] as const).map((level) =>
+		vi.spyOn(toast, level),
+	);
+	return {
+		shown: () =>
+			spies.flatMap((spy) => spy.mock.calls.map(([message]) => message)),
+		[Symbol.dispose]: () => {
+			for (const spy of spies) spy.mockRestore();
+		},
+	};
+}
+
+async function sendMatch() {
+	const reply = Promise.withResolvers<unknown>();
+	setConfig.mockReturnValueOnce(reply.promise);
+	const dialog = await openMatch();
+	await fireEvent.click(button(dialog, "Match camera"));
+	expect(setConfig).toHaveBeenCalledOnce();
+	return reply;
+}
+
+async function answer(reply: PromiseWithResolvers<unknown>, outcome: Answer) {
+	if (outcome === "timed out") reply.reject(new CallTimeoutError("no reply"));
+	else reply.resolve(answers[outcome]);
+	await Promise.allSettled([reply.promise]);
+	await tick();
+}
+
+const matchButton = () =>
+	document.querySelector<HTMLElement>(
+		'[data-testid="match-camera-action"] button',
+	);
+
+/** On screen, focusable, and described by a reason anyone can read. */
+function expectHeld(
+	control: HTMLElement | null,
+	why = m["network.os.applying"](),
+): HTMLElement {
+	if (!control) throw new Error("Missing the held button");
+	expect(control.getAttribute("aria-disabled")).toBe("true");
+	expect(control.matches(":disabled")).toBe(false);
+	const reason = screen.getByTestId("match-camera-reason");
+	expect(control.getAttribute("aria-describedby")).toBe(reason.id);
+	expect(reason.textContent?.trim()).toBe(why);
+	return control;
+}
+
+async function expectMatchHeld() {
+	const trigger = expectHeld(matchButton());
+	const sent = setConfig.mock.calls.length;
+	await fireEvent.click(trigger);
+	await fireEvent.keyDown(trigger, { key: "Enter" });
+	expect(trigger.getAttribute("aria-expanded")).toBe("false");
+	expect(setConfig).toHaveBeenCalledTimes(sent);
+}
+
+function expectNotHeld() {
+	expect(matchButton()?.hasAttribute("aria-disabled") ?? false).toBe(false);
+	expect(screen.queryByTestId("match-camera-reason")).toBeNull();
+}
+
+it.each(
+	(["temporary", "saved"] as const).flatMap((kind) =>
+		(["accepted", "refused", "timed out"] as const).flatMap((outcome) =>
+			(
+				["stays open", "closes before the answer", "closes after it"] as const
+			).map((page) => [kind, outcome, page] as const),
+		),
+	),
+)(
+	"holds a %s Match that is %s until its one result is shown (Live %s)",
+	async (kind, outcome, page) => {
+		using told = results();
+		if (kind === "saved")
+			ingest("config", { ...getConfig(), source: backup.id, ...match720 });
+		const reply = await sendMatch();
+		expect(setConfig.mock.calls).toEqual([
+			[
+				{
+					...match720,
+					...(kind === "saved" ? { apply_now: true } : temporary),
+				},
+			],
+		]);
+		await expectMatchHeld();
+		ingest("status", changing);
+		await expectMatchHeld();
+
+		if (page === "closes before the answer") cleanup();
+		await answer(
+			reply,
+			kind === "saved" && outcome === "accepted" ? "saved" : outcome,
+		);
+		if (page === "closes after it") cleanup();
+		if (page !== "stays open") render(LiveView);
+		expect(told.shown()).toEqual([]);
+		await expectMatchHeld();
+
+		live(outcome === "accepted" ? matched() : cover());
+		live(outcome === "accepted" ? matched() : cover());
+		expect(told.shown()).toEqual([
+			outcome === "timed out"
+				? m["live.encoder.applyPhase.unconfirmed"]()
+				: outcome === "refused"
+					? m["notifications.saveFailed"]()
+					: kind === "saved"
+						? m["notifications.saved"]()
+						: m["live.encoder.applyPhase.applied"](),
+		]);
+		expectNotHeld();
+		expect(setConfig).toHaveBeenCalledOnce();
+	},
+);
+
+const streamEnds = [
+	[
+		"a Stop",
+		() => ingest("status", { is_streaming: false, stream_lifecycle: "idle" }),
+		crypto.randomUUID(),
+	],
+	[
+		"a lost connection",
+		() => {
+			const config = getConfig();
+			connection("disconnected");
+			connection("connected");
+			ingest("config", config);
+			ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+			ingest("capabilities", capabilities);
+		},
+		// The same stream can still run.
+		temporary.temporary_output_for,
+	],
+	["a new stream", () => {}, crypto.randomUUID()],
+] as const;
+
+it.each(streamEnds)(
+	"does not carry an unconfirmed Switch over %s",
+	async (_, end, program) => {
+		const { first, next, reply } = beginSwitch();
+		await fireEvent.click(next);
+		reply.resolve({ success: true, active_input: backup.id });
+		await waitFor(() => expect(next.matches(":disabled")).toBe(false));
+		cleanup();
+		end();
+		live(first, program);
+		render(LiveView);
+		expect(encoderButton()).not.toBeNull();
+	},
+);
+
+it.each(streamEnds)(
+	"frees the next change after %s and drops the old answer",
+	async (_, end, program) => {
+		using told = results();
+		const reply = await sendMatch();
+		await expectMatchHeld();
+		end();
+		live(cover(), program);
+		expectNotHeld();
+		await answer(reply, "refused");
+		expect(told.shown()).toEqual([]);
+		await fireEvent.click(button(document.body, "Match this camera (720p30)"));
+		const dialog = await screen.findByRole("alertdialog");
+		await fireEvent.click(button(dialog, "Match camera"));
+		expect(setConfig).toHaveBeenCalledTimes(2);
+		await waitFor(() =>
+			expect(told.shown()).toEqual([m["live.encoder.applyPhase.applied"]()]),
+		);
+	},
+);
+
+it("gives up after 95 seconds when the device never names the program again", async () => {
+	using told = results();
+	const dialog = await openMatch();
+	const reply = Promise.withResolvers<unknown>();
+	setConfig.mockReturnValueOnce(reply.promise);
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		await fireEvent.click(button(dialog, "Match camera"));
+		ingest("status", changing);
+		await answer(reply, "accepted");
+		ingest("status", { stream_lifecycle: "streaming" });
+		vi.advanceTimersByTime(94_999);
+		await tick();
+		expect(told.shown()).toEqual([]);
+		await expectMatchHeld();
+		vi.advanceTimersByTime(1);
+		await tick();
+		expect(told.shown()).toEqual([m["live.encoder.applyPhase.unconfirmed"]()]);
+		expect(matchButton()).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it.each([
+	["temporary", "the end of the stream"],
+	["saved", "the end of the stream"],
+	["temporary", "cut short by Stop"],
+	["saved", "cut short by Stop"],
+] as const)(
+	"tells what a %s change did to the stream (%s)",
+	async (kind, outcome) => {
+		using told = results();
+		if (kind === "saved")
+			ingest("config", { ...getConfig(), source: backup.id, ...match720 });
+		const reply = await sendMatch();
+		ingest("status", {
+			is_streaming: false,
+			stream_lifecycle: "idle",
+			active_encode: null,
+			program_session: null,
+		});
+		await answer(reply, outcome);
+		expect(told.shown()).toEqual(
+			outcome === "the end of the stream"
+				? [
+						`${m["live.encoder.applyPhase.rollbackFailed"]()} ${m["live.encoder.applyPhase.reasonTeardownTimeout"]()}`,
+					]
+				: [],
+		);
+	},
+);
+
+const switchOn = (id: string) =>
+	document.querySelector<HTMLElement>(`[data-switch-input="${id}"]`);
+
+async function expectSwapHeld() {
+	const swap = expectHeld(swapButton());
+	expect(swap.textContent?.trim()).toBe(m["live.inputPicker.switch"]());
+	// The device cannot name Sony, so it gets no Switch for the time of the change either.
+	expect(switchOn(sony.id)).toBeNull();
+	await fireEvent.click(swap);
+	expect(switchInput).not.toHaveBeenCalled();
+}
+
+it.each([
+	["Match", "still offers it"],
+	["Match", "has taken it back"],
+	["Encoder Apply", "still offers it"],
+])(
+	"holds the swap of a waiting layout during %s, and then the device %s",
+	async (change, then) => {
+		ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+		waitForSony(undefined, [backup.id, sony.id]);
+		render(LiveView);
+		const reply = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(reply.promise);
+		if (change === "Match") {
+			await fireEvent.click(
+				button(document.body, "Match this camera (720p30)"),
+			);
+			const dialog = await screen.findByRole("alertdialog");
+			await fireEvent.click(button(dialog, "Match camera"));
+		} else {
+			await openEncoder();
+			await choose("resolution", "720p");
+			await fireEvent.click(screen.getByTestId("encoder-apply-now"));
+			await fireEvent.click(save());
+		}
+		expect(setConfig).toHaveBeenCalledOnce();
+		await expectSwapHeld();
+		ingest("status", { ...changing, layout_switch: null });
+		await expectSwapHeld();
+		cleanup();
+		render(LiveView);
+		await answer(reply, "refused");
+		await expectSwapHeld();
+
+		waitForSony(then === "still offers it" ? undefined : null);
+		expectNotHeld();
+		if (then === "has taken it back") {
+			expect(swapButton()).toBeNull();
+			return;
+		}
+		const swap = swapButton();
+		if (!swap) throw new Error("Missing Switch on the covering camera");
+		expect(swap.hasAttribute("aria-disabled")).toBe(false);
+		switchInput.mockResolvedValueOnce({
+			success: true,
+			active_input: backup.id,
+		});
+		await fireEvent.click(swap);
+		expect(switchInput.mock.calls).toEqual([[{ input_id: backup.id }]]);
+	},
+);
+
+it.each([
+	["the covering camera", backup.id],
+	["another camera", "camera-c"],
+])(
+	"holds Switch on %s in place until the device knows which one it is",
+	async (_, id) => {
+		ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+		waitForSony({ [backup.id]: true, [id]: false });
+		render(LiveView);
+		const held = expectHeld(switchOn(id), m["network.devices.checkingTitle"]());
+		expect(held.textContent?.trim()).toBe(m["live.inputPicker.switch"]());
+		held.focus();
+		await fireEvent.click(held);
+		expect(switchInput).not.toHaveBeenCalled();
+
+		waitForSony({ [backup.id]: true, [id]: true });
+		expect(switchOn(id)).toBe(held);
+		expect(document.activeElement).toBe(held);
+		expectNotHeld();
+		expect(held.hasAttribute("aria-disabled")).toBe(false);
+		switchInput.mockResolvedValueOnce({ success: true, active_input: id });
+		await fireEvent.click(held);
+		expect(switchInput.mock.calls).toEqual([[{ input_id: id }]]);
+	},
+);
+
+it("has no Switch for a camera that the device cannot name, until it can", () => {
+	ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+	const both = [backup.id, sony.id];
+	waitForSony({ [backup.id]: true, [sony.id]: false }, both);
+	render(LiveView);
+	const shown = () =>
+		[...document.querySelectorAll<HTMLElement>("[data-switch-input]")].map(
+			({ dataset }) => dataset.switchInput,
+		);
+	expect(shown()).toEqual([...both, "a"]);
+	screen.getByTestId("match-camera-reason");
+
+	waitForSony({ [backup.id]: true }, both);
+	expect(shown()).toEqual([backup.id, "a"]);
+	expectNotHeld();
+
+	waitForSony({ [backup.id]: true, [sony.id]: true }, both);
+	expect(shown()).toEqual([...both, "a"]);
+	expectNotHeld();
+});
+
+it("offers a swap that comes up during a change when the change is over", async () => {
+	const reply = await sendMatch();
+	waitForSony();
+	expect(swapButton()).toBeNull();
+	await answer(reply, "refused");
+	expectNotHeld();
+	expect(swapButton()?.matches(":enabled")).toBe(true);
+	expect(swapButton()?.hasAttribute("aria-disabled")).toBe(false);
+});
+
+it("leaves Switch, Stop and audio as they were while a change is held", async () => {
+	const dialog = await openMatch();
+	const summary = screen.getByTestId("live-summary-strip");
+	const next = document.querySelector(`[data-switch-input="${sony.id}"]`);
+	if (!next) throw new Error("Missing Switch button");
+	const controls = [
+		button(summary, m["general.audioSettings"]()),
+		button(summary, m["settings.encoderSettings"]()),
+		screen.getByTestId("live-bar-stop"),
+		next,
+	];
+	const states = () =>
+		controls.map((control) => [
+			control.isConnected && control.matches(":enabled"),
+			control.getAttribute("aria-disabled"),
+		]);
+	const before = states();
+	expect(before.map(([enabled]) => enabled)).toEqual([true, true, true, true]);
+	const reply = Promise.withResolvers<unknown>();
+	setConfig.mockReturnValueOnce(reply.promise);
+	await fireEvent.click(button(dialog, "Match camera"));
+	await expectMatchHeld();
+	expect(states()).toEqual(before);
+	switchInput.mockResolvedValueOnce({ success: true, active_input: sony.id });
+	await fireEvent.click(next);
+	expect(switchInput.mock.calls).toEqual([[{ input_id: sony.id }]]);
+	await answer(reply, "refused");
+});
+
+it("locks Save in a reopened Encoder dialog, then offers it on the new settings", async () => {
+	using told = results();
+	const reply = await sendMatch();
+	await openEncoder();
+	const reason = () => screen.queryByTestId("app-dialog-primary-reason");
+	expect(reason()?.textContent?.trim()).toBe(m["network.os.applying"]());
+	expect(reason()?.getAttribute("role")).toBe("status");
+	expect(save().getAttribute("aria-describedby")).toBe(reason()?.id);
+	expect(save().disabled).toBe(true);
+	ingest("status", changing);
+	await answer(reply, "accepted");
+	expect(save().disabled).toBe(true);
+	live(matched());
+	expect(told.shown()).toEqual([m["live.encoder.applyPhase.applied"]()]);
+	expect(reason()).toBeNull();
+	expect(screen.queryByTestId("encoder-save-blocked")).toBeNull();
+	expect(screen.getByTestId("axis-current").textContent).toContain("720p");
+	await choose("framerate", "25");
+	await fireEvent.click(screen.getByTestId("encoder-apply-now"));
+	await fireEvent.click(save());
+	expect(setConfig.mock.calls[1]).toEqual([{ framerate: 25, ...temporary }]);
+});
+
+// Both dialogs stay clickable while they fade out.
+it("sends one change when the confirmation is pressed twice at once", async () => {
+	const dialog = await openMatch();
+	const confirm = button(dialog, "Match camera");
+	confirm.click();
+	confirm.click();
+	await tick();
+	expect(setConfig).toHaveBeenCalledOnce();
+});
+
+it("sends one change when Save is pressed twice at once", async () => {
+	live();
+	render(LiveView);
+	await openEncoder();
+	await choose("framerate", "30");
+	await fireEvent.click(screen.getByTestId("encoder-apply-now"));
+	const press = save();
+	press.click();
+	press.click();
+	await tick();
+	expect(setConfig.mock.calls).toEqual([[{ framerate: 30, ...temporary }]]);
+});
+
+const others = {
+	// The device says so before it answers, with the old picture still reported.
+	"has begun": () => ingest("status", { stream_lifecycle: "reconfiguring" }),
+	"is running": () => {
+		ingest(CONFIG_CHANGE_EVENT, {
+			attemptId: "another browser",
+			phase: "applying",
+		});
+		ingest("status", changing);
+	},
+	"is unknown here": () => {},
+};
+const unjudged = [
+	"busy",
+	"live_session_mismatch",
+	"live_program_unconfirmed",
+] as const;
+
+// Another browser's change can put these very settings on air.
+it.each(
+	unjudged.flatMap((refusal) =>
+		(["has begun", "is running", "is unknown here"] as const).map(
+			(other) => [refusal, other] as const,
+		),
+	),
+)(
+	"answers %s at once without calling it a failed save (another change %s)",
+	async (refusal, other) => {
+		using told = results();
+		const reply = await sendMatch();
+		others[other]();
+		await answer(reply, refusal);
+		const shown = [
+			refusal === "busy" || other !== "is unknown here"
+				? m["network.os.deviceBusy"]()
+				: m["live.encoder.applyPhase.unconfirmed"](),
+		];
+		expect(told.shown()).toEqual(shown);
+		ingest(CONFIG_CHANGE_EVENT, {
+			attemptId: "another browser",
+			phase: "applied",
+		});
+		live(matched());
+		live(matched());
+		expect(told.shown()).toEqual(shown);
+		expectNotHeld();
+		expect(readStatus).toHaveBeenCalledTimes(
+			refusal === "live_session_mismatch" ? 1 : 0,
+		);
+	},
+);
+
+it.each(unjudged)(
+	"keeps %s for a replaced program away from the new one",
+	async (refusal) => {
+		using told = results();
+		const reply = await sendMatch();
+		live(cover(), crypto.randomUUID());
+		await answer(reply, refusal);
+		expect(told.shown()).toEqual([]);
+		expectNotHeld();
+	},
+);
+
+it("shows what the device runs now after a mismatch", async () => {
+	readStatus.mockResolvedValueOnce({
+		is_streaming: true,
+		stream_lifecycle: "streaming",
+		active_encode: matched(),
+		program_session: crypto.randomUUID(),
+	});
+	const reply = await sendMatch();
+	expect(matchButton()).not.toBeNull();
+	await answer(reply, "live_session_mismatch");
+	await waitFor(() => expect(matchButton()).toBeNull());
+});
+
+it("another browser's change adds no answer here", async () => {
+	using told = results();
+	await openMatch();
+	const other = { attemptId: "another browser" };
+	ingest(CONFIG_CHANGE_EVENT, { ...other, phase: "applying" });
+	ingest("status", changing);
+	ingest(CONFIG_CHANGE_EVENT, { ...other, phase: "applied" });
+	live(matched());
+	live(matched());
+	expect(told.shown()).toEqual([]);
+	expect(setConfig).not.toHaveBeenCalled();
+});
 
 it("does not announce an old Match reply after the stream stopped", async () => {
 	const dialog = await openMatch();

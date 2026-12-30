@@ -66,6 +66,7 @@ import {
 	getResolvedAsrcReason,
 } from "../streaming/auto-audio.ts";
 import { getEngineBitrateStatus } from "../streaming/engine-bitrate-status.ts";
+import { getLayoutSwitch } from "../streaming/layout-swap.ts";
 import { buildBondMapping } from "../streaming/link-mapping-report.ts";
 import {
 	type LinkTelemetryMessage,
@@ -132,6 +133,7 @@ export type StatusResponseMessage = {
 	network_ingest?: NetworkIngest | null;
 	active_encode?: ActiveEncode | null;
 	program_session?: string | null;
+	layout_switch?: Record<string, boolean> | null;
 	engine_bitrate?: EngineBitrate | null;
 	preview_encoder_realized?: PreviewEncoderRealized | null;
 	cellular_initializing?: boolean;
@@ -180,6 +182,7 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
 			program_session: getProgramSession(),
+			layout_switch: getLayoutSwitch(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,

@@ -24,6 +24,7 @@ import { ArrowRightLeft, Radio, Zap } from '@lucide/svelte';
 
 import LiveAudioMeter from '$lib/components/preview/LiveAudioMeter.svelte';
 import { Button } from '$lib/components/ui/button';
+import { outputMode } from '$lib/streaming/output-mode';
 import type { ActiveSummary } from '$lib/streaming/sourceSummary';
 
 interface Props {
@@ -72,16 +73,9 @@ const segments = $derived.by<Segment[]>(() => {
 			: summary.source;
 		segs.push({ key: 'source', values: [{ key: 'source', text }] });
 	}
-	const modeValues: { key: string; text: string }[] = [];
-	if (summary.resolution) {
-		const text = summary.vertical
-			? m["live.summary.verticalResolution"]({ resolution: summary.resolution })
-			: summary.resolution;
-		modeValues.push({ key: 'resolution', text });
-	}
-	if (typeof summary.framerate === 'number') {
-		modeValues.push({ key: 'framerate', text: `${summary.framerate}fps` });
-	}
+	const modeValues = Object.entries(outputMode(summary)).flatMap(([key, text]) =>
+		text ? [{ key, text }] : [],
+	);
 	if (modeValues.length) segs.push({ key: 'mode', values: modeValues });
 	if (summary.codec) segs.push({ key: 'codec', values: [{ key: 'codec', text: summary.codec }] });
 	if (summary.transport) {
@@ -108,8 +102,9 @@ const hasAudioLine = $derived(audioEmbedded || Boolean(audioCurrent) || Boolean(
 				</span>
 			</span>
 		{/if}
-		{#if onOpenAudioSettings}
-			<Button class="ms-auto min-h-11" onclick={onOpenAudioSettings} size="sm" variant="ghost">
+		{#if onOpenAudioSettings || onOpenEncoderSettings}
+			<!-- Without its action it only keeps Encoder Settings in place. -->
+			<Button class={['ms-auto min-h-11', !onOpenAudioSettings && 'invisible']} onclick={onOpenAudioSettings} size="sm" variant="ghost">
 				{m["general.audioSettings"]()}
 			</Button>
 		{/if}

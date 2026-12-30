@@ -96,6 +96,7 @@ export function captureTransitions(mode: "recording" | "store") {
 					failover_rate_policy: "retime",
 				}),
 				true,
+				live[0],
 			);
 		},
 		explicitCapture: (p: {

@@ -21,6 +21,8 @@ interface Props extends AlertDialogDefault.RootProps {
 	dialogTitle?: Snippet;
 	title?: string;
 	disabledConfirmButton?: boolean;
+	/** Id of the visible reason this action has to wait. The trigger keeps focus and opens nothing. */
+	heldBy?: string | undefined;
 	description?: Snippet;
 	cancelButtonText?: string;
 	confirmButtonText?: string;
@@ -61,6 +63,7 @@ let {
 	triggerProps,
 	title,
 	disabledConfirmButton = false,
+	heldBy,
 	dialogTitle,
 	description,
 	...restProps
@@ -119,6 +122,7 @@ const triggerClasses = $derived(
 		buttonVariants({ variant: 'default' }),
 		extraButtonClasses,
 		buttonClasses,
+		heldBy && 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
 	),
 );
 
@@ -160,8 +164,8 @@ const confirmButtonClasses = $derived(
 );
 </script>
 
-<AlertDialog.Root {...restProps} bind:open>
-	<AlertDialog.Trigger {...triggerProps} class={triggerClasses} aria-label={buttonAriaLabel} {title}>
+<AlertDialog.Root {...restProps} bind:open={() => open, (next) => { open = next && !heldBy; }}>
+	<AlertDialog.Trigger aria-describedby={heldBy} aria-disabled={heldBy ? 'true' : undefined} {...triggerProps} class={triggerClasses} aria-label={buttonAriaLabel} {title}>
 		<span class="relative z-10 flex items-center gap-2">
 			{#if icon && iconPosition === 'left'}
 				{@render icon()}

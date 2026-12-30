@@ -7,24 +7,28 @@ frontend.
 
 ### USB devices [EXISTS]
 
-`@ceraui/rpc/boards` exports the USB profile types and an empty registry.
-For a verified board, default-export one data-only `BoardProfile` from
-`src/boards/` and list it in `index.ts`. Use the exact RAUC compatible value,
-unique port IDs and non-overlapping paths. Put the stable display path first.
-An unqualified board path reserves both sides and cannot overlap a
-qualified path. It covers matching port numbers on both roots unless
-peer evidence contradicts it. If the same controller and root port number
-refer to different companion pairs, set `PortPath.rootSide` to `usb2` or
-`usb3` on each affected path, including downstream paths. Otherwise,
-leave ambiguous paths generic. A root peer does not prove hub wiring.
+`@ceraui/rpc/boards` exports the USB profile types and the board registry.
 
-Store a JSON array of capture strings in
-`apps/backend/src/tests/fixtures/usb-captures/<compatible>.json`.
-Use `controller:port` for an unqualified path. Each qualified path needs
-its own `controller:usb2:port` or `controller:usb3:port` record. A bare
-`controller:port` does not prove either side. Check each socket
-before assigning a translated `nameKey`. Synthetic test profiles do not
-establish hardware mappings.
+On December 30, 2026, plug checks identified four USB-A sockets and the
+USB-C data socket on both the ROCK 5B+ and Orange Pi 5 Plus. Read upper
+and lower facing the sockets with the components up. The ROCK's upper
+blue socket showed both halves of one hub on separate controllers. The
+Orange Pi's two blue sockets share one USB 3 connection through the onboard
+hub. These checks establish positions, not every speed or orientation.
+
+On December 15, 2026, the ROCK recorded a hub on `fc400000.usb` port 1
+at 480 Mb/s and a device on `fc000000.usb` port 1 at 5000 Mb/s. On
+December 30 at 17:00:44 UTC, a YubiKey in the upper blue socket appeared
+on `fc8c0000.usb` port 1 at 12 Mb/s. The internal modem slot remains unmapped.
+
+On the Orange Pi, full-speed devices use separate controllers for the
+upper and lower USB 2 sockets. Both blue sockets were observed at 480 and
+5000 Mb/s. On USB-C, a YubiKey ran at 12 Mb/s on the USB 2 root and a
+Sony FX30 appeared as storage at 5000 Mb/s on the USB 3 root. This does
+not establish a camera streaming mode.
+
+To name sockets on another board, follow the
+[plug test and board profile guide](src/boards/README.md).
 
 The strict local snapshot carries a nullable board title and excludes
 interface names and streaming link IDs. A device's `path` is its safe canonical
@@ -39,8 +43,9 @@ and null when the evidence is unavailable or malformed.
 
 The optional local `usb_events` snapshot carries `live` (udev child running)
 and up to 100 rows, newest first. Each socket, change and device kind has
-one count and a last time in Unix milliseconds. Speed changes include the
-previous and current rates in Mb/s. No raw device paths or product names
+one count and a last time in Unix milliseconds. The `add` and `remove` rows include
+`speeds`: up to eight distinct measured rates in Mb/s, newest first.
+An empty array means no rate is shown. Hubs have no rate in history. No raw device paths or product names
 are part of history. A missing snapshot does not mean an empty history.
 
 `cleanUsbName` in `@ceraui/rpc/schemas` strips control and format
@@ -59,6 +64,15 @@ the saved preset or another stream. Neither directive belongs in `applied`.
 Omitting `relay_protocol` from `streaming.setConfig` leaves the relay protocol
 unchanged. The `applied` reply also omits it unless applied. Full config and
 Start still default to `srtla`.
+
+### Swapping a waiting layout [PARTIAL]
+
+While a layout waits for its main camera, `status.layout_switch` names each source that has
+Switch, and whether it can be pressed now. False means that the device is still checking which
+camera it is: `streaming.switchInput` refuses it. A camera that it cannot name is left out:
+show no Switch for it. The camera on air is there only if its Switch swaps the pair. Null or
+missing means that no layout waits. See
+[live session switching](../../docs/LIVE-SESSION-SWITCHING.md#swapping-a-waiting-layout-partial).
 
 ### Live audio status [EXISTS]
 

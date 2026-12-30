@@ -21,11 +21,13 @@ export type CaptureStatus = NonNullable<ActiveEncode["capture"]>;
 /** The engine's synthetic black leg; never listed in `switch_targets`. */
 export const STANDBY_LEG_ID = "standby";
 
-export type CaptureBand =
-	| { kind: "standby" }
-	| { kind: "composition-suspended" }
-	| { kind: "passthrough-suspended" }
-	| { kind: "rate-adapted"; mode: string | undefined };
+export interface CaptureBand {
+	kind:
+		| "standby"
+		| "composition-suspended"
+		| "passthrough-suspended"
+		| "rate-adapted";
+}
 
 export interface MatchAction {
 	inputId: string;
@@ -33,6 +35,8 @@ export interface MatchAction {
 	resolution: Resolution;
 	framerate: Framerate;
 	temporaryOutputFor?: string;
+	/** Shown but inert: this browser's live change is still running. */
+	held?: boolean;
 }
 
 // LiveView owns current-link and Switch evidence. Both the confirmation and
@@ -74,25 +78,24 @@ export function isCaptureStandby(
 	return capture?.state === "standby" || activeInput === STANDBY_LEG_ID;
 }
 
+/**
+ * At most one band, for what viewers see now. The engine keeps reporting a suspension
+ * while the program is black. After a passthrough loss it also does while the picked
+ * camera is back on air (`isPickOnAir`), encoded until passthrough resumes. No backup
+ * is on air in either case.
+ */
 export function deriveCaptureBands(
 	capture: CaptureStatus | undefined,
+	isPickOnAir = false,
 ): CaptureBand[] {
 	if (!capture) return [];
-	const bands: CaptureBand[] = [];
-	if (capture.state === "standby") bands.push({ kind: "standby" });
+	if (capture.state === "standby") return [{ kind: "standby" }];
 	const suspended = capture.suspension
 		? SUSPENSION_BANDS[capture.suspension.kind]
 		: undefined;
-	if (suspended === "rate-adapted") {
-		const source = capture.active_source;
-		bands.push({
-			kind: "rate-adapted",
-			mode: formatCaptureMode(source?.width, source?.height, source?.framerate),
-		});
-	} else if (suspended !== undefined) {
-		bands.push({ kind: suspended });
-	}
-	return bands;
+	if (suspended === undefined) return [];
+	if (suspended === "passthrough-suspended" && isPickOnAir) return [];
+	return [{ kind: suspended }];
 }
 
 function exactResolutionRung(
@@ -102,6 +105,26 @@ function exactResolutionRung(
 	const rung = normalizeResolutionToRung(`${width}x${height}`);
 	if (rung === undefined) return undefined;
 	return RESOLUTION_ENGINE_DIMS[rung].endsWith(`x${height}`) ? rung : undefined;
+}
+
+/** The capture report, once it agrees with the camera the engine names on air. */
+export function settledCapture(
+	encode: ActiveEncode | null | undefined,
+): CaptureStatus | undefined {
+	const capture = encode?.capture;
+	const active = encode?.active_input ?? capture?.active_source?.input_id;
+	if (
+		!active ||
+		!capture ||
+		capture.transition ||
+		(capture.state !== "normal" && capture.state !== "degraded") ||
+		capture.suspension?.kind === "passthrough_source_absent" ||
+		(capture.active_source && capture.active_source.input_id !== active) ||
+		!capture.live_inputs.includes(active) ||
+		capture.degraded_inputs.some((leg) => leg.input_id === active)
+	)
+		return undefined;
+	return capture;
 }
 
 export function deriveMatchAction(
