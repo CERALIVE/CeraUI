@@ -1,18 +1,9 @@
 <script module lang="ts">
-import type { ActiveEncode } from '@ceraui/rpc/schemas';
-
 // Counts the bitrates chosen on this page: a move of Live's control, or an
 // encoder save that sends one. It tells a held bitrate that a newer one exists.
 // Module scope: leaving Live and coming back mounts a new view while an older
 // one may still be waiting for the device.
 let bitrateChoices = 0;
-// Navigation can remount Live before the switched camera's first heartbeat.
-let awaitingCamera = $state.raw<{
-	session: number;
-	id: string;
-	previous: string | undefined;
-	retained: ActiveEncode | null | undefined;
-}>();
 </script>
 
 <script lang="ts">
@@ -95,7 +86,7 @@ import { getStreamHealthRollup, isVideoSignalLost } from '$lib/stores/stream-hea
 import { assessStart } from '$lib/streaming/assess-start';
 import { isSelectedAudioLost } from '$lib/streaming/audioLost';
 import { automaticWaitEpoch } from '$lib/streaming/automatic-start-stop.svelte';
-import { CAMERA_MATCH, deriveMatchAction, type MatchAction } from '$lib/streaming/capture-failover';
+import { CAMERA_MATCH, deriveMatchAction, type MatchAction, settledCapture } from '$lib/streaming/capture-failover';
 import { captureStreamingEdit } from '$lib/streaming/compositionWrites.svelte';
 import { configChangeReport, refusedAsReplaced, refusedUnjudged } from '$lib/streaming/configChangeCopy';
 import { isConfigChangeInFlight } from '$lib/streaming/configChangePhase';
@@ -114,7 +105,7 @@ import {
 	savedFamilyOverrides,
 } from '$lib/streaming/encoderConfig';
 import { encoderSaveErrorMessage } from '$lib/streaming/encoderSaveError';
-import { beginLiveChange, getLiveChange } from '$lib/streaming/live-change.svelte';
+import { awaitCut, beginLiveChange, getLiveChange, isCutUnconfirmed } from '$lib/streaming/live-change.svelte';
 import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwitch';
 import { isNativeProgramEdit, liveProgramOutput } from '$lib/streaming/liveProgramOutput';
 import {
@@ -692,12 +683,7 @@ async function handleSwitchInput(inputId: string) {
 		});
 		if (!res || session !== getStreamSessionEpoch()) return;
 		if (res.success) {
-			awaitingCamera = {
-				session,
-				id: res.active_input ?? inputId,
-				previous,
-				retained: getStatus()?.active_encode,
-			};
+			awaitCut(res.active_input ?? inputId, previous);
 			toast.success(m['live.inputPicker.switched']({ ms: res.gap_ms ?? 0 }));
 			if (res.audio_follow_pending) {
 				toast.info(m['live.inputPicker.audioFollowsOnRestart']());
@@ -965,40 +951,7 @@ const reportedProgram = $derived.by(() => {
 	return program && { ...program, session: getStreamSessionEpoch(), sessionId: status.program_session };
 });
 const programFeature = $derived(getCapabilities()?.features?.includes(LIVE_PROGRAM_OUTPUT_FEATURE));
-const legacyCapture = $derived.by(() => {
-	if (programFeature) return undefined;
-	const encode = currentCameraEncode;
-	const capture = encode?.capture;
-	const active = encode?.active_input ?? capture?.active_source?.input_id;
-	if (
-		!active || !capture || capture.transition ||
-		(capture.state !== 'normal' && capture.state !== 'degraded') ||
-		capture.suspension?.kind === 'passthrough_source_absent' ||
-		(capture.active_source && capture.active_source.input_id !== active) ||
-		!capture.live_inputs.includes(active) ||
-		capture.degraded_inputs.some((leg) => leg.input_id === active)
-	) return undefined;
-	return capture;
-});
-const awaitingSwitch = $derived.by(() => {
-	if (!awaitingCamera || awaitingCamera.session !== getStreamSessionEpoch()) return false;
-	const { id, previous, retained } = awaitingCamera;
-	const encode = currentCameraEncode;
-	const active = encode?.active_input;
-	const capture = encode?.capture;
-	if (!active || !capture || encode === retained) return true;
-	if (!reportedProgram && !legacyCapture) return true;
-
-	// A later writer's cut supersedes our reply. The backend withdraws the
-	// old encode and publishes the bound camera, not a requested config pick.
-	if (active === id || (previous && active !== previous)) return false;
-	// Returning to the original camera requires explicit loss of the target.
-	return !(
-		capture.state === 'degraded' &&
-		!capture.live_inputs.includes(id) &&
-		capture.degraded_inputs.some((leg) => leg.input_id === id)
-	);
-});
+const awaitingSwitch = $derived(isCutUnconfirmed());
 const liveProgram = $derived(awaitingSwitch ? undefined : reportedProgram);
 // Only the device knows the pair it runs, so it says which cameras have Switch while a layout
 // waits for its main one, and whether it knows them well enough to save the switch.
@@ -1009,9 +962,6 @@ const layoutSwapInput = $derived.by(() => {
 	const id = getStatus()?.active_encode?.active_input;
 	if (!id || layoutSwitch?.[id] === undefined) return undefined;
 	return switchingInput === id || (currentCameraEncode && !awaitingSwitch) ? id : undefined;
-});
-$effect(() => {
-	if (awaitingCamera && !awaitingSwitch) awaitingCamera = undefined;
 });
 
 // i18n key resolver (mirrors EncoderDialog) — passed to PipelineHelper so the
@@ -1169,7 +1119,7 @@ async function handleResetPassthrough(): Promise<boolean> {
 const cameraMatch = $derived.by<MatchAction | undefined>(() => {
 	const encode = currentCameraEncode;
 	if (awaitingSwitch || encode?.passthrough || encode?.route_reason === 'passthrough') return undefined;
-	if (!programFeature) return deriveMatchAction(legacyCapture);
+	if (!programFeature) return deriveMatchAction(settledCapture(encode));
 	const action = deriveMatchAction(encode?.capture);
 	if (!action) return undefined;
 	if (!liveProgram || liveProgram.source.id !== action.inputId ||
