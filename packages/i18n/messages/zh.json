@@ -423,7 +423,6 @@
 	"live.encoder.applyChoice.now": "立即应用（会短暂重启推流）",
 	"live.encoder.applyChoice.title": "立即应用还是下次启动时应用？",
 	"live.encoder.applyPhase.applied": "新设置已生效",
-	"live.encoder.applyPhase.applying": "正在应用 — 正在重启推流…",
 	"live.encoder.applyPhase.pending": "正在等待推流引擎接受设置更改…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "此次更改耗时超出预期。",
 	"live.encoder.applyPhase.reasonEngineLost": "设备的推流引擎已停止响应。",

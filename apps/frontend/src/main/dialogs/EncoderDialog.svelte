@@ -215,6 +215,8 @@ interface Props {
 	/** The engine's realized encode while live; the route line reads it. */
 	activeEncode?: ActiveEncode | null;
 	liveProgram?: (LiveProgramOutput & { session: number; sessionId: string }) | undefined;
+	/** Why Save waits: this browser's live change is still running. */
+	lockReason?: string | undefined;
 	returnFocus?: () => HTMLElement | null;
 	/**
 	 * Saves `video_passthrough: 'auto'` on its own and resolves whether the device
@@ -231,6 +233,7 @@ let {
 	composition: compositionOverride,
 	activeEncode = null,
 	liveProgram,
+	lockReason,
 	returnFocus,
 	onResetPassthrough,
 }: Props = $props();
@@ -726,7 +729,7 @@ const axisSaveError = $derived.by<string | undefined>(() => {
 });
 
 // Save is gated on bitrate validity AND the axis/codec re-validation.
-const canSave = $derived(isValid && axisSaveError === undefined && (!liveOnly || applyMode === 'now'));
+const canSave = $derived(!lockReason && isValid && axisSaveError === undefined && (!liveOnly || applyMode === 'now'));
 
 function commitBitrate(raw: number | undefined) {
 	if (raw == null || !Number.isFinite(raw)) {
@@ -794,6 +797,7 @@ function handleSave() {
 	onPrimary={handleSave}
 	primaryDisabled={!canSave}
 	primaryLabel={m["dialogs.save"]()}
+	primaryReason={open ? lockReason : undefined}
 	{returnFocus}
 	title={m["settings.encoderSettings"]()}
 >

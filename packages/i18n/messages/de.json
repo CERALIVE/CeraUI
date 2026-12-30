@@ -438,7 +438,6 @@
 	"live.encoder.applyChoice.now": "Jetzt anwenden (startet den Stream kurz neu)",
 	"live.encoder.applyChoice.title": "Jetzt oder beim nächsten Start anwenden?",
 	"live.encoder.applyPhase.applied": "Neue Einstellungen sind aktiv",
-	"live.encoder.applyPhase.applying": "Wird angewendet — Stream startet neu…",
 	"live.encoder.applyPhase.pending": "Warten darauf, dass die Streaming-Engine die Einstellungsänderung annimmt…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "Die Änderung hat länger gedauert als erwartet.",
 	"live.encoder.applyPhase.reasonEngineLost": "Die Streaming-Engine des Geräts antwortet nicht mehr.",
