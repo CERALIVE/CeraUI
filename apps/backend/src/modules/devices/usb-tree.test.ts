@@ -23,6 +23,7 @@ import rockProfile from "../../tests/fixtures/usb-boards/rock.ts";
 import thirdProfile from "../../tests/fixtures/usb-boards/third.ts";
 import * as scan from "../network/usb-net-scan-state.ts";
 import { projectUsbDevices } from "./usb-devices-wire.ts";
+import { UsbHistory } from "./usb-history.ts";
 import {
 	readUsbTree,
 	sanitizeUsbProduct,
@@ -2239,6 +2240,122 @@ function pageFor(tree: UsbTree) {
 	return page;
 }
 
+it("groups both halves of the ROCK 5B+ upper blue hub and counts one unplug", async () => {
+	const compatible = "ceralive-rock-5b-plus";
+	const hub = { deviceClass: "09", vendor: "0bda", planted: { devnum: "2" } };
+	const tree = await withTree(
+		[
+			shapedRoot("usb5", "fc880000.usb", "480", { busDriver: "ehci" }),
+			{
+				...hub,
+				name: "5-1",
+				controller: "fc880000.usb",
+				busDriver: "ehci",
+				speed: "480",
+				productId: "5411",
+			},
+			shapedRoot("usb8", "fcd00000.usb", "5000", {
+				busDriver: "xhci",
+				xhciIndex: "9",
+			}),
+			{
+				...hub,
+				name: "8-1",
+				controller: "fcd00000.usb",
+				xhciIndex: "9",
+				speed: "5000",
+				productId: "0411",
+			},
+		],
+		"detect",
+		(root) => rauc(root, compatible),
+	);
+	const upper = "network.devices.port.blueUpper";
+	const groups = pageFor(tree).groups.filter(
+		(group) => group.nameKey === upper,
+	);
+	expect(groups).toHaveLength(1);
+	for (const name of ["5-1", "8-1"]) {
+		expect(nodeNamed(tree, name).socketKey).toBe(groups[0]?.id);
+	}
+
+	// Top-level udev removals from the December 30, 2026 plug test, in order.
+	const history = new UsbHistory(
+		boardProfiles.find((p) => p.compatible === compatible),
+	);
+	history.live = true;
+	history.reconcile(tree, history.sequence);
+	history.edge({
+		action: "remove",
+		devpath: "/devices/platform/fcd00000.usb/xhci-hcd.9.auto/usb8/8-1",
+		busnum: 8,
+		devnum: 2,
+		product: "0bda:0411",
+		type: "9/0/3",
+		seqnum: 4955,
+	});
+	history.edge({
+		action: "remove",
+		devpath: "/devices/platform/fc880000.usb/usb5/5-1",
+		busnum: 5,
+		devnum: 2,
+		product: "0bda:5411",
+		type: "9/0/2",
+		seqnum: 5017,
+	});
+	expect(history.snapshot().rows).toMatchObject([
+		{
+			socketKey: groups[0]?.id,
+			nameKey: upper,
+			kind: "hub",
+			reason: "remove",
+			count: 1,
+		},
+	]);
+});
+
+it("names the ROCK 5B+ reader positions but not the unverified slot or OHCI host", async () => {
+	const tree = await withTree(
+		[
+			...rockNormalTree(),
+			{
+				name: "2-1.1",
+				controller: "fc800000.usb",
+				busDriver: "ehci",
+				speed: "480",
+			},
+			{
+				name: "6-1",
+				controller: "fc8c0000.usb",
+				busDriver: "ehci",
+				speed: "12",
+			},
+		],
+		"detect",
+		(root) => rauc(root, "ceralive-rock-5b-plus"),
+	);
+	expect(tree.board).toBe("ROCK 5B+");
+	for (const [name, position] of Object.entries({
+		"1-1": "blueLower",
+		"2-1.1": "otherLower",
+		"2-1.2": "otherUpper",
+		"9-1": "usbCData",
+	})) {
+		expect(nodeNamed(tree, name).port.nameKey).toBe(
+			`network.devices.port.${position}`,
+		);
+	}
+	for (const name of ["2-1", "2-1.3"]) {
+		expect(nodeNamed(tree, name).port.scope).toBe("built-in");
+	}
+	for (const name of ["2-1.4", "6-1"]) {
+		expect(nodeNamed(tree, name).port).toMatchObject({
+			scope: "generic",
+			nameKey: null,
+		});
+	}
+});
+
 describe("SuperSpeed evidence", () => {
 	const capable =
 		"050f2a0003071002000000000a1003000e00010aff071410040011223344556677889900000000000000";
@@ -3614,11 +3731,34 @@ describe("stable USB paths", () => {
 		}
 	});
 
+	it("maps only the exact ROCK 5B+ compatible even with one root visible", async () => {
+		const controller = "fc400000.usb";
+		const tree = await withTree(
+			[
+				rootHub("usb1", controller, "480"),
+				{ name: "1-1", controller, deviceClass: "09" },
+			],
+			"detect",
+			(root) => rauc(root, "ceralive-rock-5b-plus"),
+		);
+		expect(pageFor(tree)).toMatchObject({
+			board: "ROCK 5B+",
+			summary: { hubs: 1, devices: 0, ports: 1 },
+		});
+		expect(
+			flatten(tree.roots).filter((n) => n.presence === "present"),
+		).toHaveLength(2);
+		expect(nodeNamed(tree, "1-1").port).toMatchObject({
+			scope: "socket",
+			basicName: "USB 0-1 (fc400000.usb)",
+			nameKey: "network.devices.port.blueLower",
+		});
+	});
 	for (const compatible of [
 		null,
 		"unknown",
 		"ceralive-x86-minipc",
-		"ceralive-rock-5b-plus",
+		"ceralive-rock-5b-plus-extra",
 		"ceralive-orangepi5-plus",
 	]) {
 		it(`does not invent a map for ${compatible}`, async () => {

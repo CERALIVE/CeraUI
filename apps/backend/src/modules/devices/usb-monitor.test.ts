@@ -396,7 +396,9 @@ for (const mock of [true, false]) {
 			await drain();
 			expect(siblings).toBe(1);
 			expect(reader.mock.calls[1]).toEqual([
-				mock ? { sysfsRoot: "/synthetic", profiles: [] } : { sysfsRoot: "/" },
+				mock
+					? { sysfsRoot: "/synthetic", profiles: [] }
+					: { sysfsRoot: "/", onProfile: expect.any(Function) },
 			]);
 			expect(getUsbDevicesWire()?.status).toBe("unavailable");
 			expect(await scan(names)).toBe(false);

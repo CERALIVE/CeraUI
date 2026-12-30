@@ -1,3 +1,5 @@
+import rock5bPlus from './rock-5b-plus';
+
 export type PortPath = {
 	readonly controller: string;
 	readonly port: string;
@@ -19,4 +21,4 @@ export type BoardProfile = {
 };
 
 // Only register boards with verified idle captures.
-export const boardProfiles: readonly BoardProfile[] = [];
+export const boardProfiles: readonly BoardProfile[] = [rock5bPlus];
