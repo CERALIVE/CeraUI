@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import type { CaptureDevice } from "@ceraui/rpc/schemas";
+import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { getConfig } from "../config.ts";
 
 /** Not `setup.usb_device_dir`: the packaged `setup.json` sets that to `/dev`. */
@@ -146,6 +147,33 @@ export function isSameCamera(
 		[];
 	if (others(was).includes(now) || others(now).includes(was)) return false;
 	return !hasTwin(was) || others(was).length + others(now).length > 0;
+}
+
+/**
+ * The layout of these settings once this camera is their main one. When it had the second
+ * place, the main one from before gets that, as in the engine. Undefined when no identity
+ * tells whether it had: another camera can have the number of either by now.
+ */
+export function layoutWithMain(
+	{
+		source,
+		source_stable_id: main,
+		composition,
+	}: Pick<RuntimeConfig, "source" | "source_stable_id" | "composition">,
+	stableId: string | undefined,
+): Pick<RuntimeConfig, "composition"> | undefined {
+	if (composition === undefined) return {};
+	const second = composition.secondary_stable_id;
+	if (!stableId || !second || second.startsWith("unplugged:")) return undefined;
+	if (!isSameCamera(second, stableId)) return { composition };
+	if (!source || !main) return undefined;
+	return {
+		composition: {
+			...composition,
+			secondary_input_id: source,
+			secondary_stable_id: main,
+		},
+	};
 }
 
 /**

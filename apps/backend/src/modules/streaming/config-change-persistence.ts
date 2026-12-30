@@ -6,7 +6,9 @@ import {
 	followLiveVideo,
 	followReceiptedChange,
 	hasTemporaryResolution,
+	runningSize,
 } from "./armed-stream-marker.ts";
+import { layoutWithMain } from "./camera-identity.ts";
 import {
 	type CompositionGrant,
 	noteCompositionWrite,
@@ -97,6 +99,8 @@ function writeFields(
 	if (saved_composition !== undefined) values.composition = saved_composition;
 	followLiveVideo(
 		{
+			...(fields.source !== undefined &&
+				layoutWithMain(runningSize() ?? {}, source_stable_id ?? undefined)),
 			...sent,
 			...(resolution === undefined
 				? {}
@@ -138,16 +142,16 @@ function writeFields(
 			? undefined
 			: (change) => followReceiptedChange(change, receipt.armed),
 	);
+	if (fields.source !== undefined)
+		noteSourceSelectionWrite(fields.source, {
+			stableId: source_stable_id ?? null,
+		});
 	const config = getConfig() as unknown as MutableConfig;
 	for (const [key, value] of Object.entries(values)) {
 		if (key === "composition" && keepSavedComposition) continue;
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;
 	}
-	if (fields.source !== undefined)
-		noteSourceSelectionWrite(fields.source, {
-			stableId: source_stable_id ?? null,
-		});
 	saveConfig();
 	if (composition !== undefined && !keepSavedComposition)
 		noteCompositionWrite(getConfig(), grant);

@@ -129,6 +129,13 @@ and the restoration marker carry it with no field of their own.
   The source refresh also writes the new number into the saved composition, in place,
   so `composition_revision` stands and an edit already under way is not refused as
   stale.
+- **One camera is never both.** When the second camera becomes the main one, by Switch, in
+  the source picker or by an applied live change, the main one from before gets the second
+  place, as in the engine (`layoutWithMain`). Any other camera replaces only the main one.
+  `noteSourceSelectionWrite` does it for the settings, and the record of the running stream
+  follows by the same rule. An identity decides, not a number. If a layout is saved and one of
+  the identities is not known, Switch leaves the saved cameras as they are and changes only
+  what is on air.
 - **Another camera is never sent in its place.** When the camera is away and
   another one has its number, a pressed Start is refused as
   `secondary-unavailable` and a live layout-only edit as `source_taken_over`,

@@ -85,6 +85,7 @@ import {
 	followLiveVideo,
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
+	runningSize,
 } from "../../modules/streaming/armed-stream-marker.ts";
 import {
 	getAudioDevices,
@@ -115,6 +116,7 @@ import {
 	setPendingAudioFollowAsrc,
 } from "../../modules/streaming/auto-audio.ts";
 import { isBluetoothAudioSourceId } from "../../modules/streaming/bluetooth-audio.ts";
+import { layoutWithMain } from "../../modules/streaming/camera-identity.ts";
 import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
@@ -1585,7 +1587,6 @@ export const setConfigProcedure = liveWriteProcedure
 		// A resolved source overwrites selected_video_input verbatim (undefined
 		// clears a stale capture input) and persists the operator's source id.
 		if (sourceRouting !== undefined) {
-			config.source = input.source;
 			config.selected_video_input = sourceRouting.selected_video_input;
 			noteSourceSelectionWrite(input.source, sourcesSnapshot);
 		} else if (marker === undefined && bindFormat) {
@@ -1997,7 +1998,24 @@ export function applySwitchInputFollow(
 		return result;
 	}
 
-	config.source = inputId;
+	const to = stableId ?? undefined;
+	if (getIsStreaming())
+		followLiveVideo(layoutWithMain(runningSize() ?? {}, to) ?? {});
+	const isCamera = sources.some(
+		({ id, origin }) => id === inputId && origin === "capture",
+	);
+	if (isCamera && !layoutWithMain(config, to)) {
+		// It can be the second camera of the layout. The saved pair stays, and only the
+		// stream's record follows.
+		identifyPick(inputId, sources);
+		if (getIsStreaming())
+			followLiveVideo(
+				{ selected_video_input: inputId },
+				{ source: inputId, stableId },
+			);
+		return result;
+	}
+
 	config.pipeline = routed.pipeline;
 	config.input_mode = chosen.input_mode;
 	// This governs disk only. The running camera can differ.

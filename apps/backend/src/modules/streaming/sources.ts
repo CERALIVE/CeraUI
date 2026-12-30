@@ -84,6 +84,7 @@ import {
 	deviceStableId,
 	hasOtherNumber,
 	hasTwin,
+	layoutWithMain,
 	usbDeviceOfNumber,
 	usbPort,
 	usbPortOfNumber,
@@ -1233,10 +1234,11 @@ let sourceSelectionToken = 0;
 let engineViewSelectionToken = 0;
 
 /**
- * Record that the OPERATOR has just written `config.source`. Every call site
- * that persists a stated selection — `streaming.setConfig`, the `start` path's
- * `updateConfig`, and the durable live `switchInput` follow — must call this, or
- * the reconciler may still overrule that selection from a stale view.
+ * Write the main camera that the OPERATOR has just chosen to `config.source`. Every call
+ * site that persists a stated selection — `streaming.setConfig`, an applied live change,
+ * and the durable live `switchInput` follow — must call this and not write it before:
+ * the camera that is replaced can get the second place of the layout, and the reconciler
+ * may otherwise still overrule that selection from a stale view.
  * An applied transaction supplies the anchor resolved from its operator snapshot;
  * commit and recovery must never re-resolve that pick from a later device view.
  */
@@ -1252,10 +1254,14 @@ export function noteSourceSelectionWrite(
 	// A selection with no stable identity writes `undefined`, which CLEARS the
 	// previous device's anchor — leaving it would let a retired camera govern the
 	// resolution of a pick it has nothing to do with.
-	getConfig().source_stable_id =
+	const stableId =
 		sources !== undefined && "stableId" in sources
 			? (sources.stableId ?? undefined)
 			: identifyPick(sourceId, sources ?? getSourcesMessage().sources);
+	const config = getConfig();
+	Object.assign(config, layoutWithMain(config, stableId));
+	config.source = sourceId;
+	config.source_stable_id = stableId;
 }
 
 /**
