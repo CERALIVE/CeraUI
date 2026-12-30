@@ -105,7 +105,8 @@ const retimedInputId = $derived(
 const currentMatch = getContext<(() => MatchAction | undefined) | undefined>(CAMERA_MATCH);
 const matchAction = $derived(currentMatch ? currentMatch() : deriveMatchAction(activeEncode?.capture));
 
-const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm' });
+// The dialog's own button is filled, and outline names no text colour to replace its white.
+const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm', class: 'text-foreground' });
 
 const showCard = $derived(
 	sessionTargets === undefined

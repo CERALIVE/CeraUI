@@ -797,6 +797,7 @@ function handleSave() {
 	onPrimary={handleSave}
 	primaryDisabled={!canSave}
 	primaryLabel={m["dialogs.save"]()}
+	primaryReason={open ? lockReason : undefined}
 	{returnFocus}
 	title={m["settings.encoderSettings"]()}
 >
@@ -1355,11 +1356,7 @@ function handleSave() {
 		<!-- Save-time re-validation reason (C7): an axis/codec the hardware no longer
 		     offers blocks save; the resolved disabled-reason renders inline here,
 		     never as a toast. -->
-		{#if open && lockReason}
-			<p class="text-muted-foreground text-sm" data-testid="encoder-save-locked-reason" role="status">
-				{lockReason}
-			</p>
-		{:else if axisSaveError}
+		{#if axisSaveError}
 			<p class="text-destructive text-sm" data-testid="encoder-save-blocked" role="alert">
 				{axisSaveError}
 			</p>
