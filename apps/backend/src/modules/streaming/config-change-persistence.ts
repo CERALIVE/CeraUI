@@ -6,6 +6,7 @@ import {
 	followLiveVideo,
 	followReceiptedChange,
 	hasTemporaryResolution,
+	runningSize,
 } from "./armed-stream-marker.ts";
 import {
 	type CompositionGrant,
@@ -24,12 +25,17 @@ import {
 	type StagedConfigFields,
 	type StagingDeps,
 } from "./config-change-staging.ts";
-import { noteSourceSelectionWrite } from "./sources.ts";
+import {
+	getSourcesMessage,
+	layoutWithMain,
+	noteSourceSelectionWrite,
+} from "./sources.ts";
 import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 
 type MutableConfig = Record<string, unknown>;
 export type CompositionCommit = {
-	readonly keepSavedComposition: boolean;
+	/** Also set by a commit that finds other saved cameras than the change was judged by. */
+	keepSavedComposition: boolean;
 	readonly grant?: CompositionGrant;
 };
 
@@ -76,9 +82,10 @@ export function changeConfigDelta(staged: StagedConfigFields) {
 
 function writeFields(
 	marker: InflightConfigMarker,
-	{ keepSavedComposition, grant }: CompositionCommit,
+	write: CompositionCommit,
 	lockedSize?: string,
 ): void {
+	const { keepSavedComposition, grant } = write;
 	const fields = marker.candidate;
 	// Preserve the applied delta and its source identity before writing config.json.
 	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
@@ -93,10 +100,19 @@ function writeFields(
 		);
 		return;
 	}
-	const { source_stable_id, saved_composition, ...values } = fields;
+	const { source, source_stable_id, saved_composition, ...values } = fields;
 	if (saved_composition !== undefined) values.composition = saved_composition;
+	const layout =
+		source === undefined
+			? undefined
+			: layoutWithMain(
+					runningSize() ?? {},
+					{ id: source, stableId: source_stable_id ?? undefined },
+					getSourcesMessage().sources,
+				);
 	followLiveVideo(
 		{
+			...(typeof layout === "object" && { composition: layout }),
 			...sent,
 			...(resolution === undefined
 				? {}
@@ -139,15 +155,20 @@ function writeFields(
 			: (change) => followReceiptedChange(change, receipt.armed),
 	);
 	const config = getConfig() as unknown as MutableConfig;
+	const before = { ...config };
 	for (const [key, value] of Object.entries(values)) {
 		if (key === "composition" && keepSavedComposition) continue;
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;
 	}
-	if (fields.source !== undefined)
-		noteSourceSelectionWrite(fields.source, {
-			stableId: source_stable_id ?? null,
-		});
+	if (
+		source !== undefined &&
+		!noteSourceSelectionWrite(source, { stableId: source_stable_id ?? null })
+	) {
+		for (const key of Object.keys(values)) config[key] = before[key];
+		write.keepSavedComposition = true;
+		return;
+	}
 	saveConfig();
 	if (composition !== undefined && !keepSavedComposition)
 		noteCompositionWrite(getConfig(), grant);

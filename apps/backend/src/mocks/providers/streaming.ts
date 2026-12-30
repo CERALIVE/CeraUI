@@ -567,16 +567,7 @@ export function setMockDeviceAttached(
 		detached[inputId] = true;
 	}
 	updateMockState({ detachedSources: detached });
-	const observed = getMockEngineDevices().devices.map((d) =>
-		fromEngineDevice({
-			input_id: d.input_id,
-			device_path: d.device_path,
-			display_name: d.display_name,
-			media_class: d.media_class,
-			kind: d.kind,
-			caps: d.caps,
-		}),
-	);
+	const observed = getMockEngineDevices().devices.map(fromEngineDevice);
 	applyObservedDevicesAndBroadcast(observed);
 	// Clients hear an audio card leave or return on `status`, as on an ALSA hotplug.
 	if (
