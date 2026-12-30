@@ -5319,7 +5319,8 @@ describe("another main camera in a layout, its first one alone on air", () => {
 		await plug(main(1), inset(3));
 
 		expect(await engineDies()).toBe("recovered");
-		expect(mainOnAir.at(-1)).toBe("INSET");
+		// Alone, as it was: that switch had ended the layout.
+		expect([mainOnAir.at(-1), onAir.at(-1)]).toEqual(["INSET", undefined]);
 	});
 
 	test.each([
@@ -5360,17 +5361,16 @@ describe("another main camera in a layout, its first one alone on air", () => {
 			(saved) => delete saved.source_stable_id,
 		],
 	])(
-		"Switch to the second one, when %s: the pair stays",
+		"Switch to the second one, when %s: they change places",
 		async (_case, forget) => {
 			await plug(main(1), inset(5));
 			forget(getConfig());
 			saveConfig();
-			const { source, composition } = structuredClone(getConfig());
-			const pair = await savedPair();
+			const { source, source_stable_id } = getConfig();
 
 			expect(await press("video5")).toMatchObject({ success: true });
-			expect(await savedPair()).toEqual(pair);
-			expect(getConfig()).toMatchObject({ source, composition });
+			expect(await savedPair()).toEqual([INSET, source_stable_id]);
+			expect(getConfig().composition?.secondary_input_id).toBe(source);
 		},
 	);
 
@@ -5383,6 +5383,182 @@ describe("another main camera in a layout, its first one alone on air", () => {
 
 		expect(await press("video2")).toMatchObject({ success: true });
 		expect(await savedPair()).toEqual([second, twinId]);
+	});
+
+	describe("the pair that is written", () => {
+		const LETTERS = new Map([
+			[MAIN, "A"],
+			[INSET, "B"],
+			[OTHER, "C"],
+		]);
+		const PLACES = {
+			"each on its number": () => [main(1), inset(2), other(3)],
+			"B on a new number": () => [main(1), inset(5), other(3)],
+			"C on B's old number": () => [main(1), inset(5), other(2)],
+			"B on A's old number, A away": () => [inset(1), other(3)],
+		};
+		type Place = keyof typeof PLACES;
+		/**
+		 * The pair after a pick of B and of C. Without an identity the layout has the camera at
+		 * its number, as at a Start. "kept" is when nothing tells whether the pick is the second
+		 * camera: the pair stays, and the answer does not say that the pick is saved.
+		 */
+		const OUTCOMES: Record<string, Record<Place, [string, string]>> = {
+			known: {
+				"each on its number": ["B/A", "C/B"],
+				"B on a new number": ["B/A", "C/B"],
+				"C on B's old number": ["B/A", "C/B"],
+				"B on A's old number, A away": ["B/A", "C/B"],
+			},
+			missing: {
+				"each on its number": ["B/A", "C/B"],
+				"B on a new number": ["kept", "kept"],
+				"C on B's old number": ["B/C", "C/A"],
+				"B on A's old number, A away": ["kept", "kept"],
+			},
+			"unplugged before it had one": {
+				"each on its number": ["B/A", "kept"],
+				"B on a new number": ["kept", "kept"],
+				"C on B's old number": ["kept", "C/A"],
+				"B on A's old number, A away": ["kept", "kept"],
+			},
+		};
+		const ROUTES = {
+			"picked for the next Start": (source: string) => save({ source }),
+			"applied to the stream": (source: string) =>
+				save({ source, input_mode: "uvc_h264", apply_now: true }),
+			"switched to": press,
+		};
+		const rows = Object.entries(OUTCOMES).flatMap(([second, places]) =>
+			Object.entries(places).flatMap(([place, outcomes]) =>
+				["known", "missing"].flatMap((first) =>
+					(["B", "C"] as const).flatMap((pick, index) =>
+						Object.keys(ROUTES).map((route) => {
+							// The number of A is B's by now, and nothing else is saved of A.
+							const isNobody =
+								first === "missing" && pick === "B" && place.includes("A away");
+							const outcome = isNobody ? "kept" : (outcomes[index] ?? "");
+							return [pick, route, place, first, second, outcome] as const;
+						}),
+					),
+				),
+			),
+		);
+
+		const entries = ({
+			source,
+			source_stable_id,
+			composition,
+		}: ReturnType<typeof getConfig>) => [
+			{ number: source, id: source_stable_id },
+			{
+				number: composition?.secondary_input_id,
+				id: composition?.secondary_stable_id,
+			},
+		];
+		const letter = ({ number, id }: ReturnType<typeof entries>[number]) =>
+			LETTERS.get(
+				id ?? plugged.find(({ input_id }) => input_id === number)?.stable_id,
+			);
+
+		test.each(rows)(
+			"%s %s, %s, identity of A %s and of B %s: %s",
+			async (pick, route, place, first, second, outcome) => {
+				if (route.startsWith("picked")) await stop();
+				await plug(...PLACES[place as Place]());
+				const config = getConfig();
+				if (config.composition === undefined) throw new Error("no layout");
+				if (first === "missing")
+					Object.assign(config, {
+						source: "video1",
+						source_stable_id: undefined,
+					});
+				if (second !== "known")
+					Object.assign(config.composition, {
+						secondary_input_id: "video2",
+						secondary_stable_id:
+							second === "missing" ? undefined : "unplugged:video2",
+					});
+				saveConfig();
+				const before = await Bun.file(getConfigFilePath()).text();
+				const secondBefore = letter(entries(config)[1] ?? {});
+
+				const picked = plugged.find(
+					({ stable_id }) => LETTERS.get(stable_id) === pick,
+				);
+				const answer = await ROUTES[route as keyof typeof ROUTES](
+					String(picked?.input_id),
+				);
+				const now = await Bun.file(getConfigFilePath()).text();
+				expect(JSON.parse(now)).toMatchObject(
+					JSON.parse(
+						JSON.stringify({
+							source: config.source,
+							composition: config.composition,
+						}),
+					),
+				);
+				if (outcome === "kept") {
+					expect(now).toBe(before);
+					expect(answer.success).toBe(route === "switched to");
+					return;
+				}
+				expect(answer).toMatchObject({ success: true });
+				const [mainEntry, secondEntry] = entries(config);
+				expect(secondEntry).not.toEqual(mainEntry);
+				expect(config.composition).toMatchObject({
+					layout: LAYOUT.layout,
+					alpha: LAYOUT.alpha,
+				});
+				const pair = [mainEntry, secondEntry].map((entry) =>
+					letter(entry ?? {}),
+				);
+				expect(pair.join("/")).toBe(outcome);
+				expect(new Set(pair).size).toBe(2);
+				// A is gone only for a camera that did not have the second place.
+				if (!pair.includes("A"))
+					expect(pick).not.toBe(secondBefore as typeof pick);
+
+				if (place.includes("A away")) return;
+				await stop();
+				expect(await start()).toMatchObject({ success: true });
+				const names = new Map([
+					["MAIN", "A"],
+					["INSET", "B"],
+					["OTHER", "C"],
+				]);
+				expect(
+					[mainOnAir.at(-1), onAir.at(-1)].map((name) =>
+						names.get(String(name)),
+					),
+				).toEqual(pair);
+			},
+		);
+
+		test("the main one, picked again when nothing tells which the second one is", async () => {
+			await stop();
+			await plug(main(1), inset(5));
+			Object.assign(getConfig().composition ?? {}, {
+				secondary_input_id: "video2",
+				secondary_stable_id: undefined,
+			});
+			saveConfig();
+			expect(await save({ source: "video1" })).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual([MAIN, undefined]);
+		});
+
+		test("a source that is no camera does not get the second place", async () => {
+			await stop();
+			await plug(main(1), inset(2), other(3));
+			expect(await save({ source: "hdmi" })).toMatchObject({ success: true });
+			const before = await Bun.file(getConfigFilePath()).text();
+			expect(await save({ source: "video2" })).toMatchObject({
+				success: false,
+			});
+			expect(await Bun.file(getConfigFilePath()).text()).toBe(before);
+			expect(await save({ source: "video3" })).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual([OTHER, INSET]);
+		});
 	});
 
 	test("a source that is no camera is saved as ever", async () => {

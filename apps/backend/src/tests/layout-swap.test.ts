@@ -825,3 +825,24 @@ test("a second camera saved for the next Start does not become both", async () =
 	expect(await pressSoundly("D")).toBe(true);
 	expect(await records()).toEqual(["D/B", "D/B", "D/B"]);
 });
+
+test.each([
+	["no identity", undefined],
+	["the mark of one unplugged before it had one", "unplugged:video5"],
+])(
+	"a swap is saved although the second camera for the next Start has %s",
+	async (_case, secondary_stable_id) => {
+		const config = getConfig();
+		if (config.composition === undefined) throw new Error("No layout");
+		config.composition = {
+			...config.composition,
+			secondary_input_id: "video5",
+			secondary_stable_id,
+		};
+		plug({ B: "video4", C: "video3" });
+		list();
+		expect(await pressSoundly("B")).toBe(true);
+		expect(await records()).toEqual(["B/A", "B/A", "B/A"]);
+		expect(nextStart()).toBe("B/A");
+	},
+);
