@@ -11,6 +11,7 @@ import {
 	initAsyncOperations,
 	sweepOperations,
 } from "$lib/rpc/async-operation.svelte";
+import { noteStreamSessionBoundary } from "$lib/rpc/session-epoch.svelte";
 import LiveView from "./LiveView.svelte";
 
 const switchInput = vi.hoisted(() => vi.fn());
@@ -122,5 +123,35 @@ it.each([
 			await second.promise;
 		});
 		expect(getOperationPhase("switch-input")).toBe("confirmed");
+	},
+);
+
+it.each([
+	["does not know yet", false],
+	["knows already", true],
+])(
+	"a Switch refused because the stream has stopped, on a page that %s",
+	async (_page, knows) => {
+		const reply = Promise.withResolvers<{ success: boolean; error: string }>();
+		switchInput.mockReturnValueOnce(reply.promise);
+		render(LiveView);
+		const button = screen.getByRole("button", { name: "Switch input" });
+		await fireEvent.click(button);
+		// Another browser's Stop reaches the page before the answer.
+		if (knows) noteStreamSessionBoundary();
+		await act(async () => {
+			reply.resolve({ success: false, error: "NOT_STREAMING" });
+			await reply.promise;
+		});
+		expect(feedback.error.mock.calls).toEqual(
+			knows ? [] : [[m["live.inputPicker.switchFailed"]()]],
+		);
+		expect(feedback.success).not.toHaveBeenCalled();
+		expect(feedback.info).not.toHaveBeenCalled();
+
+		// Nothing is held for the next stream.
+		switchInput.mockResolvedValueOnce({ success: true });
+		await fireEvent.click(button);
+		expect(switchInput).toHaveBeenCalledTimes(2);
 	},
 );

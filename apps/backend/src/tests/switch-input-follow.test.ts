@@ -447,10 +447,43 @@ describe("applySwitchInputFollow — durable switch + deferred auto-audio follow
 		},
 	);
 
-	test("end-to-end wiring: switchInputProcedure awaits the switch then applies the follow", async () => {
+	test("nothing is streaming: refused, without a look at the cameras, a save or a follow", async () => {
+		getConfig().asrc = AUDIO_SOURCE_AUTO;
+		getConfig().source = "hdmi";
+		setResolvedAsrcFromStart("HDMI", "hdmi");
+		const before = structuredClone(getConfig());
+		const registry = spyOn(deviceRegistry, "switchInput").mockResolvedValue(
+			switchOk("usb-cam-1"),
+		);
+		const roster = spyOn(cerastreamBackend, "listSwitchTargets");
+		try {
+			expect(
+				await call(
+					switchInputProcedure,
+					{ input_id: "usb-cam-1" },
+					{ context: makeContext() },
+				),
+			).toEqual({ success: false, error: "NOT_STREAMING" });
+			expect(registry).not.toHaveBeenCalled();
+			expect(roster).not.toHaveBeenCalled();
+			expect(getConfig()).toEqual(before);
+			expect(configPayloads(sink)).toHaveLength(0);
+			expect(getPendingAudioFollowAsrc()).toBeNull();
+		} finally {
+			registry.mockRestore();
+			roster.mockRestore();
+		}
+	});
+
+	test("end-to-end wiring: on an engine without the live query, switchInputProcedure awaits the switch then applies the follow", async () => {
 		const realSwitchInput = deviceRegistry.switchInput;
 		deviceRegistry.switchInput = async (inputId: string) =>
 			switchOk(inputId, 12);
+		updateStatus(true);
+		const roster = spyOn(
+			cerastreamBackend,
+			"listSwitchTargets",
+		).mockResolvedValue(undefined);
 		try {
 			getConfig().asrc = AUDIO_SOURCE_AUTO;
 			getConfig().source = "hdmi";
@@ -470,6 +503,8 @@ describe("applySwitchInputFollow — durable switch + deferred auto-audio follow
 			expect(getPendingAudioFollowAsrc()).toBe("USB audio");
 		} finally {
 			deviceRegistry.switchInput = realSwitchInput;
+			roster.mockRestore();
+			updateStatus(false);
 		}
 	});
 });
