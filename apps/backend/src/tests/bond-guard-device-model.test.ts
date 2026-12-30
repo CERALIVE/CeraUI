@@ -229,7 +229,9 @@ test("installation and the existing poll honor native provenance and live fences
 		setBondDisableGuardContext(observer, true);
 		expect(checks).toBe(2);
 		await drain();
-		expect(reader.mock.calls).toEqual([[{ sysfsRoot: "/" }]]);
+		expect(reader.mock.calls).toEqual([
+			[{ sysfsRoot: "/", onProfile: expect.any(Function) }],
+		]);
 		expect(
 			await refreshUsbNetMarkers(
 				constructedTwins.map((device) => device.ifname),
