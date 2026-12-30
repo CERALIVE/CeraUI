@@ -24,8 +24,8 @@ export const COMPOSITION_RECT_INVALID_ERROR = "composition_rect_invalid";
 export const COMPOSITION_OFF_ERROR = "composition_off";
 /** Live, a layout-only edit on a stream this process did not launch: its inset is unknown. */
 export const COMPOSITION_RUNNING_UNKNOWN_ERROR = "composition_running_unknown";
-/** The camera can be the layout's second one, and nothing could take that place. */
-export const COMPOSITION_CAMERA_UNKNOWN_ERROR = "composition_camera_unknown";
+/** The picked camera is the layout's second one, and nothing could take that place. */
+export const COMPOSITION_SAME_CAMERA_ERROR = "composition_same_camera";
 
 /**
  * FAIL-CLOSED: an absent `features` array — a legacy engine, or any fallback

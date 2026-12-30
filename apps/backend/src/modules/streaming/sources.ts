@@ -1260,10 +1260,11 @@ let engineViewSelectionToken = 0;
 /**
  * What a layout becomes when this camera is its main one. A camera that has the second place
  * gives that to the main one from before, whose entry goes over as it was. So neither is
- * there twice, and none is lost. "keep": the camera has not got the second place.
+ * there twice, and none is lost. Without an identity the second place has the camera at its
+ * number, as at a Start.
  *
- * Without an identity the second place has the camera at its number, as at a Start. "unknown":
- * nothing tells whether this is that one. "refuse": it is, and nothing can take its place.
+ * "keep": the camera is not known to have the second place. "refuse": it has, and nothing
+ * can take it.
  */
 export function layoutWithMain(
 	{
@@ -1276,17 +1277,19 @@ export function layoutWithMain(
 		stableId,
 	}: { readonly id: string; readonly stableId: string | undefined },
 	sources: readonly StreamSource[],
-): SavedComposition | "keep" | "unknown" | "refuse" {
+): SavedComposition | "keep" | "refuse" {
 	const originOf = (number: string | undefined) =>
 		sources.find((row) => row.id === number)?.origin ?? "capture";
 	if (composition === undefined || originOf(id) !== "capture") return "keep";
+	const isMain = main !== undefined && currentStableId(main) === stableId;
 	const { secondary_input_id, secondary_stable_id } = composition;
 	const second =
 		secondary_stable_id ?? resolveSelectionAnchor(secondary_input_id, sources);
-	const canCompare = isNamed(second) && stableId !== undefined;
-	if (!canCompare && id !== secondary_input_id)
-		return isSameCamera(main, stableId) ? "keep" : "unknown";
-	if (canCompare && !isSameCamera(second, stableId)) return "keep";
+	const isSecond =
+		isNamed(second) && stableId !== undefined
+			? isSameCamera(second, stableId)
+			: id === secondary_input_id;
+	if (isMain || !isSecond) return "keep";
 	if (
 		source === undefined ||
 		originOf(source) !== "capture" ||
@@ -1330,7 +1333,9 @@ export function noteSourceSelectionWrite(
 	const layout = layoutWithMain(
 		config,
 		{ id: sourceId, stableId },
-		getSourcesMessage().sources,
+		sources !== undefined && !("stableId" in sources)
+			? sources
+			: getSourcesMessage().sources,
 	);
 	if (layout === "refuse") return false;
 	if (typeof layout === "object") config.composition = layout;

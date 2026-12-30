@@ -121,8 +121,8 @@ import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
 import {
-	COMPOSITION_CAMERA_UNKNOWN_ERROR,
 	COMPOSITION_RUNNING_UNKNOWN_ERROR,
+	COMPOSITION_SAME_CAMERA_ERROR,
 	compositionResidueShouldClear,
 	isCompositionSupported,
 	resolveCompositionWrite,
@@ -1153,10 +1153,10 @@ export const setConfigProcedure = liveWriteProcedure
 				{ id: input.source, stableId },
 				sourcesSnapshot,
 			);
-			if (layout === "refuse" || (layout === "unknown" && stableId))
+			if (layout === "refuse")
 				return {
 					success: false,
-					error: COMPOSITION_CAMERA_UNKNOWN_ERROR,
+					error: COMPOSITION_SAME_CAMERA_ERROR,
 					applied: {},
 				};
 			sourceRouting = routed;
@@ -2053,19 +2053,14 @@ export function applySwitchInputFollow(
 			},
 			{ source: inputId, stableId },
 		);
-	const saved = layoutWithMain(config, pick, sources);
-	if (saved === "unknown" || saved === "refuse") {
-		// The saved pair stays, and only the stream's record follows.
-		identifyPick(inputId, sources);
+	// Refused, the saved pair stays, and only the stream's record follows.
+	if (!noteSourceSelectionWrite(inputId, change ? { stableId } : sources))
 		return result;
-	}
-
 	config.pipeline = routed.pipeline;
 	config.input_mode = chosen.input_mode;
 	// This governs disk only. The running camera can differ.
 	config.source_orientation = chosen.source_orientation;
 	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId, change ? { stableId } : sources);
 	fitDeviceModeToSwitch(streamingProcedureDeps.getSourcesMessage().sources);
 	saveConfig();
 	broadcastConfig(config);
