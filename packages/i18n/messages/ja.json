@@ -423,7 +423,6 @@
 	"live.encoder.applyChoice.now": "今すぐ適用（映像と音声が一時停止することがあります）",
 	"live.encoder.applyChoice.title": "今すぐ適用しますか、次回の開始時に適用しますか？",
 	"live.encoder.applyPhase.applied": "新しい設定が有効になりました",
-	"live.encoder.applyPhase.applying": "新しい設定を適用しています…",
 	"live.encoder.applyPhase.pending": "配信エンジンが設定変更を受け付けるのを待っています…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "変更に想定より時間がかかりました。",
 	"live.encoder.applyPhase.reasonEngineLost": "デバイスのストリーミングエンジンが応答しなくなりました。",

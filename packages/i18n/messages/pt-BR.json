@@ -439,7 +439,6 @@
 	"live.encoder.applyChoice.now": "Aplicar agora (a imagem e o som podem pausar)",
 	"live.encoder.applyChoice.title": "Aplicar agora ou no próximo início?",
 	"live.encoder.applyPhase.applied": "As novas configurações estão ativas",
-	"live.encoder.applyPhase.applying": "Aplicando as novas configurações…",
 	"live.encoder.applyPhase.pending": "Aguardando o motor de transmissão aceitar a alteração nas configurações…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "A mudança demorou mais do que o esperado.",
 	"live.encoder.applyPhase.reasonEngineLost": "O motor de transmissão do dispositivo parou de responder.",

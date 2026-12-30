@@ -442,7 +442,6 @@
 	"live.encoder.applyChoice.now": "التطبيق الآن (قد يتوقف الصوت والصورة مؤقتاً)",
 	"live.encoder.applyChoice.title": "التطبيق الآن أم عند البدء التالي؟",
 	"live.encoder.applyPhase.applied": "الإعدادات الجديدة قيد التشغيل",
-	"live.encoder.applyPhase.applying": "جارٍ تطبيق الإعدادات الجديدة…",
 	"live.encoder.applyPhase.pending": "في انتظار قبول محرك البث لتغيير الإعدادات…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "استغرق التغيير وقتًا أطول من المتوقع.",
 	"live.encoder.applyPhase.reasonEngineLost": "توقف محرك البث في الجهاز عن الاستجابة.",

@@ -381,7 +381,6 @@
 	"live.encoder.applyChoice.now": "立即应用（画面和声音可能会暂停）",
 	"live.encoder.applyChoice.title": "立即应用还是下次启动时应用？",
 	"live.encoder.applyPhase.applied": "新设置已生效",
-	"live.encoder.applyPhase.applying": "正在应用新设置…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "此次更改耗时超出预期。",
 	"live.encoder.applyPhase.reasonEngineLost": "设备的推流引擎已停止响应。",
 	"live.encoder.applyPhase.reasonRejected": "设备无法使用这些设置。",
