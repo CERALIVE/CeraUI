@@ -460,7 +460,7 @@ describe("a camera the operator chose is away when CeraUI restarts during the st
 		resetEngineDeviceCache();
 		status([BRIO], [POCKET]);
 		// Until then the notice names nobody.
-		expect([...shown.values()]).toEqual([undefined]);
+		expect([...shown.keys()]).toEqual(["capture-input-lost:unnamed"]);
 		applyObservedEngineDevices([EMPTY_HDMI, BRIO]);
 		status([BRIO], [POCKET]);
 		expect([...shown.values()]).toEqual([

@@ -79,6 +79,9 @@ the camera before discovery lists it again.
 `active-source-lost-banner`. When the same active source reappears in the
 device list, a five-second warning replaces the notification and asks the
 operator to check the picture. Detection alone does not confirm video recovery.
+The notification is down while one about the engine's own report covers the same loss, so
+one loss has one notification: see the state table in
+[capture events](../apps/backend/docs/agents/capture-events.md).
 **Status: FIXED** (CERALIVE/CeraUI PR #180, `cf70527e`) — live-drilled via
 RØDE USB-unbind mid-stream: toast + banner + recovered toast all PASS
 (`task-20-device-stability-wrapup.md` Drill 2+3).

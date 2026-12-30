@@ -70,6 +70,8 @@ interface Row {
 	/** CeraUI has no rows for the cameras, so nothing has a name. */
 	readonly unlisted?: true;
 	readonly minutes?: number;
+	/** The state just before this one, instead of all cameras on air. */
+	readonly after?: string;
 	readonly notices: readonly unknown[];
 }
 const single = "passthrough_source_absent";
@@ -148,6 +150,16 @@ const ROWS: Record<string, Row> = {
 		missing: ["video1", "video2"],
 		waits: layout,
 		layout: true,
+		notices: [LOST("A", "C"), LOST("B", "C")],
+	},
+	"a third camera covers once the main one of a layout is lost as well": {
+		plugged: { video3: "C" },
+		onAir: "video3",
+		live: ["video3"],
+		missing: ["video1", "video2"],
+		waits: layout,
+		layout: true,
+		after: "a layout without its second camera",
 		notices: [LOST("A", "C"), LOST("B", "C")],
 	},
 	"a third camera has taken the chosen one's place": {
@@ -322,6 +334,12 @@ describe.each(Object.entries(ROWS))("%s", (_, row) => {
 		lists(everyone);
 		reports(everyone);
 		expect(watching.notices()).toEqual([]);
+		const before = row.after === undefined ? undefined : ROWS[row.after];
+		if (before) {
+			lists(before);
+			reports(before);
+			expect(watching.notices()).toEqual([...before.notices]);
+		}
 
 		// The connection of one page breaks before the loss.
 		open.delete(away);

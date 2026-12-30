@@ -48,7 +48,8 @@ in (`no_signal`), for the whole stream. So:
   mid-stream, and the second camera of a composition, which can have no picture from
   the start. The saved identity says which camera that is (`unnamedCamera`), because
   another one can have its number after such a restart. If that camera is live under
-  another number, or CeraUI does not remember its name, nobody is reported. In a stream
+  another number, nobody is reported. When CeraUI does not know the name of the lost
+  source or of the camera on air, the warning has no name (`captureLost`). In a stream
   that started without its second camera, that camera does not count, and neither does
   another one for having its number. One that the operator has put on air in its place
   since does count, by its saved identity.
@@ -95,7 +96,9 @@ in (`no_signal`), for the whole stream. So:
   Start the camera has to be chosen again. The main camera has the notice of
   `lifecycle-indicators.ts`, which stays until that camera is back.
 - The warning is replaced when another camera takes over the stream, so it always
-  names the one in use.
+  names the one in use. That is `active_encode.active_input`. The order of `live_inputs`
+  says nothing about it, and `capture.active_source` is absent when the stream has no set
+  size.
 - A stream that started by itself without its layout's second camera, which is
   away, gives the same warning from its first status frame
   (`noteSecondCameraLeftOut`). The engine never had that camera, so there is no
@@ -113,21 +116,41 @@ in (`no_signal`), for the whole stream. So:
   has the missing camera too (`second_camera_left_out`), so the warning is there again after
   a restart of CeraUI, or when an engine failure has restored the stream without it.
 
-The engine reports what it cannot run right now in `capture.suspension`: the layout,
-passthrough or the set rate. That says nothing about the picture, so what viewers see
-decides on the notice here and on the band in Live (`deriveCaptureBands`):
+One loss has one notice. `noteCaptureStatus` decides it from the full status of the engine:
+what is on air, what is missing and whether viewers see black. A is the chosen camera, B
+the backup or the second camera of the layout, C one that nobody chose:
 
-- On standby viewers see black. Only the standby notice stands.
-- With another camera on air, the notice names what waits: the layout, passthrough or
-  the rate.
+| State | Notices | Band in Live |
+| --- | --- | --- |
+| A is on air | none | none |
+| Black, whatever is missing | black; after ten minutes the same one says so | black |
+| A is lost, B or C on air | A lost, with the camera on air | passthrough or quality, when the engine reports it |
+| A layout without A | A lost, with the camera on air | the layout |
+| A layout without B | B lost, with A on air | none |
+| A layout without both, C on air | A lost and B lost, with C on air | the layout |
+| A is lost and a name is unknown | "A camera was lost" | as above |
+| C has A's place for good | the source notice of `lifecycle-indicators.ts`, until A is plugged in | none |
+| A is back, encoded until passthrough resumes | none | none |
+
+Every page has the same list: `replay` carries all standing notices, each by its name, so it
+replaces what a page has and drops what has ended. `src/tests/capture-notice-states.test.ts`
+runs the table for an open page, one that reconnects, one that is reloaded and a second tab.
+
+- The engine reports what it cannot run right now in `capture.suspension`: the layout,
+  passthrough or the set rate. That is no loss of its own and has no notice, only the band
+  (`deriveCaptureBands`). It says nothing about which camera is on air: with both cameras of
+  a layout missing it still reports the main one as absent while C covers. So the band names
+  no camera. Nor does it promise a return: when C gets A's number, the engine gives it A's
+  place, and A does not come back by itself.
+- The source notice comes from the camera list, for the same loss. It is down while a
+  notice here covers that loss (`noteSourceLossTold`). When the engine no longer reports the
+  loss and A is still away, the next list raises it.
 - After a passthrough loss the engine first encodes the returned camera, for about three
   seconds, or until Stop when passthrough fails to resume three times. That camera is the
-  picked one, by `active_encode.active_input`, not a backup, so there is no notice.
-  `capture.active_source` cannot tell, because it is absent when the stream has no set size.
-  Nor can `capture.state`: an empty HDMI input keeps it at `degraded`.
+  picked one, by `active_encode.active_input`, not a backup, so there is no band.
+  `capture.state` cannot tell: an empty HDMI input keeps it at `degraded`.
 
-Every notice of this module, including the standby notice and its 10-minute
-reminder, is taken down when the session reaches `idle`
+Every notice of this module is taken down when the session reaches `idle`
 (`stream-session-production.ts`). That covers Stop, a failed Start and an engine
 that ended the stream. It is not done at the Stop press, because a status frame
 still on its way would raise the notice again. A Stop the engine has not confirmed
@@ -168,11 +191,11 @@ On standby for a network input the engine sends `network_auto_resume` (schema
 0.33.0), and that decides the wording here and in the Live banner:
 
 - `true` (SRT): the engine rebuilds the input until its publisher returns. The
-  notice is `notifications.networkInputReturns`, and the 10-minute reminder is
+  notice is `notifications.networkInputReturns`, and after ten minutes
   `notifications.networkInputReturnsLong`.
 - `false` (an ended RTMP ingest): the notice is
-  `notifications.networkInputStandby` (press Stop Stream, then Start Stream), with
-  no reminder.
+  `notifications.networkInputStandby` (press Stop Stream, then Start Stream), also
+  after ten minutes.
 - Absent: the standby is about cameras, or the engine is older. An older engine
   never reopens a network input, so a configured network source
   (`isNetworkSourceSelected` in `@ceraui/rpc/schemas`; config persists only applied
