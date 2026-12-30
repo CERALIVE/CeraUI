@@ -111,13 +111,25 @@ Reject stale or mixed edits rather than saving them for next Start. An omitted
 `relay_protocol` stays absent from `setConfig` and its `applied` reply.
 Temporary success saves neither value and must not be reported as **Saved**.
 
-If `program_session` becomes null while Apply or Match is in flight, hold
-the result notice until the device identifies the program again. Show it
-once for the same stream, on whatever page the operator is by then. Discard
-it on Stop, disconnect or a different program. Never resend the request.
-Two changes can be on the wire before a status blocks the second. A newer
-Apply from this tab replaces the temporary one's result, whichever answer
-arrives first.
+A browser runs one live change at a time (`live-change.svelte.ts`), saved or
+temporary, because the device refuses a second one meanwhile. From the press
+until its result is shown, Match stays in place as an inert `aria-disabled`
+button described by **Applying…**, and Encoder Settings opens with Save locked
+and the reason beside it. Leaving Live changes neither the lock nor the result.
+Switch, Stop and Audio Settings are not part of it, and a change from another
+browser does not start it.
+
+If `program_session` becomes null meanwhile, the result waits until the device
+identifies the program again. Show it once, on whatever page the operator is by
+then. A Stop, a disconnect or a different program ends the lock and discards the
+result of a temporary change, except that the change itself stopped the stream.
+A saved change still reports its own result. After 95 seconds without an answer
+or a named program, say **Change not confirmed.** and unlock. A lost answer says
+the same, never that the save failed. Never resend the request.
+
+The device can still be busy with another browser's change (`busy`, or
+`live_program_unconfirmed` while its proof is withdrawn). That can be the same
+change, so say **Device is busy, try again in a moment**, not that saving failed.
 
 The stream keeps its live resolution and frame rate when a camera rejoins
 or CeraUI adopts that same stream. Read both values again after reconnecting.

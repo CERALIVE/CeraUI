@@ -59,6 +59,17 @@ function reasonKey(reason: string | undefined) {
 	return "live.encoder.applyPhase.reasonUnknown";
 }
 
+/** Refused because another change runs, which can be these very settings. */
+export function refusedWhileBusy(
+	change: ConfigChangeResult | undefined,
+): boolean {
+	return (
+		change?.result === "busy" ||
+		(change?.result === "rejected" &&
+			change.reason === "live_program_unconfirmed")
+	);
+}
+
 /** No report for a change a Stop cut short: the Stop is the outcome, and nothing was saved. */
 export function configChangeReport(
 	change: ConfigChangeResult,

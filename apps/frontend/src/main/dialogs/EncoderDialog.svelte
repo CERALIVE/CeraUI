@@ -215,6 +215,8 @@ interface Props {
 	/** The engine's realized encode while live; the route line reads it. */
 	activeEncode?: ActiveEncode | null;
 	liveProgram?: (LiveProgramOutput & { session: number; sessionId: string }) | undefined;
+	/** Why Save waits: this browser's live change is still running. */
+	lockReason?: string | undefined;
 	returnFocus?: () => HTMLElement | null;
 	/**
 	 * Saves `video_passthrough: 'auto'` on its own and resolves whether the device
@@ -231,6 +233,7 @@ let {
 	composition: compositionOverride,
 	activeEncode = null,
 	liveProgram,
+	lockReason,
 	returnFocus,
 	onResetPassthrough,
 }: Props = $props();
@@ -726,7 +729,7 @@ const axisSaveError = $derived.by<string | undefined>(() => {
 });
 
 // Save is gated on bitrate validity AND the axis/codec re-validation.
-const canSave = $derived(isValid && axisSaveError === undefined && (!liveOnly || applyMode === 'now'));
+const canSave = $derived(!lockReason && isValid && axisSaveError === undefined && (!liveOnly || applyMode === 'now'));
 
 function commitBitrate(raw: number | undefined) {
 	if (raw == null || !Number.isFinite(raw)) {
@@ -1352,7 +1355,11 @@ function handleSave() {
 		<!-- Save-time re-validation reason (C7): an axis/codec the hardware no longer
 		     offers blocks save; the resolved disabled-reason renders inline here,
 		     never as a toast. -->
-		{#if axisSaveError}
+		{#if open && lockReason}
+			<p class="text-muted-foreground text-sm" data-testid="encoder-save-locked-reason" role="status">
+				{lockReason}
+			</p>
+		{:else if axisSaveError}
 			<p class="text-destructive text-sm" data-testid="encoder-save-blocked" role="alert">
 				{axisSaveError}
 			</p>

@@ -50,6 +50,7 @@ import {
 	markFieldFailed,
 } from '$lib/rpc/field-sync-state.svelte';
 import { reconcileSwitchingInput, resolveAppliedBitrate } from '$lib/rpc/live-apply-reconcile';
+import { NotSentError, RpcError } from '$lib/rpc/rpc-error';
 import { getLinkEpoch, getStreamActivity, getStreamSessionEpoch } from '$lib/rpc/session-epoch.svelte';
 import { statusFieldIsCurrent } from '$lib/rpc/status-field-order';
 import {
@@ -95,7 +96,7 @@ import { isSelectedAudioLost } from '$lib/streaming/audioLost';
 import { automaticWaitEpoch } from '$lib/streaming/automatic-start-stop.svelte';
 import { CAMERA_MATCH, deriveMatchAction, type MatchAction } from '$lib/streaming/capture-failover';
 import { captureStreamingEdit } from '$lib/streaming/compositionWrites.svelte';
-import { configChangeReport } from '$lib/streaming/configChangeCopy';
+import { configChangeReport, refusedWhileBusy } from '$lib/streaming/configChangeCopy';
 import { isConfigChangeInFlight } from '$lib/streaming/configChangePhase';
 import {
 	fingerprintForValidation,
@@ -112,6 +113,7 @@ import {
 	savedFamilyOverrides,
 } from '$lib/streaming/encoderConfig';
 import { encoderSaveErrorMessage } from '$lib/streaming/encoderSaveError';
+import { beginLiveChange, getLiveChange } from '$lib/streaming/live-change.svelte';
 import { canLiveSwitchInput, isAudioInputId } from '$lib/streaming/liveAudioSwitch';
 import { isNativeProgramEdit, liveProgramOutput } from '$lib/streaming/liveProgramOutput';
 import {
@@ -121,7 +123,6 @@ import {
 	resolveRoute,
 	routeCopy,
 } from '$lib/streaming/outputFormat';
-import { claimLiveApply, showWhenProgramReturns } from '$lib/streaming/pending-apply-notice.svelte';
 import {
 	buildServerSummary,
 	type Destination,
@@ -1053,50 +1054,61 @@ async function handleEncoderSave(saved: EncoderConfig) {
 	// Neither the directive nor temporary output axes have a saved-config echo.
 	const fields = saved.temporaryOutputFor ? [] : Object.entries(input).filter(([field]) => field !== 'apply_now');
 	const currentEdit = captureStreamingEdit();
-	const replaced = saved.applyNow ? claimLiveApply() : () => false;
 	const session = getStreamSessionEpoch();
-	const current = () => currentEdit() && (!saved.temporaryOutputFor || (!replaced() &&
-		session === getStreamSessionEpoch() && saved.temporaryOutputFor === getStatus()?.program_session));
-	function notify(show: () => void) {
-		if (current()) show();
-		else if (saved.temporaryOutputFor && currentEdit() && !replaced() &&
-			session === getStreamSessionEpoch() && getStatus()?.program_session === null) {
-			showWhenProgramReturns(() => { if (current()) show(); });
-		}
-	}
+	const temporary = saved.temporaryOutputFor;
+	const settle = saved.applyNow ? beginLiveChange(cameraMatch) : undefined;
+	let change: StreamingSetConfigOutput['configChange'];
+	let report: () => unknown;
 	for (const [field, value] of fields) markPending(field, value);
 	try {
 		// A refusal RESOLVES with `{success:false}` — it does not throw. Reporting
 		// success without reading that flag is how a device-rejected combo used to
 		// toast "Saved" over a config the device never accepted.
 		const result = await rpc.streaming.setConfig(input);
-		if (saved.temporaryOutputFor) {
-			notify(() => reportResult(result));
-			return;
-		}
-		if (!current()) return;
+		change = result.configChange;
+		report = () => reportResult(result);
 		// Live when the change reached the stream, saved with it when it went in for
 		// the next start; a refused or reverted change keeps the bitrate it had.
-		if (heldBitrate !== undefined && result.success && !newerBitrate()) {
-			if (result.configChange === undefined) {
+		if (heldBitrate !== undefined && result.success && currentEdit() && !newerBitrate()) {
+			if (change === undefined) {
 				const bitrateSave = await rpc.streaming.setConfig({ max_br: heldBitrate });
-				if (!current()) return;
-				if (!bitrateSave.success) {
-					toast.error(encoderSaveErrorMessage(bitrateSave.error, m));
-					return;
-				}
-			} else if (result.configChange.result === 'applied') {
+				if (!bitrateSave.success)
+					report = () => toast.error(encoderSaveErrorMessage(bitrateSave.error, m));
+			} else if (change.result === 'applied') {
 				await commitBitrate(heldBitrate);
 			}
 		}
-		reportResult(result);
-	} catch {
-		notify(() => toast.error(m['notifications.saveFailed']()));
+	} catch (error) {
+		// Without an answer the device may still have made a live change.
+		const unanswered = saved.applyNow &&
+			!(error instanceof RpcError || error instanceof NotSentError);
+		report = () => unanswered
+			? toast.warning(m['live.encoder.applyPhase.unconfirmed']())
+			: toast.error(m['notifications.saveFailed']());
 	} finally {
 		for (const [field] of fields) onRpcResolved(field);
 	}
+	const busy = saved.applyNow && refusedWhileBusy(change);
+	const failedLive = change?.result === 'rollback_failed';
+	if (settle) settle(show, busy || failedLive);
+	else show();
+
+	function show() {
+		if (!currentEdit()) return;
+		const sameStream = session === getStreamSessionEpoch();
+		const program = getStatus()?.program_session;
+		// A saved edit, and what a change did to its own stream, need no program.
+		if (!temporary || failedLive || (sameStream && (busy || program === temporary))) report();
+		// The time limit passed and nothing proves what the program runs.
+		else if (sameStream && program === null)
+			toast.warning(m['live.encoder.applyPhase.unconfirmed']());
+	}
 
 	function reportResult(result: StreamingSetConfigOutput) {
+		if (busy) {
+			toast.error(m['network.os.deviceBusy']());
+			return;
+		}
 		if (saved.temporaryOutputFor && result.configChange?.result === 'applied' &&
 			!confirmsTemporaryOutput(input, result)) {
 			toast.warning(m['live.encoder.applyPhase.unconfirmed']());
@@ -1157,7 +1169,9 @@ const cameraMatch = $derived.by<MatchAction | undefined>(() => {
 	return isNativeProgramEdit(liveProgram, getConfig(true), edit)
 		? action : { ...action, temporaryOutputFor: liveProgram.sessionId };
 });
-setContext(CAMERA_MATCH, () => cameraMatch);
+// While this browser's change runs, the offer it was sent with stays on screen, held.
+const liveChange = $derived(getLiveChange());
+setContext(CAMERA_MATCH, () => (liveChange ? liveChange.match : cameraMatch));
 
 function matchAxes(action: MatchAction) {
 	return {
@@ -1756,7 +1770,7 @@ const configRows = $derived<ConfigRow[]>([
 			audioPending={summaryAudio.pending}
 			audioEmbedded={summaryAudio.embedded}
 			onOpenAudioSettings={liveSettingsReady ? () => (audioDialogOpen = true) : undefined}
-			onOpenEncoderSettings={liveProgram ? () => (encoderOpen = true) : undefined}
+			onOpenEncoderSettings={liveProgram || (liveChange && programFeature) ? () => (encoderOpen = true) : undefined}
 			sources={getSources()}
 			{config}
 			activeEncode={getStatus()?.active_encode ?? null}
@@ -1891,7 +1905,8 @@ const configRows = $derived<ConfigRow[]>([
 	{const Encoder = $derived(EncoderDialog.current)}
 	<Encoder
 		activeEncode={getStatus()?.active_encode ?? null}
-		{liveProgram}
+		liveProgram={encoderOpen && liveChange ? undefined : liveProgram}
+		lockReason={liveChange && m['live.encoder.applyPhase.applying']()}
 		bind:open={encoderOpen}
 		onResetPassthrough={handleResetPassthrough}
 		onSave={handleEncoderSave}
