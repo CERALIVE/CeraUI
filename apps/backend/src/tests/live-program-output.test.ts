@@ -11,6 +11,7 @@ import {
 import {
 	type ActiveEncode,
 	CerastreamConnectionError,
+	type EventParams,
 	type GetCapabilitiesResult,
 	SCHEMA_VERSION,
 } from "@ceraui/cerastream";
@@ -499,7 +500,9 @@ test("an ordinary degraded graph needs the named live leg, not just any survivor
 });
 
 /** Saves go through a real adopted backend; only the engine's answer is a stub. */
-async function adoptProgram() {
+async function adoptProgram(
+	sameRead: (stream_id: string) => EventParams[] = () => [],
+) {
 	const peer = evidenceHarness(true, {
 		instanceId: crypto.randomUUID(),
 		schemaVersion: SCHEMA_VERSION,
@@ -529,6 +532,7 @@ async function adoptProgram() {
 		active_encode: encode,
 	} as const;
 	client.emit({ ...frame, seq: 1, snapshot: true });
+	for (const event of sameRead(frame.stream_id)) client.emit(event);
 	expect(await adoption).toBe("streaming");
 	setApplyNowGateForTest({
 		isStreamLive: () => true,
@@ -622,6 +626,33 @@ test("adopted session needs a producing frame on its own connection after a swit
 	expect(deltas).toEqual([output, { framerate: 25 }, { resolution: "1080p" }]);
 });
 
+test("an edit waits for the status after a change in the take-over read", async () => {
+	const { client, frame } = await adoptProgram((attempt_id) => [
+		{
+			type: "status",
+			state: "streaming",
+			streaming: true,
+			attempt_id,
+			active_encode: encode,
+			seq: 2,
+		},
+		{
+			type: "config-change",
+			attempt_id: "another writer",
+			phase: "applied",
+			seq: 1,
+		},
+	]);
+	const { stream_id, ...status } = frame;
+	client.emit(bufferingFrame(stream_id, 3, true));
+	const resize = () => save({ ...output, apply_now: true });
+	expect(await resize()).toEqual(refusal("live_program_unconfirmed"));
+	expect(deltas).toEqual([]);
+	client.emit({ ...status, attempt_id: stream_id, seq: 4 });
+	expect((await resize()).success).toBe(true);
+	expect(deltas).toEqual([output]);
+});
+
 /** The ROCK's program at its refused upsize: 720p30 on air, an unused input dark. */
 async function adoptSmallProgram() {
 	const { session, client, frame } = await adoptProgram();
@@ -668,23 +699,23 @@ test.each([
 	["starts and clears", [true, false]],
 	["lasts", [true, true, true]],
 ] as const)(
-	"an edit reaches the engine once when buffering %s after the last full status",
+	"an edit is dispatched once when buffering %s after the last full status",
 	async (_, edges) => {
 		const { backend, client, programSession, stream_id, upsize } =
 			await adoptSmallProgram();
 		for (const [i, active] of edges.entries())
 			client.emit(bufferingFrame(stream_id, 86 + i, active));
+		// The browser drops its live controls when a status withdraws this.
+		using _registry = spyOn(engine, "getStreamingBackend").mockReturnValue(
+			backend,
+		);
+		expect(buildInitialStatus().status.program_session).toBe(programSession);
 		expect(await upsize()).toEqual({
 			success: true,
 			applied: { resolution: "1080p" },
 			configChange: { result: "applied", attemptId: "adopted" },
 		});
 		expect(deltas).toEqual([{ resolution: "1080p" }]);
-		// The browser drops its live controls when a status withdraws this.
-		using _registry = spyOn(engine, "getStreamingBackend").mockReturnValue(
-			backend,
-		);
-		expect(buildInitialStatus().status.program_session).toBe(programSession);
 	},
 );
 

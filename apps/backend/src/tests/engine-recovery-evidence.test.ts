@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	CerastreamConnectionError,
 	connect,
 	EVENT_TOPICS,
 	type EventParams,
@@ -490,6 +491,122 @@ test.each(endings)(
 		expect(backend.liveProgram()?.encode).toBeUndefined();
 	},
 );
+
+const applied = {
+	type: "config-change",
+	seq: 1,
+	attempt_id: "another writer",
+	phase: "applied",
+} as const;
+const sameRead: [string, EventParams[], string | undefined, string][] = [
+	[
+		"a change after a full status",
+		[heartbeat("A", 2), applied],
+		undefined,
+		"A",
+	],
+	["a change before a full status", [applied, heartbeat("A", 2)], "A", "A"],
+	["a Switch after a full status", [heartbeat("A", 2), cut], undefined, "B"],
+	[
+		"a change after a confirmed Switch",
+		[heartbeat("A", 2), cut, heartbeat("B", 3), applied],
+		undefined,
+		"B",
+	],
+	[
+		"a change and then buffering",
+		[heartbeat("A", 2), applied, edge],
+		undefined,
+		"A",
+	],
+	[
+		"a stopped pipeline and then buffering",
+		[
+			heartbeat("A", 2),
+			{
+				...heartbeat("A", 3),
+				active_encode: {
+					...heartbeat("A", 3).active_encode,
+					pipeline_playing: false,
+				},
+			},
+			{ ...edge, seq: 4 },
+		],
+		undefined,
+		"A",
+	],
+	[
+		"a capture transition and then buffering",
+		[
+			heartbeat("A", 2),
+			{ ...edge, capture_transition_active: true },
+			{ ...edge, seq: 4 },
+		],
+		undefined,
+		"A",
+	],
+	["buffering after a full status", [heartbeat("A", 2), edge], "A", "A"],
+];
+test.each(sameRead)(
+	"taking over a stream applies %s in the order received",
+	async (_, events, proven, next) => {
+		const { backend, deliver } = await adoptWire(snapshot, ...events);
+		const program = () => {
+			const live = backend.liveProgram();
+			return {
+				camera: live?.encode?.active_input,
+				editable: live?.sessionId !== undefined,
+			};
+		};
+		const expected = { camera: proven, editable: proven !== undefined };
+		expect(program()).toEqual(expected);
+		await deliver({ ...edge, seq: 8 });
+		expect(program()).toEqual(expected);
+		await deliver(heartbeat(next, 9));
+		expect(program()).toEqual({ camera: next, editable: true });
+	},
+);
+
+test("a stream that replaced another in the take-over read owes it nothing", async () => {
+	const next = crypto.randomUUID();
+	const { backend, deliver } = await adoptWire(
+		snapshot,
+		heartbeat("A", 2),
+		cut,
+		{ ...heartbeat("A", 3, next), stream_id: next, vacant: false },
+	);
+	expect(backend.stopTarget()?.id).toBe(next);
+	expect(backend.liveProgram()?.encode?.active_input).toBe("A");
+	await deliver(bufferingFrame(next, 4, true));
+	expect(backend.liveProgram()?.encode?.active_input).toBe("A");
+});
+
+test("a connection lost in the take-over read keeps no profile owner", async () => {
+	const h = evidenceHarness(true);
+	onTestFinished(h.dispose);
+	const adoption = h.session.reconcile();
+	await h.firstSubscription;
+	const engine = h.clients[0];
+	if (!engine) throw new Error("Expected a subscribed engine");
+	engine.emit(heartbeat("A", 1));
+	engine.disconnect(new CerastreamConnectionError("lost", undefined, "lost"));
+	await adoption;
+	expect(h.backend.captureProfileOwner(false)()).toBe(false);
+});
+
+test("an unnamed stream cannot pass its audio mode to a later unnamed frame", async () => {
+	const h = evidenceHarness(true);
+	onTestFinished(h.dispose);
+	const adoption = h.session.reconcile();
+	await h.firstSubscription;
+	const engine = h.clients[0];
+	if (!engine) throw new Error("Expected a subscribed engine");
+	engine.emit({ ...bare, audio_launch: "single" });
+	expect(await adoption).toBe("streaming");
+	expect(h.backend.getAudioOffActive()).toBe(false);
+	engine.emit({ ...bare, seq: 3 });
+	expect(h.backend.getAudioOffActive()).toBeUndefined();
+});
 
 test("a new subscription cannot borrow the program an old one proved", async () => {
 	const { backend } = await programSession(true);
