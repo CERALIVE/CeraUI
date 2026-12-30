@@ -29,6 +29,7 @@ import {
 	resetSetProfile,
 } from "../modules/remote-control/set-profile.ts";
 import { wireSetProfile } from "../modules/remote-control/set-profile-wiring.ts";
+import { setMockActiveEncodeProvider } from "../modules/streaming/active-encode-status.ts";
 import {
 	followLiveAudio,
 	pinLaunchedAudio,
@@ -5237,7 +5238,14 @@ describe("another main camera in a layout, its first one alone on air", () => {
 	beforeEach(async () => {
 		expect(await start()).toMatchObject({ success: true });
 		await plug(main(1));
+		setMockActiveEncodeProvider(() => ({
+			codec: "h264",
+			resolution: "1920x1080",
+			framerate: 30,
+			active_input: "video1",
+		}));
 	});
+	afterEach(() => setMockActiveEncodeProvider(null));
 
 	test.each<[string, number, string[], (string | undefined)[]]>([
 		["to the second one", 2, ["video2"], [INSET, MAIN]],
