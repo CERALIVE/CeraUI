@@ -7,8 +7,11 @@ import {
 import { call } from "@orpc/server";
 import { getConfig, getConfigFilePath } from "../modules/config.ts";
 import {
+	clearArmedStreamMarker,
+	defaultArmedStreamMarkerDeps,
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
+	writeArmedStreamMarker,
 } from "../modules/streaming/armed-stream-marker.ts";
 import {
 	clearCapabilitiesCache,
@@ -69,6 +72,8 @@ let layout: { main: string; second: string } | undefined;
 let proven: boolean;
 let report: Partial<ActiveEncode>;
 let sent: string[];
+/** What happens after the engine has switched and before CeraUI hears of it. */
+let beforeAnswer: () => void;
 let stubs: { mockRestore(): void }[];
 
 function encode(): ActiveEncode {
@@ -112,6 +117,12 @@ function launched(change: object = {}) {
 	});
 }
 
+/** What the next Start and a restart after a crash read. */
+const records = async (): Promise<unknown[]> => [
+	getConfig(),
+	JSON.parse(await Bun.file(getConfigFilePath()).text()),
+	pinnedLaunchedAudio(),
+];
 const offer = (): unknown =>
 	Reflect.get(buildInitialStatus().status, "layout_swap_input");
 const press = (input_id: string) =>
@@ -144,6 +155,7 @@ beforeEach(async () => {
 	proven = true;
 	report = {};
 	sent = [];
+	beforeAnswer = () => undefined;
 	clearCapabilitiesCache();
 	await getCapabilities({
 		fetchEngineCapabilities: async () => ({
@@ -186,6 +198,7 @@ beforeEach(async () => {
 						? { main: input_id, second: layout.main }
 						: undefined;
 				onAir = input_id;
+				beforeAnswer();
 				return { active_input: input_id, mode: "manual" };
 			},
 		),
@@ -196,6 +209,7 @@ afterEach(() => {
 	for (const stub of stubs) stub.mockRestore();
 	updateStatus(false);
 	pinLaunchedAudio(previousLaunch);
+	clearArmedStreamMarker();
 	resetEngineDeviceCache();
 	clearCapabilitiesCache();
 });
@@ -298,6 +312,14 @@ const withheld: [string, () => void][] = [
 	],
 	["a stream whose pair nobody knows", () => pinLaunchedAudio(undefined)],
 	[
+		"a camera that the list does not have yet",
+		() => applyObservedEngineDevices([side]),
+	],
+	[
+		"another camera on the second one's number",
+		() => applyObservedEngineDevices([camera("video2", "Other"), side]),
+	],
+	[
 		"a layout that waits for its second camera",
 		() => {
 			onAir = "video1";
@@ -310,12 +332,122 @@ test.each(withheld)("the status offers no swap for %s", (_, arrange) => {
 	expect(offer()).toBeNull();
 });
 
+test("the swap is offered as soon as the list has the camera, and refused before", async () => {
+	applyObservedEngineDevices([side]);
+	expect((await press("video2")).success).toBe(false);
+	expect(sent).toEqual([]);
+	expect(getConfig()).toMatchObject({ source: "video1", composition: pair });
+
+	applyObservedEngineDevices([rear, side]);
+	expect(offer()).toBe("video2");
+	expect((await press("video2")).success).toBe(true);
+	expect(getConfig()).toMatchObject({ source: "video2", composition: swapped });
+});
+
+test.each([
+	["loses the camera", [side]],
+	["has another one on its number", [camera("video2", "Other"), side]],
+])("the swap is saved when the list %s meanwhile", async (_, listed) => {
+	beforeAnswer = () => applyObservedEngineDevices(listed);
+	expect((await press("video2")).success).toBe(true);
+	for (const record of await records())
+		expect(record).toMatchObject({
+			source: "video2",
+			source_stable_id: "usb:Rear",
+			composition: swapped,
+		});
+
+	expect((await press("video2")).success).toBe(true);
+	expect(sent).toEqual(["video2"]);
+	expect(layout).toEqual({ main: "video2", second: "video1" });
+});
+
+test("a second press after an answer that never came does not end the layout", async () => {
+	beforeAnswer = () => {
+		throw new Error("The connection to the engine is lost.");
+	};
+	expect((await press("video2")).success).toBe(false);
+	expect((await press("video2")).success).toBe(false);
+	expect(sent).toEqual(["video2"]);
+	expect(layout).toEqual({ main: "video2", second: "video1" });
+});
+
+test("a press on the camera on air is refused when nobody knows what the stream runs", async () => {
+	pinLaunchedAudio(undefined);
+	expect((await press("video2")).success).toBe(false);
+	expect(sent).toEqual([]);
+	expect(layout).toEqual({ main: "video1", second: "video2" });
+});
+
+test("a second press after a restart of CeraUI keeps the swapped layout", async () => {
+	const bootId = defaultArmedStreamMarkerDeps.readBootId();
+	if (bootId === undefined) throw new Error("Missing test boot ID");
+	writeArmedStreamMarker({ armedAt: 1, bootId, config: picks });
+	await press("video2");
+	pinLaunchedAudio(undefined);
+
+	expect((await press("video2")).success).toBe(true);
+	expect(sent).toEqual(["video2"]);
+	expect(layout).toEqual({ main: "video2", second: "video1" });
+});
+
+test("a press on a third camera that is on air ends the layout, as it does off air", async () => {
+	onAir = "video3";
+	live = ["video3"];
+	expect((await press("video3")).success).toBe(true);
+	expect(sent).toEqual(["video3"]);
+	expect(getConfig()).toMatchObject({ source: "video3", composition: pair });
+});
+
 test("Switch to the second camera while a third one covers saves both cameras of the pair", async () => {
 	onAir = "video3";
 	live = ["video3", "video2"];
 	expect((await press("video2")).success).toBe(true);
 	expect(layout).toEqual({ main: "video2", second: "video1" });
 	expect(getConfig()).toMatchObject({ source: "video2", composition: swapped });
+});
+
+test("Switch to a second camera that the list does not have yet saves the pair, and its identity once a list has it", async () => {
+	onAir = "video3";
+	live = ["video3", "video2"];
+	applyObservedEngineDevices([side]);
+	expect((await press("video2")).success).toBe(true);
+	for (const record of await records())
+		expect(record).toMatchObject({ source: "video2", composition: swapped });
+
+	applyObservedEngineDevices([rear, side]);
+	for (const record of await records())
+		expect(record).toMatchObject({
+			source: "video2",
+			source_stable_id: "usb:Rear",
+			composition: swapped,
+		});
+	expect((await press("video2")).success).toBe(true);
+	expect(sent).toEqual(["video2"]);
+	expect(layout).toEqual({ main: "video2", second: "video1" });
+});
+
+test("an identity that comes late is not for a stream that has started since", async () => {
+	onAir = "video3";
+	live = ["video3", "video2"];
+	applyObservedEngineDevices([side]);
+	await press("video2");
+	updateStatus(false);
+	const next = {
+		source: "video3",
+		source_stable_id: "usb:Side",
+		selected_video_input: "video3",
+		composition: undefined,
+	};
+	launched(next);
+	updateStatus(true);
+
+	applyObservedEngineDevices([rear, side]);
+	expect(pinnedLaunchedAudio()).toMatchObject(next);
+	expect(getConfig()).toMatchObject({
+		source: "video2",
+		source_stable_id: "usb:Rear",
+	});
 });
 
 test("Switch to a camera outside the pair leaves the saved second camera alone", async () => {
