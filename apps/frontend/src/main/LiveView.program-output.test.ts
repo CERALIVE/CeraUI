@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { m } from "@ceraui/i18n/svelte";
-import type {
-	ActiveEncode,
-	CapabilitiesMessage,
-	CaptureStreamSource,
+import {
+	type ActiveEncode,
+	type CapabilitiesMessage,
+	type CaptureStreamSource,
+	CONFIG_CHANGE_EVENT,
 } from "@ceraui/rpc/schemas";
 import {
 	cleanup,
@@ -1016,6 +1017,152 @@ it.each(
 			stream === "same" ? [m["notifications.saveFailed"]()] : [],
 		);
 		expect(setConfig).toHaveBeenCalledOnce();
+	},
+);
+
+const answers = {
+	accepted: {
+		success: true,
+		applied: { resolution: "720p", framerate: 30 },
+		configChange: { result: "applied", attemptId: "match" },
+	},
+	refused: {
+		success: false,
+		applied: { resolution: "720p", framerate: 30 },
+		configChange: { result: "busy" },
+	},
+} as const;
+const unnamed = { active_encode: null, program_session: null };
+
+async function matchAgain() {
+	await fireEvent.click(button(document.body, "Match this camera (720p30)"));
+	const dialog = await screen.findByRole("alertdialog");
+	await fireEvent.click(button(dialog, "Match camera"));
+}
+
+/** Two Matches on the wire: no status of the first one has reached this tab. */
+async function matchTwice(between = () => {}) {
+	const older = Promise.withResolvers<unknown>();
+	const newer = Promise.withResolvers<unknown>();
+	setConfig
+		.mockReturnValueOnce(older.promise)
+		.mockReturnValueOnce(newer.promise);
+	const dialog = await openMatch();
+	await fireEvent.click(button(dialog, "Match camera"));
+	await waitFor(() => expect(dialog.isConnected).toBe(false));
+	between();
+	await matchAgain();
+	expect(setConfig).toHaveBeenCalledTimes(2);
+	return { older, newer };
+}
+
+async function answer(
+	reply: PromiseWithResolvers<unknown>,
+	outcome: keyof typeof answers,
+) {
+	reply.resolve(answers[outcome]);
+	await reply.promise;
+	await tick();
+}
+
+it.each(
+	(
+		[
+			["refused", "accepted"],
+			["accepted", "refused"],
+			["refused", "refused"],
+		] as const
+	).flatMap(([first, second]) =>
+		(["older", "newer"] as const).flatMap((arrives) =>
+			(["named", "unnamed"] as const).map(
+				(program) => [first, second, arrives, program] as const,
+			),
+		),
+	),
+)(
+	"shows only the newer of two Match answers (first %s, then %s, the %s arrives first, program %s)",
+	async (first, second, arrives, program) => {
+		using success = vi.spyOn(toast, "success");
+		using error = vi.spyOn(toast, "error");
+		const shown = () =>
+			[...success.mock.calls, ...error.mock.calls].map(([message]) => message);
+		const { older, newer } = await matchTwice();
+		if (program === "unnamed") ingest("status", unnamed);
+		cleanup();
+		if (arrives === "older") await answer(older, first);
+		await answer(newer, second);
+		if (arrives === "newer") await answer(older, first);
+		if (program === "unnamed") expect(shown()).toEqual([]);
+		live(cover());
+		live(cover());
+		render(LiveView);
+		expect(shown()).toEqual([
+			second === "accepted"
+				? m["live.encoder.applyPhase.applied"]()
+				: m["notifications.saveFailed"](),
+		]);
+	},
+);
+
+it("replaces a temporary answer when the newer Match is saved as well", async () => {
+	using success = vi.spyOn(toast, "success");
+	using error = vi.spyOn(toast, "error");
+	const { older, newer } = await matchTwice(() =>
+		ingest("config", {
+			...getConfig(),
+			source: backup.id,
+			resolution: "720p",
+			framerate: 30,
+		}),
+	);
+	expect(setConfig.mock.calls).toEqual([
+		[{ resolution: "720p", framerate: 30, ...temporary }],
+		[{ resolution: "720p", framerate: 30, apply_now: true }],
+	]);
+	ingest("status", unnamed);
+	await answer(newer, "accepted");
+	await answer(older, "refused");
+	live(cover());
+	expect(success.mock.calls).toEqual([
+		[m["live.encoder.applyPhase.applied"]()],
+	]);
+	expect(error).not.toHaveBeenCalled();
+});
+
+it("reports the next change after a replaced answer", async () => {
+	using success = vi.spyOn(toast, "success");
+	using error = vi.spyOn(toast, "error");
+	const { older, newer } = await matchTwice();
+	ingest("status", unnamed);
+	await answer(older, "refused");
+	await answer(newer, "refused");
+	live(cover());
+	expect(error).toHaveBeenCalledOnce();
+	await matchAgain();
+	await waitFor(() => expect(success).toHaveBeenCalledOnce());
+	expect(error).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+	"another browser's change adds no answer here (this one sent its own: %s)",
+	async (sent) => {
+		using success = vi.spyOn(toast, "success");
+		using error = vi.spyOn(toast, "error");
+		const reply = Promise.withResolvers<unknown>();
+		setConfig.mockReturnValueOnce(reply.promise);
+		const dialog = await openMatch();
+		if (sent) await fireEvent.click(button(dialog, "Match camera"));
+		const other = { attemptId: "another browser" };
+		ingest(CONFIG_CHANGE_EVENT, { ...other, phase: "applying" });
+		ingest("status", unnamed);
+		if (sent) await answer(reply, "refused");
+		ingest(CONFIG_CHANGE_EVENT, { ...other, phase: "applied" });
+		live(cover());
+		live(cover());
+		expect(error.mock.calls.map(([message]) => message)).toEqual(
+			sent ? [m["notifications.saveFailed"]()] : [],
+		);
+		expect(success).not.toHaveBeenCalled();
 	},
 );
 
