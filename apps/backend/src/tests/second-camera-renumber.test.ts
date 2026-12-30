@@ -5676,6 +5676,84 @@ describe("another main camera in a layout, its first one alone on air", () => {
 			},
 		);
 
+		describe("a layout alone, with the main camera as its second one", () => {
+			const namesTheMain = async (
+				layout: Parameters<typeof save>[0],
+				how = {},
+			): Promise<void> => {
+				const before = await everything();
+				const changes = onAir.length;
+				expect(await save({ ...layout, ...how })).toEqual(SAME_CAMERA);
+				expect(await everything()).toEqual(before);
+				expect(onAir).toHaveLength(changes);
+			};
+			const noIdentity = (row: ReturnType<typeof main>) => ({
+				...row,
+				stable_id: undefined,
+			});
+			const savedByNumber = () => {
+				Object.assign(getConfig(), { source_stable_id: undefined });
+				saveConfig();
+			};
+
+			test.each(WAYS)(
+				"layout %s, %s: refused, and nothing is saved or sent",
+				async (way, _when, how) => {
+					await namesTheMain(layoutWith("video1")[way], how);
+					// Its layout is as before, and takes another second one.
+					expect(await save(layoutWith("video3")[way])).toMatchObject({
+						success: true,
+					});
+					expect(await savedPair()).toEqual([MAIN, OTHER]);
+				},
+			);
+
+			test("under a new number: refused", async () => {
+				await plug(main(5), inset(2));
+				await namesTheMain(layoutWith("video5")["as a change"]);
+			});
+
+			test("both known by one number alone: refused", async () => {
+				await plug(noIdentity(main(1)), inset(2));
+				savedByNumber();
+				await namesTheMain(layoutWith("video1")["as a change"]);
+			});
+
+			test.each([
+				["the main one was saved by its number alone", main(1), MAIN],
+				["the camera on its number has none", noIdentity(other(1)), undefined],
+			] as const)(
+				"an identity is missing, %s: nothing tells, and it is saved",
+				async (_what, camera, identity) => {
+					await plug(camera, inset(2));
+					if (identity !== undefined) savedByNumber();
+					const main = getConfig().source_stable_id;
+					expect(await save(layoutWith("video1")["as a change"])).toMatchObject(
+						{ success: true },
+					);
+					expect(getConfig().source_stable_id).toBe(main);
+					expect(getConfig().composition).toMatchObject({
+						secondary_input_id: "video1",
+					});
+				},
+			);
+
+			test("saved so before: its opacity can change, and it can be turned off", async () => {
+				Object.assign(getConfig().composition ?? {}, {
+					secondary_input_id: "video1",
+					secondary_stable_id: MAIN,
+				});
+				saveConfig();
+				expect(await save({ composition_patch: { alpha: 0.5 } })).toMatchObject(
+					{ success: true },
+				);
+				expect(await save({ composition: null })).toMatchObject({
+					success: true,
+				});
+				expect(await savedPair()).toEqual([MAIN, undefined]);
+			});
+		});
+
 		// The engine lets a pick alone change the places, and refuses a layout with it twice.
 		test("the second one picked, and another opacity with it: they change places, and the stream does not take it", async () => {
 			const both = { source: "video2", composition_patch: { alpha: 0.5 } };

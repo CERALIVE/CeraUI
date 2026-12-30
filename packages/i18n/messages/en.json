@@ -618,6 +618,7 @@
 	"live.inputPicker.switch": "Switch",
 	"live.inputPicker.switchFailed": "Failed to switch input",
 	"live.inputPicker.switched": "Switched in {ms}ms",
+	"live.inputPicker.savedChoiceUnchanged": "Switched live, but your saved choice for the next start has not changed.",
 	"live.inputPicker.switching": "Switching…",
 	"live.inputPicker.title": "Input Sources",
 	"live.modes.label": "Mode",

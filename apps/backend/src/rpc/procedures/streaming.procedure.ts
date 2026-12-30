@@ -117,6 +117,7 @@ import {
 	setPendingAudioFollowAsrc,
 } from "../../modules/streaming/auto-audio.ts";
 import { isBluetoothAudioSourceId } from "../../modules/streaming/bluetooth-audio.ts";
+import { isSameCamera } from "../../modules/streaming/camera-identity.ts";
 import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
@@ -1177,13 +1178,22 @@ export const setConfigProcedure = liveWriteProcedure
 		const named =
 			input.composition_patch?.secondary_input_id ??
 			input.composition?.secondary_input_id;
+		// A layout alone leaves the saved main camera. When nothing tells which one that is, it is saved.
+		const main = config.source_stable_id;
+		const second = named && resolveSelectionAnchor(named, sourcesSnapshot);
+		const isTwice = picked
+			? named === picked
+			: named !== undefined &&
+				(main && second
+					? isSameCamera(main, second)
+					: main === second && named === config.source);
 		const layout =
 			!picked || named || input.composition === null
 				? "keep"
 				: layoutWithMain(config, { id: picked, stableId }, sourcesSnapshot);
 		if (
 			layout === "refuse" ||
-			(picked && named === picked) ||
+			isTwice ||
 			(typeof layout === "object" && applies && edit)
 		)
 			return {
@@ -2041,7 +2051,7 @@ export function applySwitchInputFollow(
 			"switchInput: switched input is not a known source; skipping durable persistence + audio follow",
 			{ input_id: inputId, error: routed.error },
 		);
-		return result;
+		return { ...result, source_saved: false };
 	}
 
 	if (change !== undefined) {

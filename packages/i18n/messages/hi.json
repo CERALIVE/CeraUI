@@ -618,6 +618,7 @@
 	"live.inputPicker.switch": "बदलें",
 	"live.inputPicker.switchFailed": "इनपुट बदलने में विफल",
 	"live.inputPicker.switched": "{ms}ms में बदला गया",
+	"live.inputPicker.savedChoiceUnchanged": "लाइव स्ट्रीम में इनपुट बदल गया, लेकिन अगली शुरुआत के लिए आपका सहेजा गया विकल्प नहीं बदला है।",
 	"live.inputPicker.switching": "बदल रहा है…",
 	"live.inputPicker.title": "इनपुट स्रोत",
 	"live.modes.label": "मोड",

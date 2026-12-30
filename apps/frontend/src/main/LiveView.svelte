@@ -688,6 +688,9 @@ async function handleSwitchInput(inputId: string) {
 			if (res.audio_follow_pending) {
 				toast.info(m['live.inputPicker.audioFollowsOnRestart']());
 			}
+			if (res.source_saved === false) {
+				toast.info(m['live.inputPicker.savedChoiceUnchanged']());
+			}
 		}
 	} finally {
 		switchingInput = undefined;

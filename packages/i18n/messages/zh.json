@@ -573,6 +573,7 @@
 	"live.inputPicker.switch": "切换",
 	"live.inputPicker.switchFailed": "切换输入失败",
 	"live.inputPicker.switched": "已在 {ms}ms 内切换",
+	"live.inputPicker.savedChoiceUnchanged": "已在直播中切换，但你为下次开始保存的选择没有改变。",
 	"live.inputPicker.switching": "切换中…",
 	"live.inputPicker.title": "输入来源",
 	"live.modes.label": "模式",

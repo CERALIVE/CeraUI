@@ -630,6 +630,7 @@
 	"live.inputPicker.switch": "تبديل",
 	"live.inputPicker.switchFailed": "فشل تبديل الإدخال",
 	"live.inputPicker.switched": "تم التبديل في {ms}ms",
+	"live.inputPicker.savedChoiceUnchanged": "تم التبديل في البث المباشر، لكن اختيارك المحفوظ للبدء التالي لم يتغير.",
 	"live.inputPicker.switching": "جارٍ التبديل…",
 	"live.inputPicker.title": "مصادر الإدخال",
 	"live.modes.label": "الوضع",

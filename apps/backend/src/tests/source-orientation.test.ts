@@ -8,6 +8,7 @@ import {
 	CerastreamRpcError,
 	connect,
 	type GetCapabilitiesResult,
+	listDevicesResultSchema,
 	PROTOCOL_VERSION,
 	rpcRequestSchema,
 	SCHEMA_VERSION,
@@ -972,61 +973,81 @@ describe("saving the orientation", () => {
 			]);
 			const plug = (...cameras: typeof fixture.devices) => {
 				fixture.devices.splice(0, Number.POSITIVE_INFINITY, ...cameras);
+				// As the engine sends it, checked against its own schema.
+				const listed = listDevicesResultSchema.parse({ devices: cameras });
 				return refreshSourcesForHotplug(cameras, {
-					fetchEngineDevices: async () => ({ devices: cameras }) as never,
+					fetchEngineDevices: async () => listed,
 				});
 			};
-			const camera = () =>
-				getSourcesMessage().sources.find(({ id }) => id === number);
+			const formats = () => {
+				const row = getSourcesMessage().sources.find(({ id }) => id === number);
+				if (row?.origin !== "capture")
+					throw new Error("the camera is not listed");
+				return { modes: row.modes, inputModes: row.inputModes };
+			};
+			const onDisk = async () => {
+				const config = await fixture.read();
+				return {
+					source: config.source,
+					source_stable_id: config.source_stable_id,
+					source_orientation: config.source_orientation,
+					input_mode: config.input_mode,
+					composition: config.composition,
+				};
+			};
 			await plug(pocket3(number), second, { ...HDMI });
-			const { modes } = camera() as { modes?: unknown };
-			expect(modes).toBeDefined();
+			const offered = formats();
+			expect(offered.inputModes?.length).toBe(POCKET3_MODES.length);
 			await plug(pocket3(), second, { ...HDMI });
 
-			await fixture.write({
+			const FORMAT = {
 				input_mode: "uvc_h264",
 				source_orientation: "portrait",
-			});
-			Object.assign(getConfig(), {
-				...(saved === "by its number alone" && { source_stable_id: undefined }),
+			} as const;
+			expect(await fixture.write(FORMAT)).toMatchObject({ success: true });
+			const baseline = {
+				...FORMAT,
+				source: "video1",
+				source_stable_id:
+					saved === "with its identity" ? OSMO_STABLE : undefined,
 				composition:
 					layout === "with a layout"
-						? {
+						? ({
 								secondary_input_id: "video2",
 								secondary_stable_id: "usb:2ca3:0023:SECOND",
 								layout: "pip-top-right",
 								alpha: 1,
-							}
+							} as const)
 						: undefined,
+			};
+			Object.assign(getConfig(), {
+				source_stable_id: baseline.source_stable_id,
+				composition: baseline.composition,
 			});
 			saveConfig();
-			const choice = ({
-				source_orientation,
-				input_mode,
-				composition,
-			}: ReturnType<typeof getConfig>) => ({
-				source_orientation,
-				input_mode,
-				composition,
-			});
-			const before = choice(await fixture.read());
+			expect(await onDisk()).toEqual(baseline);
 
+			// The replug itself: nobody saves anything.
 			await plug(second, { ...HDMI });
-			expect(choice(await fixture.read())).toEqual(before);
+			expect(await onDisk()).toEqual(baseline);
 			await plug(pocket3(number), second, { ...HDMI });
+			const back = { ...baseline, source: number };
+			expect(await onDisk()).toEqual(back);
+			expect(formats()).toEqual(offered);
 
-			expect(camera()).toMatchObject({ modes });
-			const after = await fixture.read();
-			expect(choice(after)).toEqual(before);
-			expect(after.source).toBe(number);
-			// The page can save the same camera, and its format, again.
-			for (const again of [
-				{ source: number },
-				{ input_mode: "uvc_h264", source_orientation: "portrait" },
-			] as const)
-				expect(await fixture.write(again)).toMatchObject({ success: true });
-			expect(choice(await fixture.read())).toEqual(before);
-			expect((await fixture.read()).source).toBe(number);
+			// The same camera, picked again. One that was saved by its number alone counts as
+			// another one: it gets its identity, and the format of the old choice goes.
+			expect(await fixture.write({ source: number })).toMatchObject({
+				success: true,
+			});
+			const named = { ...back, source_stable_id: OSMO_STABLE };
+			expect(await onDisk()).toEqual(
+				saved === "with its identity"
+					? back
+					: { ...named, input_mode: undefined, source_orientation: undefined },
+			);
+			expect(await fixture.write(FORMAT)).toMatchObject({ success: true });
+			expect(await onDisk()).toEqual(named);
 		},
 	);
 
