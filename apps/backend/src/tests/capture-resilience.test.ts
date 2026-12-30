@@ -226,23 +226,21 @@ test("long standby uses a fake clock and continuous-run deadline; recovery cance
 	expect(h.shown.map((n) => n.name)).toEqual(["capture-standby"]);
 	h.advance(1);
 	h.fire();
-	expect(h.shown.map((n) => n.name)).toEqual([
-		"capture-standby",
-		"capture-standby-long",
+	// The same notice says so now, instead of a second one beside it.
+	expect(h.shown.map(({ name, key }) => [name, key])).toEqual([
+		["capture-standby", "notifications.captureStandby"],
+		["capture-standby", "notifications.captureStandbyLong"],
 	]);
-	expect(h.shown.map((n) => n.key)).toEqual([
-		"notifications.captureStandby",
-		"notifications.captureStandbyLong",
-	]);
+	expect(h.removed).toEqual(["capture-standby"]);
 	noteCaptureStatus(fixture(), true);
-	expect(h.removed).toContain("capture-standby-long");
+	expect(h.removed).toEqual(["capture-standby", "capture-standby"]);
 	noteCaptureStatus(
 		fixture({ state: "standby", live_inputs: [], standby_since_ms: 610_001 }),
 		true,
 	);
-	expect(h.shown.filter((n) => n.name === "capture-standby-long")).toHaveLength(
-		1,
-	);
+	expect(h.shown.slice(2).map((n) => n.key)).toEqual([
+		"notifications.captureStandby",
+	]);
 });
 
 test("a stopped network input asks for a restart, never a camera return, even with cameras attached", () => {
@@ -281,10 +279,10 @@ test("a network input that returns by itself never asks for a restart and gets t
 	noteCaptureStatus(lost, true);
 	expect(h.shown.map(({ name, key }) => [name, key])).toEqual([
 		["capture-standby", "notifications.networkInputReturns"],
-		["capture-standby-long", "notifications.networkInputReturnsLong"],
+		["capture-standby", "notifications.networkInputReturnsLong"],
 	]);
 	noteCaptureStatus(fixture(), true);
-	expect(h.removed).toEqual(["capture-standby", "capture-standby-long"]);
+	expect(h.removed).toEqual(["capture-standby", "capture-standby"]);
 	expect(h.pending()).toBe(0);
 });
 
@@ -368,13 +366,10 @@ test("a reminder that is already up follows the kind of standby", () => {
 	h.fire();
 	noteCaptureStatus(standby({ network_auto_resume: true }), true);
 	noteCaptureStatus(standby({ network_auto_resume: true }), true);
-	expect(
-		h.shown
-			.filter(({ name }) => name === "capture-standby-long")
-			.map(({ key }) => key),
-	).toEqual([
-		"notifications.captureStandbyLong",
-		"notifications.networkInputReturnsLong",
+	expect(h.shown.map(({ name, key }) => [name, key])).toEqual([
+		["capture-standby", "notifications.captureStandby"],
+		["capture-standby", "notifications.captureStandbyLong"],
+		["capture-standby", "notifications.networkInputReturnsLong"],
 	]);
 });
 
@@ -392,21 +387,20 @@ test("a backend restart during network standby raises the restart notice and Sto
 	expect(h.removed).toEqual(["capture-standby"]);
 });
 
-test("suspensions and rate adaptation each retract when their kind ends", () => {
+test("a layout, passthrough or quality that waits is no loss of its own", () => {
 	const h = harness();
-	for (const [kind, name] of [
-		["composition_primary_absent", "capture-composition-suspended"],
-		["passthrough_source_absent", "capture-passthrough-suspended"],
-		["rate_adapted", "capture-rate-adapted"],
-	] as const) {
+	for (const kind of [
+		"composition_primary_absent",
+		"passthrough_source_absent",
+		"rate_adapted",
+	]) {
 		noteCaptureStatus(
 			fixture({ suspension: { kind, since_ms: 10_000, resume_attempts: 0 } }),
 			true,
 		);
-		expect(h.shown[h.shown.length - 1]?.name).toBe(name);
 		noteCaptureStatus(fixture(), true);
-		expect(h.removed[h.removed.length - 1]).toBe(name);
 	}
+	expect(h.shown).toEqual([]);
 });
 
 const active = (input_id: string) => ({
@@ -546,12 +540,12 @@ test("the notice names the camera that carries the stream now", () => {
 });
 
 test.each([
-	["composition_primary_absent", "capture-composition-suspended"],
-	["passthrough_source_absent", "capture-passthrough-suspended"],
-	["rate_adapted", "capture-rate-adapted"],
+	"composition_primary_absent",
+	"passthrough_source_absent",
+	"rate_adapted",
 ])(
-	"while viewers see black, %s adds no notice of its own to the standby one",
-	(kind, name) => {
+	"%s adds no notice of its own to the one for the loss or for black",
+	(kind) => {
 		const h = harness();
 		const suspension = { kind, since_ms: 10_000, resume_attempts: 0 };
 		const black = fixture({
@@ -575,15 +569,14 @@ test.each([
 		expect(h.removed).toEqual(["capture-standby"]);
 		expect(h.shown.slice(1).map((n) => n.name)).toEqual([
 			"capture-input-lost:camera-a",
-			name,
 		]);
 		noteCaptureStatus(black, true);
-		expect(h.removed.slice(1)).toEqual(["capture-input-lost:camera-a", name]);
-		expect(h.shown.slice(3).map((n) => n.name)).toEqual(["capture-standby"]);
+		expect(h.removed.slice(1)).toEqual(["capture-input-lost:camera-a"]);
+		expect(h.shown.slice(2).map((n) => n.name)).toEqual(["capture-standby"]);
 	},
 );
 
-test("after a passthrough loss, a backup is announced only while another camera is on air", async () => {
+test("the notice follows the engine's word on what is on air", async () => {
 	await getCapabilities({
 		fetchEngineCapabilities: async () => ({
 			caps: {
@@ -603,7 +596,7 @@ test("after a passthrough loss, a backup is announced only while another camera 
 		}),
 		fetchEngineDevices: async () => ({ devices: [] }),
 	});
-	const standing = new Set<string>();
+	const standing = new Map<string, unknown>();
 	let change = Promise.withResolvers<void>();
 	setCaptureResilienceDepsForTest({
 		sources: () => sources,
@@ -612,8 +605,8 @@ test("after a passthrough loss, a backup is announced only while another camera 
 		now: () => 10_000,
 		setTimer: () => 1,
 		clearTimer: () => undefined,
-		notify: (name) => {
-			standing.add(name);
+		notify: (name, _type, _msg, _s, _p, _d, _a, _key, params) => {
+			standing.set(name, params?.activeCamera);
 			change.resolve();
 		},
 		removeNotification: (name) => {
@@ -673,22 +666,22 @@ test("after a passthrough loss, a backup is announced only while another camera 
 				live_inputs: [],
 				degraded_inputs: [{ input_id: "camera-a" }],
 			}),
-		).toEqual(["capture-standby"]);
+		).toEqual([["capture-standby", undefined]]);
 		// It is back, encoded until passthrough resumes.
 		expect(await frame("camera-a", { live_inputs: ["camera-a"] })).toEqual([]);
-		// Unplugged again, now with a backup.
+		// Unplugged again. Two cameras are open now, and the second one is on air.
 		expect(
-			await frame("camera-b", {
+			await frame("camera-c", {
 				state: "degraded",
-				live_inputs: ["camera-b"],
+				live_inputs: ["camera-b", "camera-c"],
 				degraded_inputs: [{ input_id: "camera-a" }],
 			}),
-		).toEqual(["capture-input-lost:camera-a", "capture-passthrough-suspended"]);
+		).toEqual([["capture-input-lost:camera-a", "BRIO"]]);
 		// Back on air. An empty HDMI input keeps the state degraded for the whole stream.
 		expect(
 			await frame("camera-a", {
 				state: "degraded",
-				degraded_inputs: [{ input_id: "camera-c", cause: "no_signal" }],
+				degraded_inputs: [{ input_id: "empty-hdmi", cause: "no_signal" }],
 			}),
 		).toEqual([]);
 	} finally {
