@@ -688,8 +688,7 @@ test("a waiting layout can be swapped only while its program is proven", async (
 	using _registry = spyOn(engine, "getStreamingBackend").mockReturnValue(
 		session.backend,
 	);
-	const offer = () =>
-		Reflect.get(buildInitialStatus().status, "layout_swap_input");
+	const offer = () => Reflect.get(buildInitialStatus().status, "layout_switch");
 	const { stream_id, ...status } = frame;
 	const heartbeat = (seq: number) =>
 		client.emit({ ...status, attempt_id: stream_id, seq });
@@ -702,20 +701,20 @@ test("a waiting layout can be swapped only while its program is proven", async (
 			seq,
 		});
 	heartbeat(2);
-	expect(offer()).toBe("video2");
+	expect(offer()).toEqual({ video2: true });
 	client.emit(bufferingFrame(stream_id, 3, true));
-	expect(offer()).toBe("video2");
+	expect(offer()).toEqual({ video2: true });
 	change(1, "applied");
 	expect(offer()).toBeNull();
 	heartbeat(4);
-	expect(offer()).toBe("video2");
+	expect(offer()).toEqual({ video2: true });
 	// The engine kept a picture it could not prove. Switch would end the layout then.
 	change(2, "rollback_failed");
 	heartbeat(5);
-	expect(offer()).toBeNull();
+	expect(offer()).toEqual({});
 	change(3, "applied");
 	heartbeat(6);
-	expect(offer()).toBe("video2");
+	expect(offer()).toEqual({ video2: true });
 	client.disconnect(new CerastreamConnectionError("lost", undefined, "lost"));
 	expect(offer()).toBeNull();
 });

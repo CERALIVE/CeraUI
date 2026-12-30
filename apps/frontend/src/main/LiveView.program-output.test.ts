@@ -754,16 +754,20 @@ it("restores legacy Match Camera after Switch without offering program editing",
 });
 
 /** Sony, the main camera of a layout, is away. The backup covers for it alone. */
-function waitForSony(layout_swap_input: string | null = backup.id) {
+function waitForSony(
+	layout_switch: Record<string, boolean> | null = { [backup.id]: true },
+) {
 	ingest("status", {
 		is_streaming: true,
 		stream_lifecycle: "streaming",
 		program_session: temporary.temporary_output_for,
-		layout_swap_input,
+		layout_switch,
 		active_encode: {
 			...cover(),
 			switch_targets: [
-				{ kind: "capture", input_id: backup.id },
+				...Object.keys(layout_switch ?? { [backup.id]: true }).map(
+					(input_id) => ({ kind: "capture" as const, input_id }),
+				),
 				{ kind: "synthetic", input_id: "a" },
 			],
 			capture: {
@@ -771,7 +775,7 @@ function waitForSony(layout_swap_input: string | null = backup.id) {
 				state: "degraded",
 				live_inputs: [backup.id],
 				degraded_inputs: [{ input_id: sony.id, cause: "no_signal" }],
-				...(layout_swap_input && {
+				...(layout_switch && {
 					suspension: {
 						kind: "composition_primary_absent",
 						since_ms: 1,
@@ -840,7 +844,7 @@ it("takes the swap away when the device withdraws it, and never offers it on its
 	render(LiveView);
 	expect(swapButton()).not.toBeNull();
 	// Another tab has swapped the pair, or the program is no longer proven.
-	ingest("status", { layout_swap_input: null });
+	ingest("status", { layout_switch: null });
 	expect(swapButton()).toBeNull();
 	waitForSony();
 	expect(swapButton()).not.toBeNull();
@@ -1220,13 +1224,16 @@ const matchButton = () =>
 	);
 
 /** On screen, focusable, and described by a reason anyone can read. */
-function expectHeld(control: HTMLElement | null): HTMLElement {
+function expectHeld(
+	control: HTMLElement | null,
+	why = m["network.os.applying"](),
+): HTMLElement {
 	if (!control) throw new Error("Missing the held button");
 	expect(control.getAttribute("aria-disabled")).toBe("true");
 	expect(control.matches(":disabled")).toBe(false);
 	const reason = screen.getByTestId("match-camera-reason");
 	expect(control.getAttribute("aria-describedby")).toBe(reason.id);
-	expect(reason.textContent?.trim()).toBe(m["network.os.applying"]());
+	expect(reason.textContent?.trim()).toBe(why);
 	return control;
 }
 
@@ -1421,14 +1428,14 @@ it.each([
 		}
 		expect(setConfig).toHaveBeenCalledOnce();
 		await expectSwapHeld();
-		ingest("status", { ...changing, layout_swap_input: null });
+		ingest("status", { ...changing, layout_switch: null });
 		await expectSwapHeld();
 		cleanup();
 		render(LiveView);
 		await answer(reply, "refused");
 		await expectSwapHeld();
 
-		waitForSony(then === "still offers it" ? backup.id : null);
+		waitForSony(then === "still offers it" ? undefined : null);
 		expectNotHeld();
 		if (then === "has taken it back") {
 			expect(swapButton()).toBeNull();
@@ -1443,6 +1450,34 @@ it.each([
 		});
 		await fireEvent.click(swap);
 		expect(switchInput.mock.calls).toEqual([[{ input_id: backup.id }]]);
+	},
+);
+
+it.each([
+	["the covering camera", backup.id],
+	["another camera", "camera-c"],
+])(
+	"holds Switch on %s in place until the device knows which one it is",
+	async (_, id) => {
+		ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+		waitForSony({ [backup.id]: true, [id]: false });
+		render(LiveView);
+		const find = () =>
+			document.querySelector<HTMLElement>(`[data-switch-input="${id}"]`);
+		const held = expectHeld(find(), m["network.devices.checkingTitle"]());
+		expect(held.textContent?.trim()).toBe(m["live.inputPicker.switch"]());
+		held.focus();
+		await fireEvent.click(held);
+		expect(switchInput).not.toHaveBeenCalled();
+
+		waitForSony({ [backup.id]: true, [id]: true });
+		expect(find()).toBe(held);
+		expect(document.activeElement).toBe(held);
+		expectNotHeld();
+		expect(held.hasAttribute("aria-disabled")).toBe(false);
+		switchInput.mockResolvedValueOnce({ success: true, active_input: id });
+		await fireEvent.click(held);
+		expect(switchInput.mock.calls).toEqual([[{ input_id: id }]]);
 	},
 );
 

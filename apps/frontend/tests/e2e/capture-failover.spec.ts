@@ -26,7 +26,7 @@ const setConfigCalls: Record<string, unknown>[] = [];
 let program: {
 	program_session?: string | null;
 	stream_lifecycle?: string;
-	layout_swap_input?: string | null;
+	layout_switch?: Record<string, boolean> | null;
 } = {};
 /** Set to `[]` to keep the device from answering until the test does. */
 let heldReplies: ((result: unknown) => void)[] | undefined;
@@ -421,7 +421,7 @@ test.describe("Capture failover (functional)", () => {
 			await page.setViewportSize({ width, height: 900 });
 			const session = crypto.randomUUID();
 			const waits = held !== "Match";
-			const steady = { program_session: session, ...(waits && { layout_swap_input: "video1" }) };
+			const steady = { program_session: session, ...(waits && { layout_switch: { video1: true } }) };
 			program = steady;
 			heldReplies = [];
 			activeEncode = {
@@ -517,7 +517,7 @@ test.describe("Capture failover (functional)", () => {
 			program = {
 				program_session: null,
 				stream_lifecycle: "reconfiguring",
-				...(waits && { layout_swap_input: null }),
+				...(waits && { layout_switch: null }),
 			};
 			publishStatus();
 			await expect(page.getByTestId("config-change-pending")).toBeVisible();

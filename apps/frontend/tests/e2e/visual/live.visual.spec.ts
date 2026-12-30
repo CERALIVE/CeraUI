@@ -385,10 +385,10 @@ const layoutPicks = (source: string, secondary_input_id: string) => ({
 		composition: { secondary_input_id, layout: 'pip-bottom-right' },
 	},
 });
-const coveringStatus = (waits: boolean) => ({
+const coveringStatus = (waits: boolean, isKnown = true) => ({
 	is_streaming: true,
 	stream_lifecycle: 'streaming',
-	layout_swap_input: waits ? 'video1' : null,
+	layout_switch: waits ? { video1: isKnown } : null,
 	active_encode: {
 		active_input: 'video1',
 		resolution: '1920x1080',
@@ -409,10 +409,10 @@ const coveringStatus = (waits: boolean) => ({
 });
 
 for (const condition of [
-	{ name: 'desktop', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'en', label: 'Switch' },
-	{ name: 'desktop-es', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'es', label: 'Cambiar' },
-	{ name: 'phone', project: 'mobile', viewport: { width: 375, height: 812 }, locale: 'en', label: 'Switch' },
-	{ name: 'phone-es', project: 'mobile', viewport: { width: 375, height: 812 }, locale: 'es', label: 'Cambiar' },
+	{ name: 'desktop', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'en', label: 'Switch', checking: 'Checking…' },
+	{ name: 'desktop-es', project: 'desktop', viewport: { width: 1280, height: 900 }, locale: 'es', label: 'Cambiar', checking: 'Comprobando…' },
+	{ name: 'phone', project: 'mobile', viewport: { width: 375, height: 812 }, locale: 'en', label: 'Switch', checking: 'Checking…' },
+	{ name: 'phone-es', project: 'mobile', viewport: { width: 375, height: 812 }, locale: 'es', label: 'Cambiar', checking: 'Comprobando…' },
 ]) {
 	test(
 		`@visual a waiting layout: the covering camera has Switch (${condition.name})`,
@@ -422,7 +422,7 @@ for (const condition of [
 				testInfo.project.name !== condition.project,
 				`${condition.name} renders in the ${condition.project} project`,
 			);
-			let status = coveringStatus(true);
+			let status = coveringStatus(true, false);
 			const pressed: unknown[] = [];
 			let inject: (frame: object) => void = () => {
 				throw new Error('the page has no socket yet');
@@ -475,9 +475,21 @@ for (const condition of [
 			};
 			await expect(row).toBeVisible({ timeout: 20_000 });
 			await expect(page.getByTestId('composition-suspended-banner')).toBeVisible();
-			await picture('waiting');
+			await picture('checking');
+			// The device does not know yet which camera it is.
+			await expect(button).toHaveAttribute('aria-disabled', 'true');
+			await expect(button).toHaveAccessibleDescription(condition.checking);
+			const place = await button.boundingBox();
+			await button.focus();
+			await page.keyboard.press('Enter');
+			expect(pressed).toEqual([]);
 
-			await expect(button).toBeVisible();
+			status = coveringStatus(true);
+			inject({ status });
+			await expect(button).not.toHaveAttribute('aria-disabled', 'true');
+			await expect(button).toBeFocused();
+			expect(await button.boundingBox(), 'nothing moves').toEqual(place);
+			await picture('waiting');
 			await expect(row.getByTestId('source-selected-video1')).toBeVisible();
 			const overlaps = await row.evaluate((element) => {
 				const frame = element.getBoundingClientRect();
