@@ -290,14 +290,17 @@ mock-mode backend at it. Neither mock infers a board.
 `usb_events` stays in memory and off both remote transports. The existing
 udev child feeds a synchronous observer after modem handling. It records each connection
 as events arrive, using the controller, kernel path, bus and device number
-and USB vendor and product IDs. The first walk seeds existing devices silently.
+and USB vendor and product IDs. The live indicator turns off when the child
+exits. Buffered events can still match scan results until stdout drains.
+The first walk seeds existing devices silently.
 Later walks repair missed changes. Only a connection known at the start of a
 walk can be closed by it. A listed but unreadable path or a changed `devnum`
 during the read is not evidence of departure. Board paths and reciprocal
 links label groups, never decide whether a change happened.
 
 History counts a hub by its USB 2 half. It keeps up to 512 open connections,
-200 recent finished connections and 100 older group totals. Beyond that
+the 200 most recent departures and 100 older group totals. Departure order,
+not plug time, determines which records remain available for matching. Beyond that
 window very late events can no longer be matched. The same path, number and
 model reused during a monitor outage can hide a replug. No second watcher,
 timer or disk storage is involved.

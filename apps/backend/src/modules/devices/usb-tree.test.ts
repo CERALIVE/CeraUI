@@ -2404,12 +2404,14 @@ describe("stable USB paths", () => {
 		const returned = await walk("1-4", "480");
 		const clock = spyOn(Date, "now").mockReturnValue(1000);
 		try {
-			const touched = history.edge({
+			history.edge({
 				...connection,
 				action: "add",
 				devpath: fast,
 			});
-			if (!touched) throw new Error("missing USB endpoint");
+			expect(history.snapshot().rows).toMatchObject([
+				{ reason: "add", count: 1 },
+			]);
 			history.reconcile(vacant, 0);
 			history.reconcile(initial, history.sequence);
 			clock.mockReturnValue(2000);
@@ -2435,8 +2437,10 @@ describe("stable USB paths", () => {
 		const history = new UsbHistory();
 		const vacant = await withTree(peerRoots, "detect", peers);
 		const devpath = `/devices/platform/${controller}/usb2/2-7`;
-		const touched = history.edge({ ...connection, action: "add", devpath });
-		if (!touched) throw new Error("missing USB endpoint");
+		history.edge({ ...connection, action: "add", devpath });
+		expect(history.snapshot().rows).toMatchObject([
+			{ reason: "add", count: 1 },
+		]);
 		history.reconcile(vacant, 0);
 		history.reconcile(
 			await withTree(
@@ -2812,6 +2816,31 @@ describe("stable USB paths", () => {
 		});
 		expect(h.snapshot().rows.map((r) => r.count)).toEqual([1, 1]);
 		expect(JSON.stringify(h.snapshot())).not.toContain("private-");
+	});
+	it("keeps the event controller when both roots vanish during a scan", async () => {
+		const { UsbHistory } = await import("./usb-history.ts");
+		const h = new UsbHistory();
+		const nodes = [
+			{ ...identity, controller, name: "1-4", speed: "480" },
+			{ ...identity, controller, name: "2-7", speed: "5000" },
+		];
+		const normal = await withTree([...peerRoots, ...nodes], "detect");
+		const transient = await withTree(nodes, "detect");
+		expect(nodeNamed(transient, "1-4").key).toBe("bus1:unknown:4");
+		h.reconcile(normal, 0);
+		h.reconcile(transient, h.sequence);
+		for (const n of nodes)
+			h.edge({
+				...connection,
+				action: "remove",
+				devpath: `/devices/platform/${controller}/usb${n.name[0]}/${n.name}`,
+			});
+		expect(h.snapshot().rows.map((r) => [r.reason, r.count, r.speeds])).toEqual(
+			[
+				["remove", 1, [5000]],
+				["remove", 1, [480]],
+			],
+		);
 	});
 	it("keeps unsided ROCK internals built in when usb2 has no speed", async () => {
 		const devices = rockNormalTree().filter(

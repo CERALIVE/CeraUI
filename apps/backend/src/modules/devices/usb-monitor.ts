@@ -88,6 +88,10 @@ export function startUsbDeviceMonitoring(): () => void {
 	}
 
 	observer = (signal) => {
+		if (signal === "drained") {
+			history.retireMatches();
+			return;
+		}
 		if (typeof signal === "boolean") history.live = signal;
 		else history.edge(signal);
 		try {

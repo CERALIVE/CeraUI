@@ -6,6 +6,8 @@ import {
 	constructedTwinDeps,
 	constructedTwins,
 } from "../../tests/helpers/constructed-usb-twins.ts";
+import { UdevMonitorSupervisor } from "../cellular/udev-monitor.ts";
+import { UdevProvisionalCache } from "../cellular/udev-provisional-cache.ts";
 import * as scanner from "../network/usb-net-scan-state.ts";
 import {
 	onUsbNetScanCommitted,
@@ -243,8 +245,8 @@ it("retires both path and socket state on eviction without forgetting a live dev
 		});
 	for (let port = 1; port <= 250; port++) remove(port);
 	expect(log.retainedCounts).toEqual({ records: 201, folded: 50, ports: 0 });
-	// A retained empty socket ignores a duplicate removal, but an evicted
-	// socket is unknown again. The live WiFi device still has its own kind.
+	// Recent departures still match duplicates. Folded totals no longer
+	// identify a connection. The live WiFi device still has its own kind.
 	remove(249);
 	expect(log.snapshot().rows[0]?.basicName).toBe("USB 0-250 (fc400000.usb)");
 	remove(1);
@@ -455,4 +457,74 @@ it("cleans up the listener, timer, pending request and replay even across restar
 	again();
 	expect(subscriptions).toBe(0);
 	expect(replayAuthenticatedUsbDevices({})).toEqual({});
+});
+
+it("marks the child offline before drain but still matches buffered edges to scan repairs", async () => {
+	const { reader, tick } = monitor(async () => snapshot());
+	await drain();
+	const inventory = Promise.withResolvers<string>();
+	const exit = Promise.withResolvers<number>();
+	const data = ["add", "remove"]
+		.map((action, index) =>
+			[
+				`ACTION=${action}`,
+				"DEVPATH=/devices/platform/fc400000.usb/usb1/1-1",
+				"SUBSYSTEM=usb",
+				"DEVTYPE=usb_device",
+				"BUSNUM=001",
+				"DEVNUM=002",
+				"PRODUCT=bda/66/4",
+				"TYPE=0/0/0",
+				`SEQNUM=${30 + index}`,
+				"ID_USB_INTERFACES=:0e0100:",
+				"ID_PATH_WITH_USB_REVISION=platform-fc400000.usb-usbv2-0:1",
+			].join("\n"),
+		)
+		.join("\n\n");
+	const delivered: string[] = [];
+	const child = new UdevMonitorSupervisor(
+		new UdevProvisionalCache(),
+		() => ({
+			stdout: (async function* () {
+				yield new TextEncoder().encode(data);
+			})(),
+			exited: exit.promise,
+			kill() {
+				exit.resolve(0);
+			},
+		}),
+		() => inventory.promise,
+		(signal) => {
+			if (typeof signal === "object") delivered.push(signal.action);
+			monitorApi.observeUsb(signal);
+		},
+	);
+	try {
+		child.start();
+		await drain();
+		expect(history().live).toBe(true);
+		reader.mockResolvedValueOnce(snapshot(device("capture")));
+		tick();
+		await drain();
+		tick();
+		await drain();
+		expect(groups()).toEqual([
+			["remove", "capture", 1],
+			["add", "capture", 1],
+		]);
+		exit.resolve(0);
+		await drain();
+		expect(history().live).toBe(false);
+		expect(delivered).toEqual([]);
+		inventory.resolve("");
+		await drain();
+		expect(delivered).toEqual(["add", "remove"]);
+		expect(groups()).toEqual([
+			["remove", "capture", 1],
+			["add", "capture", 1],
+		]);
+	} finally {
+		inventory.resolve("");
+		child.stop();
+	}
 });

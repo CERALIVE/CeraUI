@@ -248,8 +248,11 @@ export async function readUsbTree(
 		buses.set(side, bus);
 	}
 	for (const draft of drafts) {
-		if (collisions.has(draft.identity))
+		if (collisions.has(draft.identity)) {
+			// The fallback distinguishes display labels only. DEVPATH still names the original host.
+			draft.connectionHost ??= draft.identity;
 			draft.identity = `bus${busNumber(draft.kernelName)}`;
+		}
 	}
 	const keyByKernel = new Map<string, string>(
 		withSpeed.map(({ draft, rootSpeedClass }) => [

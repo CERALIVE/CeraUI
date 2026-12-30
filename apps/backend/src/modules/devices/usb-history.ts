@@ -64,7 +64,7 @@ function facts(v: Visit): Total[] {
 }
 
 export class UsbHistory {
-	#live = false;
+	live = false;
 	#seq = 0;
 	#kernel = 0;
 	#seeded = false;
@@ -82,16 +82,12 @@ export class UsbHistory {
 			ports: this.#ports.size,
 		};
 	}
-	get live() {
-		return this.#live;
-	}
-	set live(up: boolean) {
-		if (!up && this.#live)
-			for (const v of this.#visits) {
-				v.added = true;
-				if (v.remove) v.removed = true;
-			}
-		this.#live = up;
+	/** Child exit ends coverage, but its pipe can still contain matching events. */
+	retireMatches() {
+		for (const v of this.#visits) {
+			v.added = true;
+			if (v.remove) v.removed = true;
+		}
 	}
 	#stamp() {
 		return { at: Date.now(), seq: ++this.#seq };
@@ -112,7 +108,7 @@ export class UsbHistory {
 		this.#visits.push(v);
 		return v;
 	}
-	edge(e: UsbEdge) {
+	edge(e: UsbEdge): void {
 		const end = usbEndpoint(e.devpath);
 		if (
 			!end ||
@@ -128,7 +124,7 @@ export class UsbHistory {
 			e.seqnum !== undefined &&
 			same.some((v) => v.addSeq === e.seqnum || v.removeSeq === e.seqnum)
 		)
-			return name;
+			return;
 		const hub = e.type?.startsWith("9/");
 		const endpoint = this.#ports.get(name);
 		const root =
@@ -146,7 +142,7 @@ export class UsbHistory {
 		let v: Visit;
 		if (e.action === "add") {
 			const last = same.at(-1);
-			if (last?.added && !last.remove) return name;
+			if (last?.added && !last.remove) return;
 			v = same.find((r) => !r.added && !r.removed) ?? open();
 			v.added = true;
 			if (e.seqnum !== undefined) v.addSeq = e.seqnum;
@@ -154,7 +150,7 @@ export class UsbHistory {
 			v.add ??= this.#stamp();
 		} else {
 			const waiting = same.find((r) => !r.removed);
-			if (!waiting && same.length) return name;
+			if (!waiting && same.length) return;
 			v = waiting ?? open();
 			v.removed = true;
 			if (e.seqnum !== undefined) v.removeSeq = e.seqnum;
@@ -164,7 +160,6 @@ export class UsbHistory {
 		if (hub) v.kind = "hub";
 		else if (/:0e[\da-f]{4}:/i.test(e.interfaces ?? "")) v.kind = "capture";
 		this.#compact();
-		return name;
 	}
 	reconcile(tree: UsbTree, start: number) {
 		if (tree.status !== "ok") return;
@@ -220,18 +215,24 @@ export class UsbHistory {
 	}
 	#compact() {
 		if (this.#visits.length <= KEEP) return;
-		let excess = this.#visits.filter((v) => v.remove).length - KEEP;
-		this.#visits = this.#visits.filter((v) => {
-			if (!v.remove || excess <= 0) return true;
-			excess--;
-			for (const f of facts(v))
-				combine(
-					this.#folded,
-					JSON.stringify([f.host, f.side, f.port, f.reason, f.kind]),
-					f,
-				);
-			return false;
-		});
+		// Opening order matters for matching late events, but a long-lived
+		// connection can be the most recent departure. Sort only the finish marks.
+		const finished = this.#visits.flatMap((v) =>
+			v.remove ? [v.remove.seq] : [],
+		);
+		const cutoff =
+			finished.length > KEEP ? finished.sort((a, b) => b - a)[KEEP] : undefined;
+		if (cutoff !== undefined)
+			this.#visits = this.#visits.filter((v) => {
+				if (!v.remove || v.remove.seq > cutoff) return true;
+				for (const f of facts(v))
+					combine(
+						this.#folded,
+						JSON.stringify([f.host, f.side, f.port, f.reason, f.kind]),
+						f,
+					);
+				return false;
+			});
 		// Even a stalled reader cannot retain more unmatched paths than the wire tree allows.
 		if (this.#visits.length > 512) {
 			let overflow = this.#visits.filter((v) => !v.remove).length - 512;

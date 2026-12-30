@@ -722,6 +722,7 @@ test("USB observation runs after modem changes, isolated from inventory and rest
 							[{ action: "add", devpath }, true, 0],
 							[{ action: "add", devpath }, true, 1],
 							[false, true, 1],
+							["drained", true, 1],
 							[true, true, 1],
 						],
 			);

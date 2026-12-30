@@ -78,6 +78,10 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 		const log = new UsbHistory();
 		log.live = true;
 		const active = new Map<string, UsbTreeNode>();
+		// Long runs keep one startup occupant while unrelated connections age out.
+		const pressure = seed % 40 === 0;
+		const camera = unit("5-2", 2);
+		if (pressure) active.set(camera.kernelName, camera);
 		const waiting = new Map<string, ReturnType<typeof event>[]>();
 		let held: (() => void) | undefined;
 		const expected = { add: 0, remove: 0 };
@@ -95,7 +99,7 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 			}
 		};
 		let bus = 6;
-		for (let i = 1; i <= 48; i++) {
+		for (let i = 1; i <= (pressure ? 720 : 48); i++) {
 			const roll = pick(10);
 			if (roll < 2) {
 				if (held) {
@@ -130,8 +134,24 @@ it("counts physical visits under delayed per-path FIFO, interrupted walks, indep
 			if (old && name === `${bus}-1` && pick(2)) bus++;
 		}
 		held?.();
+		if (pressure) log.live = false;
 		for (const [name, q] of waiting) while (q.length) deliver(name);
 		start()();
+		if (pressure) {
+			expect(log.retainedCounts.folded).toBeGreaterThan(0);
+			log.retireMatches();
+			log.live = true;
+			const stale = start();
+			active.delete(camera.kernelName);
+			expected.remove++;
+			if (pick(2)) {
+				log.edge(event(camera, "remove", 721));
+				stale();
+			} else {
+				start()();
+				log.edge(event(camera, "remove", 721));
+			}
+		}
 		start()();
 		const actual = { add: 0, remove: 0 };
 		for (const row of log.snapshot().rows) actual[row.reason] += row.count;
@@ -441,3 +461,29 @@ it("keeps 513 vacant topology replacements from displacing live history", () => 
 		{ reason: "remove", kind: "capture", count: 1, speeds: [480] },
 	]);
 });
+
+for (const sequence of ["late removal", "stale walk"] as const) {
+	it(`keeps a startup camera's newest departure after 200 other finishes: ${sequence}`, () => {
+		const h = new UsbHistory();
+		h.live = true;
+		const camera = unit("1-4", 2);
+		scan(h, camera);
+		for (let i = 0; i < 200; i++) {
+			const other = unit("2-7", 2 + (i % 126), "other");
+			h.edge(event(other, "add", 2 * i + 1));
+			h.edge(event(other, "remove", 2 * i + 2));
+		}
+		const start = h.sequence;
+		if (sequence === "late removal") scan(h);
+		h.edge(event(camera, "remove", 401));
+		if (sequence === "stale walk") h.reconcile(tree(camera), start);
+		scan(h);
+		expect(
+			h.snapshot().rows.map((r) => [r.kind, r.reason, r.count, r.speeds]),
+		).toEqual([
+			["capture", "remove", 1, [480]],
+			["other", "remove", 200, []],
+			["other", "add", 200, []],
+		]);
+	});
+}

@@ -146,7 +146,8 @@ function connection(properties: ReadonlyMap<string, string>) {
 		...(Number.isSafeInteger(seqnum) ? { seqnum } : {}),
 	};
 }
-export type UsbObserver = (signal: boolean | UsbEdge) => void;
+type UsbSignal = boolean | UsbEdge | "drained";
+export type UsbObserver = (signal: UsbSignal) => void;
 
 function spawnUdevMonitor(): UdevMonitorProcess {
 	return Bun.spawn([UDEVADM, ...UDEVADM_MONITOR_ARGS], {
@@ -169,7 +170,7 @@ export class UdevMonitorSupervisor {
 		private readonly observe?: UsbObserver,
 	) {}
 
-	#notify(signal: boolean | UsbEdge): void {
+	#notify(signal: UsbSignal): void {
 		try {
 			this.observe?.(signal);
 		} catch (error) {
@@ -295,6 +296,7 @@ export class UdevMonitorSupervisor {
 		} finally {
 			await proc.exited.catch(() => undefined);
 			if (this.#proc === proc) {
+				this.#notify("drained");
 				this.#proc = null;
 			}
 		}
