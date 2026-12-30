@@ -2105,6 +2105,12 @@ export const switchInputProcedure = liveWriteProcedure
 	.input(switchInputInputSchema)
 	.output(switchInputOutputSchema)
 	.handler(async ({ input }) => {
+		const stopped = {
+			success: false,
+			error: SWITCH_INPUT_ERRORS.NOT_STREAMING,
+		};
+		// Another browser can have stopped the stream since, and picked another camera.
+		if (!getIsStreaming()) return stopped;
 		const backend = getStreamingBackend();
 		try {
 			const result = await duringInputSwitch(() =>
@@ -2113,8 +2119,12 @@ export const switchInputProcedure = liveWriteProcedure
 					listTargets: () => backend.listSwitchTargets(),
 					switchTarget: (id) =>
 						backend.switchInput({ input_id: id, mode: "manual" }),
-					legacySwitch: async (id) =>
-						applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
+					legacySwitch: async (id) => {
+						const switched = await deviceRegistry.switchInput(id);
+						return getIsStreaming()
+							? applySwitchInputFollow(id, switched)
+							: stopped;
+					},
 					captureFollow: applySwitchInputFollow,
 					judgeSwitch,
 					now: () => performance.now(),

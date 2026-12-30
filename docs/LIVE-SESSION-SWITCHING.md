@@ -48,6 +48,11 @@ never retry via discovery. The engine performs final admission against its curre
 session, so a target retiring after the snapshot is a normal possible refusal.
 The registry gate in `devices.ts` remains unchanged.
 
+A switch belongs to a running stream. One that arrives while nothing is streaming, for example
+after another browser's Stop, is refused as `NOT_STREAMING` before discovery, with nothing saved.
+So is one whose stream ends while the legacy path looks for the camera. The page shows the same
+switch-failure toast, or nothing when it already knows that the stream has ended.
+
 Successful capture switches retain durable source selection and deferred Auto-audio
 follow. Synthetic/network switches are session-only: they do not overwrite the
 next-start capture configuration or retarget program audio. No new start phase,

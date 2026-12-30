@@ -674,7 +674,11 @@ async function handleSwitchInput(inputId: string) {
 			target: inputId,
 			isCurrent: captureStreamingEdit(),
 			rpc: () => rpc.streaming.switchInput({ input_id: inputId }),
-			classify: (r) => ({ ok: r.success, reason: r.error }),
+			// The answer to a stream that has ended says nothing about the next one.
+			classify: (r) =>
+				session === getStreamSessionEpoch()
+					? { ok: r.success, reason: r.error }
+					: { ok: true, clear: true },
 			confirmOnResolve: true,
 			failMessage: (r) =>
 				r?.error === SWITCH_INPUT_ERRORS.SOURCE_LOST

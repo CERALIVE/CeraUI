@@ -35,6 +35,7 @@ import {
 	pinLaunchedAudio,
 	readArmedStreamMarker,
 } from "../modules/streaming/armed-stream-marker.ts";
+import { getPendingAudioFollowAsrc } from "../modules/streaming/auto-audio.ts";
 import * as bindMapSpawn from "../modules/streaming/bind-map-spawn.ts";
 import * as capabilities from "../modules/streaming/capabilities.ts";
 import {
@@ -46,6 +47,7 @@ import { readInflightMarker } from "../modules/streaming/config-change-staging.t
 import {
 	createDeviceRegistry,
 	deriveKind,
+	deviceRegistry,
 	fromEngineDevice,
 } from "../modules/streaming/devices.ts";
 import { setLifecycleIndicatorDepsForTest } from "../modules/streaming/lifecycle-indicators.ts";
@@ -5275,6 +5277,39 @@ describe("another main camera in a layout, its first one alone on air", () => {
 			);
 		},
 	);
+
+	test("a Switch that arrives after a Stop and a new pick changes nothing", async () => {
+		// Without a stream the registry only looks whether the camera is there.
+		const registry = spyOn(deviceRegistry, "switchInput").mockImplementation(
+			async (active_input) => ({ success: true, active_input, gap_ms: 1 }),
+		);
+		try {
+			await plug(inset(2), other(3));
+			const link = Promise.withResolvers<void>();
+			const late = link.promise.then(() => press("video2"));
+
+			await stop();
+			expect(await save({ source: "video3" })).toMatchObject({ success: true });
+			expect(await savedPair()).toEqual([OTHER, INSET]);
+			const settings = async () => ({
+				memory: structuredClone(getConfig()),
+				disk: await Bun.file(getConfigFilePath()).text(),
+			});
+			const before = await settings();
+
+			link.resolve();
+			const answer = await late;
+			expect(await settings()).toEqual(before);
+			expect(answer).toEqual({ success: false, error: "NOT_STREAMING" });
+			expect(registry).not.toHaveBeenCalled();
+			expect(getPendingAudioFollowAsrc()).toBeNull();
+
+			expect(await start()).toMatchObject({ success: true });
+			expect([mainOnAir.at(-1), onAir.at(-1)]).toEqual(["OTHER", "INSET"]);
+		} finally {
+			registry.mockRestore();
+		}
+	});
 
 	test("a stream restored after an engine failure has both too", async () => {
 		await plug(main(1), inset(2));
