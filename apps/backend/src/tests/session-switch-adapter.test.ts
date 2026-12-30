@@ -305,7 +305,12 @@ describe("session-switch admission through the real adapter and in-repo `@ceraui
 			{ context: makeRpcContext() },
 		);
 		// Then: the registry's answer is consumed once, with no session switch RPC.
-		expect(result).toEqual({ success: true, active_input: "candidate" });
+		// CeraUI does not list this camera, so nothing is saved.
+		expect(result).toEqual({
+			success: true,
+			active_input: "candidate",
+			source_saved: false,
+		});
 		expect(legacy).toHaveBeenCalledTimes(1);
 		expect(legacy).toHaveBeenCalledWith("candidate");
 		expect(followSources).toHaveBeenCalledTimes(1);
