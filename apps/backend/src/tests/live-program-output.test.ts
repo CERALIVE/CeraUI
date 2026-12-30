@@ -647,7 +647,7 @@ async function adoptSmallProgram() {
 	});
 	client.emit(heartbeat(85));
 	const programSession = session.backend.liveProgram()?.sessionId;
-	expect(programSession).toBeString();
+	if (!programSession) throw new Error("The program is not proven");
 	return {
 		backend: session.backend,
 		client,
