@@ -37,8 +37,14 @@ import {
 	nmDisconnect,
 } from "../network/network-manager.ts";
 
+import { sameApnLogin } from "./apn-copy.ts";
 import { resolveGsmAutoconfigSupport } from "./gsm-autoconfig.ts";
-import { getGsmConnections, resetGsmConnections } from "./gsm-connections.ts";
+import {
+	getGsmConnections,
+	noteSavedGsmProfile,
+	resetGsmConnections,
+	withGsmProfiles,
+} from "./gsm-connections.ts";
 import { reconcileDuplicateGsmProfiles } from "./gsm-duplicate-reconcile.ts";
 import { setGsmOperatorName } from "./gsm-operators-cache.ts";
 import { mmSetNetworkTypes } from "./mmcli.ts";
@@ -211,7 +217,6 @@ export async function applyModemConfig(
 	const connUuid = modem.config?.conn;
 	if (!connUuid || !modem.config) {
 		logger.warn(`Ignoring modem config for unconfigured modem ${msg.device}`);
-		logger.debug("Modem config", modem.config);
 		return { ok: false, reason: "unconfigured_modem" };
 	}
 
@@ -226,7 +231,6 @@ export async function applyModemConfig(
 		typeof msg.network_type !== "string"
 	) {
 		logger.error(`Received invalid configuration for modem ${msg.device}`);
-		logger.debug("Invalid configuration message", msg);
 		return { ok: false, reason: "invalid_config" };
 	}
 
@@ -282,18 +286,28 @@ export async function applyModemConfig(
 		updatedConfig,
 		autoconfigSupported,
 	);
-	const written = await deps.writeConnection(connUuid, updatedConfig);
-	if (written) {
+	const { config } = modem;
+	const written = await withGsmProfiles(async () => {
+		const saved = await deps.writeConnection(connUuid, updatedConfig);
+		if (!saved) return false;
+		noteSavedGsmProfile(connUuid, updatedConfig);
+		// The profile is already changed, even if a later radio write fails.
+		if (modem.apnCopy && !sameApnLogin(previousFields, nextFields)) {
+			const current = getModem(msg.device);
+			if (current?.apnCopy === modem.apnCopy) delete current.apnCopy;
+			delete modem.apnCopy;
+		}
 		// This preserves the 'conn' UUID value
-		Object.assign(modem.config, updatedConfig);
+		Object.assign(config, updatedConfig);
 		// Ahead of any reconnect below, so the profile NetworkManager brings back
 		// up already agrees with the operator whichever one it picks.
 		await deps.enforceAcrossProfiles(connUuid, updatedConfig);
-	} else {
+		return true;
+	});
+	if (!written) {
 		logger.error(
 			`Failed to update NM connection ${connUuid} for modem ${msg.device}`,
 		);
-		logger.debug("Failed modem config update", updatedConfig);
 	}
 
 	// Every gsm connect-time value is baked into the bearer, so a change to one

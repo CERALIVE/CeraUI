@@ -92,6 +92,7 @@ function identitySignature(modem: Modem): string {
 		modem.sim_object,
 		modem.device_identifier,
 		modem.home_network,
+		modem.apnCopy?.uuid,
 	]);
 }
 

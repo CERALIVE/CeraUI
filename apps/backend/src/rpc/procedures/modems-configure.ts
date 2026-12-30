@@ -7,6 +7,7 @@ import {
 } from "@ceraui/rpc/schemas";
 import { setMockModemConfig } from "../../mocks/mock-service.ts";
 import { shouldMockModems } from "../../mocks/providers/modems.ts";
+import { sameApnLogin } from "../../modules/modems/apn-copy.ts";
 import { broadcastModems } from "../../modules/modems/modem-status.ts";
 import { getModemIdPath } from "../../modules/modems/modem-wire-producer.ts";
 import {
@@ -73,6 +74,7 @@ export async function configureModem(
 				if (modem) {
 					modem.network_type.active = input.network_type;
 					if (modem.config) {
+						if (!sameApnLogin(modem.config, applied)) delete modem.apnCopy;
 						Object.assign(modem.config, applied);
 					}
 					broadcastModems({ [modemId]: true });

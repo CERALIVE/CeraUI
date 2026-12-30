@@ -58,6 +58,7 @@ import { getNetworkInterfaces } from "../network/network-interfaces.ts";
 import { getRouterCellularAdmin } from "../network/router-cellular-admin.ts";
 import { getRouterCellularMarkers } from "../network/router-cellular-scan.ts";
 
+import { bindCopyPort, copyEnded, copyVisible, knowsCopy } from "./apn-copy.ts";
 import { IMPLEMENTED_MODEM_CAPABILITY_MODULES } from "./capability-evidence.ts";
 import {
 	resolveCapabilityModuleState,
@@ -97,6 +98,7 @@ import {
 	getModemIds,
 	getModems,
 	type Modem,
+	setModem,
 } from "./modems-state.ts";
 import type { PhysicalDeviceRecord } from "./physical-identity.ts";
 import { resetPhysicalIdentityRegistry } from "./physical-identity.ts";
@@ -160,7 +162,20 @@ export function getModemIdPath(ifname: string): string | undefined {
  */
 export async function refreshModemIdPaths(): Promise<void> {
 	try {
-		idPaths = await readIdPaths();
+		const copies = new Set(
+			Object.values(getModems()).map((row) => row.apnCopy),
+		);
+		const next = await readIdPaths();
+		for (const id of getModemIds()) {
+			const modem = getModem(id);
+			if (!modem?.apnCopy || !copies.has(modem.apnCopy)) continue;
+			const key = deriveModemStableKey(next.get(modem.ifname));
+			if (!bindCopyPort(modem.apnCopy, key)) {
+				const { apnCopy: _copy, ...rebound } = modem;
+				setModem(id, rebound);
+			}
+		}
+		idPaths = next;
 	} catch (error) {
 		logger.debug("modem id-path refresh failed; retaining previous map", {
 			error,
@@ -172,6 +187,50 @@ export async function refreshModemIdPaths(): Promise<void> {
 	await refreshModemUsbModes();
 }
 
+function usingBus() {
+	const stack = getCellularStack();
+	return stack.ready && !stack.degraded && stack.backend === "dbus";
+}
+
+/** Runs on every accepted bus observation, before coalescing can hide a change
+ * that is undone at once. */
+export function observeCopyRoster(): void {
+	if (!usingBus() || shouldUseMocks()) return;
+	const cache = getDbusModemCache();
+	const complete = cache.authority() === "authoritative";
+	const views = cache.readViews();
+	for (const id of getModemIds()) {
+		const row = getModem(id);
+		if (!row?.apnCopy) continue;
+		// Live rows come before the ones carried over a restart.
+		const view = views.find((entry) => entry.runtimeId === id);
+		if (copyEnded(row.apnCopy, row, view, cache.service(), complete))
+			delete row.apnCopy;
+	}
+}
+
+/** The one answer behind every producer: true only while the source in charge
+ * proves this row still holds the copied profile, on the same SIM and modem. */
+export function showsCopiedApn(id: number, modem: Modem): boolean {
+	if (!modem.apnCopy) return false;
+	const path = getModemIdPath(modem.ifname);
+	const cache = getDbusModemCache();
+	const roster = usingBus() ? readDbusViews() : [];
+	if (!roster.length)
+		return (
+			(!usingBus() ||
+				(cache.mmcliAnswers() && knowsCopy(modem.apnCopy, cache.service()))) &&
+			copyVisible(modem, path)
+		);
+	// A row carried over a restart can share its number with a fresh one.
+	const [view, other] = roster.filter((entry) => entry.runtimeId === id);
+	return (
+		view !== undefined &&
+		!other &&
+		copyVisible(modem, path, view, cache.service())
+	);
+}
+
 /**
  * The RADIO half of the source set — one row per ModemManager-managed modem.
  *
@@ -180,15 +239,18 @@ export async function refreshModemIdPaths(): Promise<void> {
  * mmcli rows, or the wire would advertise detail nothing observed.
  */
 function collectRadioSources(): ProjectedModemSource[] {
-	const stack = getCellularStack();
-	if (stack.ready && !stack.degraded && stack.backend === "dbus") {
+	if (usingBus()) {
 		const views = readDbusViews();
 		if (views.length > 0) {
-			return views.map((view) =>
-				fromDbusView(
+			return views.map((view) => {
+				const source = fromDbusView(
 					withSimIdentity(withConnectionConfig(withScanResults(view))),
-				),
-			);
+				);
+				const modem = getModem(view.runtimeId);
+				if (modem && showsCopiedApn(view.runtimeId, modem))
+					return { ...source, apnCopied: true };
+				return source;
+			});
 		}
 	}
 
@@ -211,6 +273,7 @@ function collectRadioSources(): ProjectedModemSource[] {
 		});
 		sources.push(
 			fromMmcliModem(id, modem, {
+				apnCopied: showsCopiedApn(id, modem),
 				identity,
 				hasAddress: Boolean(getNetworkInterfaces()[modem.ifname]?.ip),
 				...(idPath !== undefined ? { idPath } : {}),

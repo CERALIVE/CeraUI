@@ -38,7 +38,7 @@
  */
 
 import { SpawnAbortError, SpawnTimeoutError } from "./bounded-spawn.ts";
-import { type ChildExitObserver, execFileP } from "./exec.ts";
+import { type ChildExitObserver, execFileP, redactArgs } from "./exec.ts";
 import { logger } from "./logger.ts";
 
 /** Default stdout/stderr ceiling for buffered (execFile) commands: 10 MiB. */
@@ -178,40 +178,6 @@ export function argMatch(re: RegExp, v: string): string {
 	return v;
 }
 
-/** Argv tokens whose *following* token is a secret and must not be logged. */
-const SECRET_FLAG_RE = /pass(word)?|secret|psk|token|key|pin|puk/i;
-const isSensitiveArg = (arg: string) =>
-	SECRET_FLAG_RE.test(arg) || /^(?:802-11-wireless|wifi)\.ssid$/i.test(arg);
-
-/**
- * Produce a log-safe rendering of argv. Two shapes are redacted, because the
- * binaries this backend drives disagree about where a secret goes:
- *
- *  - `--pin <secret>` (mmcli/nmcli) — the token AFTER a secret-looking flag.
- *  - `--uim-verify-pin=PIN2,<secret>` (qmicli) — the secret rides INSIDE the
- *    token, so the separate-token rule alone would log a live PIN verbatim.
- *
- * Best-effort only — callers handling secrets should also prefer runWithStdin().
- */
-function redactArgs(args: string[]): string {
-	const out: string[] = [];
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i] ?? "";
-		const prev = i > 0 ? args[i - 1] : undefined;
-		if (prev !== undefined && isSensitiveArg(prev)) {
-			out.push("***");
-			continue;
-		}
-		const eq = arg.indexOf("=");
-		if (eq > 0 && isSensitiveArg(arg.slice(0, eq))) {
-			out.push(`${arg.slice(0, eq)}=***`);
-			continue;
-		}
-		out.push(arg);
-	}
-	return out.join(" ");
-}
-
 type CollectResult = { stdout: string; stderr: string; code: number };
 
 /**
@@ -347,6 +313,10 @@ export async function run(
 	const redacted = opts?.omitArgsFromLog
 		? bin
 		: `${bin} ${redactArgs(args)}`.trim();
+	// nmcli may echo both the submitted login and a partial secret read.
+	const privateGsm =
+		bin === "nmcli" &&
+		args.some((arg) => /gsm\.(username|password)/i.test(arg));
 	logger.debug(`run: ${redacted}`);
 
 	if (opts?.signal?.aborted) {
@@ -356,15 +326,29 @@ export async function run(
 	try {
 		const { stdout, stderr } = await execFileP(bin, [...args], {
 			...opts,
+			commandLabel: redacted,
 			maxBuffer: opts?.maxBuffer ?? DEFAULT_MAX_BUFFER,
 			timeout: opts?.timeout ?? DEFAULT_TIMEOUT_MS,
 		});
 		return opts?.output === "stderr" ? stderr : stdout;
 	} catch (err) {
 		if (err instanceof SpawnTimeoutError) {
+			const stdout = privateGsm ? "" : err.partialStdout;
+			const stderr = privateGsm ? "" : err.partialStderr;
 			throw err instanceof SpawnAbortError
-				? new RunAbortError(redacted, err.partialStdout, err.partialStderr)
-				: new RunTimeoutError(redacted, err.partialStdout, err.partialStderr);
+				? new RunAbortError(redacted, stdout, stderr)
+				: new RunTimeoutError(redacted, stdout, stderr);
+		}
+		if (privateGsm) {
+			const code =
+				err instanceof Error && "code" in err && typeof err.code === "number"
+					? err.code
+					: undefined;
+			throw Object.assign(new Error(`Command failed: ${redacted}`), {
+				code,
+				stdout: "",
+				stderr: "",
+			});
 		}
 		throw err;
 	}

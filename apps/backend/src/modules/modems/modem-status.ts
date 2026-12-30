@@ -28,7 +28,10 @@ import { broadcastMsg, broadcastMsgLocal } from "../ui/websocket-server.ts";
 
 import { resolveGsmAutoconfigSupport } from "./gsm-autoconfig.ts";
 import type { ModemId } from "./mmcli.ts";
-import { buildProjectedModemsMessage } from "./modem-wire-producer.ts";
+import {
+	buildProjectedModemsMessage,
+	showsCopiedApn,
+} from "./modem-wire-producer.ts";
 import type { WireModemsMessage } from "./modem-wire-projection.ts";
 import {
 	type AvailableNetwork,
@@ -67,7 +70,7 @@ export type ModemsResponseModemFull = ModemsResponseModemBase & {
 	config?: Pick<
 		ModemConfig,
 		"apn" | "username" | "password" | "roaming" | "network" | "autoconfig"
-	> & { autoconfig_supported: boolean };
+	> & { autoconfig_supported: boolean; apn_copied?: true };
 	no_sim?: true;
 	sim_presence?: SimPresence;
 	sim_lock?: SimLock;
@@ -128,6 +131,7 @@ function buildModemMessage(
 				network: modem.config.network,
 				autoconfig: resolveGsmAutoconfigSupport() && modem.config.autoconfig,
 				autoconfig_supported: resolveGsmAutoconfigSupport(),
+				...(showsCopiedApn(modemId, modem) && { apn_copied: true }),
 			};
 		} else if (claimsNoSim(modem.sim_presence)) {
 			// An NM profile is provisioned only after a SIM has been read AND a
@@ -228,6 +232,7 @@ export function broadcastModems(
 	modemsFullState: Record<number, true> | undefined = undefined,
 ) {
 	const { message: complete, projected } = buildModemsWireRows(undefined);
+	const previous = committedModemsWireMessage;
 	committedModemsWireMessage = complete;
 	// The radio sampler's only source: identity, registration and baselines
 	// follow this commit, never live state that has not been committed. Radio
@@ -237,10 +242,15 @@ export function broadcastModems(
 	if (projected) attachRadioHealth(complete);
 	// A modem whose device or SIM changed goes out as a full descriptor: a
 	// status-only row would leave subscribers on the previous ICCID.
-	let fullState = modemsFullState;
-	if (fullState !== undefined && change.identity.length > 0) {
-		fullState = { ...fullState };
+	const fullState = modemsFullState && { ...modemsFullState };
+	if (fullState) {
 		for (const id of change.identity) fullState[Number(id)] = true;
+		// A partial row preserves the previous config in the dialog, including
+		// a notice the current source can no longer prove.
+		for (const [id, row] of Object.entries(complete)) {
+			if (previous[id]?.config?.apn_copied !== row.config?.apn_copied)
+				fullState[Number(id)] = true;
+		}
 	}
 	const modems =
 		fullState === undefined ? complete : buildModemsWireMessage(fullState);
@@ -273,6 +283,19 @@ export function broadcastModems(
 	} catch (error) {
 		logger.warn("roaming advisory evaluation failed", { error });
 	}
+}
+
+/**
+ * Does a copied-APN notice differ from what clients were last told? The port
+ * map, the bus and its authority all decide it, and none of them is a field any
+ * roster diff compares.
+ */
+export function copyNoticeChanged(): boolean {
+	return Object.entries(committedModemsWireMessage).some(([id, row]) => {
+		const modem = getModem(Number(id));
+		const proved = modem !== undefined && showsCopiedApn(Number(id), modem);
+		return proved !== (row.config?.apn_copied === true);
+	});
 }
 
 /**

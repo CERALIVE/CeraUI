@@ -25,6 +25,7 @@ import {
 	recordGsmAutoconfigProbe,
 	resolveGsmAutoconfigSupport,
 } from "./gsm-autoconfig.ts";
+import type { ModemConfig } from "./modems-state.ts";
 
 type GsmConnection = {
 	state: string;
@@ -44,6 +45,9 @@ export type GsmConnections = {
 	byDevice: Record<string, Record<string, GsmConnection>>;
 	byOperator: Record<string, GsmConnection>;
 	byUuid: Record<string, GsmConnection>;
+	/** Repeated IDs, extra columns or shifted values: a profile found here is
+	 * usable, but one missing from it is not proof that none exists. */
+	contradictory?: true;
 };
 
 const gsmConnectionFields = [
@@ -107,6 +111,24 @@ export function preferGsmConnection(
 	return candidate.uuid < current.uuid ? candidate : current;
 }
 
+let profileTurn: Promise<unknown> = Promise.resolve();
+
+/**
+ * One reader or writer of GSM profiles at a time, in order. Everything CeraUI
+ * decides from the list it writes in the same turn, so no Save or second new SIM
+ * can land in between. ALWAYS the innermost lock: never take a modem lease or
+ * the modem update lock inside it.
+ */
+export function withGsmProfiles<T>(run: () => Promise<T>): Promise<T> {
+	const turn = profileTurn.then(run);
+	// Only the fact that it ended: a result can hold a login or bus readings.
+	profileTurn = turn.then(
+		() => undefined,
+		() => undefined,
+	);
+	return turn;
+}
+
 async function readGsmConnections(): Promise<GsmConnections | undefined> {
 	const byDevice: Record<string, Record<string, GsmConnection>> = {};
 	const byOperator: Record<string, GsmConnection> = {};
@@ -119,11 +141,30 @@ async function readGsmConnections(): Promise<GsmConnections | undefined> {
 	// same question would cost one extra nmcli spawn per profile on a board that
 	// can legitimately carry a dozen.
 	let probed = false;
+	const types = new Map<string, string>();
+	const gsm = new Map<string, { readonly uuid: string; state: string }>();
+	let contradictory = false;
+	// nmcli repeats a profile for each of its activations, so only one ID with
+	// two types is a contradiction. The strongest use counts.
 	for (const c of conns) {
-		const [uuid, type, state] = nmcliParseSep(c) as [string, string, string];
-
+		if (!c) continue;
+		const columns = nmcliParseSep(c);
+		const [uuid, type, state = ""] = columns as [string, string, string?];
+		const key = uuid.toLowerCase();
+		if (
+			!key ||
+			!type ||
+			columns.length !== 3 ||
+			(types.get(key) ?? type) !== type
+		)
+			contradictory = true;
+		types.set(key, type);
 		if (type !== "gsm") continue;
-
+		const known = gsm.get(key);
+		if (!known) gsm.set(key, { uuid, state });
+		else if (nmUsageRank(state) > nmUsageRank(known.state)) known.state = state;
+	}
+	for (const { uuid, state } of gsm.values()) {
 		if (!probed) {
 			probed = true;
 			// A read of a property NetworkManager does not know FAILS, so a value
@@ -142,6 +183,8 @@ async function readGsmConnections(): Promise<GsmConnections | undefined> {
 		// A partial index cannot prove absence before creating a GSM profile.
 		if (connInfo === undefined || connInfo.length < fields.length)
 			return undefined;
+		if (connInfo.length > fields.length || !/^(?:yes|no)$/.test(connInfo[6]))
+			contradictory = true;
 
 		const conn: GsmConnection = {
 			state,
@@ -192,7 +235,16 @@ async function readGsmConnections(): Promise<GsmConnections | undefined> {
 		}
 	}
 
-	return { byDevice, byOperator, byUuid };
+	if (contradictory)
+		logger.warn("GSM profile list contradicts itself; creating no profile", {
+			module: "modems",
+		});
+	return {
+		byDevice,
+		byOperator,
+		byUuid,
+		...(contradictory && { contradictory }),
+	};
 }
 
 export async function getGsmConnections(): Promise<GsmConnections | undefined> {
@@ -201,6 +253,23 @@ export async function getGsmConnections(): Promise<GsmConnections | undefined> {
 	}
 
 	return gsmConnections;
+}
+
+/** A confirmed write is as good as reading it back, and cannot fail to be read.
+ * Every index shares this one entry. */
+export function noteSavedGsmProfile(
+	uuid: string,
+	{ apn, username, password, roaming, network, autoconfig }: ModemConfig,
+): void {
+	const saved = gsmConnections?.byUuid[uuid];
+	if (saved)
+		Object.assign(
+			saved,
+			{ apn, username, password, roaming, network },
+			{
+				...(saved.autoconfig !== undefined && { autoconfig }),
+			},
+		);
 }
 
 export function resetGsmConnections() {

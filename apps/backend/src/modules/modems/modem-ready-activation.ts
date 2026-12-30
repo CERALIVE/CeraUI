@@ -17,6 +17,10 @@ import { withModemMutation } from "./mutation-lease.ts";
 
 interface ActivationIntent {
 	readonly profileOnly: boolean;
+	/** The card of a modem that registered but got no profile, as when the list
+	 * could not be read. That first registration is finished later in any modem
+	 * state. Without a USB path, nothing else is. */
+	readonly owedCard: string | undefined;
 	state: "pending" | "consumed";
 	simReadable: boolean;
 	lateConfigPending: boolean;
@@ -73,8 +77,10 @@ export function armModemReadyActivation(
 	const previous = intents.get(id);
 	const firstConnection =
 		previous?.state === "pending" && !previous.profileOnly;
+	const modem = getModem(id);
 	intents.set(id, {
 		profileOnly: replacement && !firstConnection,
+		owedCard: replacement || modem?.config ? undefined : modem?.iccid,
 		state: "pending",
 		simReadable: false,
 		lateConfigPending: false,
@@ -118,7 +124,12 @@ async function resolveMissingConfig(
 		intent.simReadable = true;
 		if (!intent.lateConfigPending) return false;
 		const key = deps.stableKey(id);
-		if (!key) return false;
+		const owed =
+			sim.simInfo["sim.properties.iccid"] === intent.owedCard &&
+			sim.modemInfo["modem.generic.sim"] === modem.sim_object &&
+			sim.modemInfo["modem.generic.device-identifier"] ===
+				modem.device_identifier;
+		if (!key && !owed) return false;
 		const current = (): boolean =>
 			isPending(id, intent) &&
 			deps.stableKey(id) === key &&
@@ -127,7 +138,7 @@ async function resolveMissingConfig(
 			getModem(id)?.config === undefined &&
 			getModem(id)?.inhibit !== true &&
 			getModem(id)?.is_scanning !== true;
-		const result = await deps.resolveConfig(id, key, sim, current);
+		const result = await deps.resolveConfig(id, key, sim, current, owed);
 		if (!isPending(id, intent)) return false;
 		intent.lateConfigPending = result === "pending";
 		return result === "resolved";

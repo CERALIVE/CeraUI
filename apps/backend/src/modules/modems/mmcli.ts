@@ -110,6 +110,8 @@ export type SimInfo = {
 	"sim.properties.iccid": string;
 	"sim.properties.operator-code"?: string;
 	"sim.properties.operator-name"?: string;
+	/** Kept only when ModemManager says this card is not the one in use. */
+	"sim.properties.active"?: "no";
 };
 
 type NetworkTypeWithLabel = NetworkType & {
@@ -644,6 +646,9 @@ export function parseSimInfo(parsed: MmcliRecord): ParseResult<SimInfo> {
 			: {}),
 		...(operatorName !== undefined
 			? { "sim.properties.operator-name": operatorName }
+			: {}),
+		...(readOptionalString(parsed, "sim.properties.active") === "no"
+			? { "sim.properties.active": "no" as const }
 			: {}),
 	});
 }
