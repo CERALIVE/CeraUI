@@ -323,11 +323,9 @@ Without a board mapping or reciprocal peers, same-numbered ports on
 opposite roots stay separate. An explicit board path without `rootSide`
 covers both matching sides unless peer evidence contradicts it.
 
-If the same root port number belongs to different companion pairs, use
-`PortPath.rootSide` to select the pair. Without it, keep ambiguous paths
-generic, including paths behind hubs. Keep the pairs separate and omit
-the ambiguous empty socket. A root peer proves only the socket, not how
-ports behind a hub are wired.
+Ambiguous pairs stay separate and the reader omits the ambiguous empty
+socket. For recording and naming paths, see the
+[board guide](../../packages/rpc/src/boards/README.md).
 
 A missing root leaves the root speed unknown,
 regardless of the speed negotiated by a device. The reader derives labels
