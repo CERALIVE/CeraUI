@@ -31,7 +31,7 @@ import { usbSockets } from "./helpers/usb-sockets.ts";
  * A layout of A, its main camera, and B. C covers while both are away, and D is one that
  * nobody chose. A camera can come back under another number, and the engine has it before
  * CeraUI's list does. The stubbed engine keeps cerastream's rules: a camera it lost comes
- * back as itself under any number, any other one gets the place of a lost one with its
+ * back as itself under any number, a new one gets the place of a lost one with its
  * number, and Switch to the second camera of a waiting layout swaps the pair, while any
  * other one ends the layout.
  */
@@ -104,9 +104,18 @@ const waits = (): boolean => layout !== undefined && !layout.startsWith(onAir);
 function secondCamera(): Camera | undefined {
 	const [main, second] = (layout?.split("/") ?? []) as Camera[];
 	if (second === undefined || plugged[second]) return second;
-	const taker = cameraAt(numbers[second]);
-	return taker === main ? second : (taker ?? second);
+	return cameraAt(numbers[second]) === "D" && main !== "D" ? "D" : second;
 }
+
+/** The engine waits for a lost camera by its identity when another one of the stream has its number. */
+const waitedFor = (): { input_id: string }[] =>
+	(["A", "B"] as const).flatMap((camera) => {
+		const number = numbers[camera];
+		if (plugged[camera] || number === undefined) return [];
+		const holder = cameraAt(number);
+		if (holder === "D") return [];
+		return [{ input_id: holder ? `usb:${camera}` : number }];
+	});
 
 const targets = () =>
 	Object.values(plugged).map((input_id) => ({
@@ -117,7 +126,7 @@ const targets = () =>
 const capture = (): NonNullable<ActiveEncode["capture"]> => ({
 	state: "degraded",
 	live_inputs: Object.values(plugged),
-	degraded_inputs: [],
+	degraded_inputs: waitedFor(),
 	failover_rate_policy: "retime",
 	...(waits() && {
 		suspension: {
@@ -141,13 +150,50 @@ const encode = (): ActiveEncode => ({
 });
 
 const press = async (camera: Camera): Promise<boolean> => {
-	const answer = await call(
-		switchInputProcedure,
-		{ input_id: plugged[camera] ?? "" },
-		{ context: makeRpcContext() },
+	const input_id = plugged[camera] ?? "";
+	const context = makeRpcContext();
+	const answer = await call(switchInputProcedure, { input_id }, { context });
+	expect(answer).toEqual(
+		answer.success
+			? { success: true, active_input: input_id, gap_ms: expect.any(Number) }
+			: { success: false, error: "SWITCH_FAILED" },
 	);
 	return answer.success;
 };
+
+/** Whether the camera's Switch can be pressed: `false` is "Checking…". None: no Switch. */
+const offer = (camera: Camera = onAir): unknown =>
+	Object(Reflect.get(buildInitialStatus().status, "layout_switch"))[
+		plugged[camera] ?? ""
+	];
+
+type Rows = ReturnType<typeof rowsOf>;
+/** CeraUI has seen a plug event. The list it asks for comes with the returned function. */
+async function hotplug(answer: () => Rows = () => rowsOf(plugged)) {
+	const asked = Promise.withResolvers<void>();
+	const answered = Promise.withResolvers<void>();
+	const seen = rowsOf(plugged).map(
+		({ input_id, device_path, display_name, media_class, kind }) => ({
+			input_id,
+			device_path,
+			display_name,
+			media_class,
+			kind,
+		}),
+	);
+	const refreshed = refreshSourcesForHotplug(seen, {
+		fetchEngineDevices: async () => {
+			asked.resolve();
+			await answered.promise;
+			return { devices: answer() };
+		},
+	});
+	await asked.promise;
+	return async () => {
+		answered.resolve();
+		await refreshed;
+	};
+}
 
 function start(): void {
 	const { source, source_stable_id, selected_video_input, composition } =
@@ -167,6 +213,7 @@ function start(): void {
 	updateStatus(true);
 }
 
+const SHAPE = { layout: "pip-bottom-left", alpha: 0.5 } as const;
 interface Saved {
 	readonly source_stable_id?: string;
 	readonly composition?: { readonly secondary_stable_id?: string };
@@ -178,6 +225,8 @@ async function records(): Promise<string[]> {
 		JSON.parse(await Bun.file(getConfigFilePath()).text()),
 		pinnedLaunchedAudio(),
 	];
+	for (const record of saved)
+		if (record) expect(record.composition).toMatchObject(SHAPE);
 	return saved.map((record) =>
 		[record?.source_stable_id, record?.composition?.secondary_stable_id]
 			.map((id) => id?.replace("usb:", "") ?? "nobody")
@@ -220,8 +269,7 @@ beforeEach(async () => {
 		selected_video_input: "video1",
 		pipeline: "libuvch264",
 		composition: {
-			layout: "pip-bottom-left",
-			alpha: 0.5,
+			...SHAPE,
 			secondary_input_id: "video2",
 			secondary_stable_id: "usb:B",
 		},
@@ -345,12 +393,6 @@ describe("a switch while C covers is made only when it can be saved at once", ()
 });
 
 describe("the camera on air", () => {
-	/** Whether its Switch can be pressed. Undefined when it has none. */
-	const offer = (): unknown =>
-		Object(Reflect.get(buildInitialStatus().status, "layout_switch"))[
-			plugged[onAir] ?? ""
-		];
-
 	test.each([
 		["its old number", "video2"],
 		["a new number", "video4"],
@@ -359,7 +401,7 @@ describe("the camera on air", () => {
 		plug({ C: "video3", B: number });
 		onAir = "B";
 		list({ C: "video3" });
-		expect(offer()).toBe(false);
+		expect(offer()).toBeUndefined();
 		expect(await pressSoundly("B")).toBe(false);
 
 		list();
@@ -368,6 +410,10 @@ describe("the camera on air", () => {
 		expect(await pressSoundly("B")).toBe(true);
 		expect(sent).toEqual([number]);
 		expect(await records()).toEqual(["B/A", "B/A", "B/A"]);
+		expect(getConfig()).toMatchObject({
+			source: number,
+			composition: { ...SHAPE, secondary_input_id: "video1" },
+		});
 		expect(nextStart()).toBe("B/A");
 	});
 
@@ -476,17 +522,28 @@ describe("the camera on air", () => {
 	test("is not taken for B because the list still has B on its number", async () => {
 		plug({ C: "video2" });
 		list(HOME);
-		expect(offer()).toBe(false);
+		expect(offer()).toBeUndefined();
 		expect(await pressSoundly("C")).toBe(false);
 		list();
 		expect(offer()).toBeUndefined();
+		expect(await pressSoundly("C")).toBe(false);
+		expect(sent).toEqual([]);
+	});
+
+	test("swaps with A while a camera of the stream has the number of A", async () => {
+		plug({ B: "video2", C: "video1" });
+		onAir = "B";
+		list();
+		expect(offer()).toBe(true);
+		expect(await pressSoundly("B")).toBe(true);
+		expect(nextStart()).toBe("B/A");
 	});
 
 	test("is not taken for A because the list still has A on its number", async () => {
 		plug({ C: "video3", B: "video1" }, ["B"]);
 		onAir = "B";
 		list(HOME);
-		expect(offer()).toBe(false);
+		expect(offer()).toBeUndefined();
 		expect(await pressSoundly("B")).toBe(false);
 	});
 
@@ -508,7 +565,7 @@ describe("the camera on air", () => {
 		plug({ B: "video2", D: "video1" });
 		onAir = "B";
 		list();
-		expect(offer()).toBe(false);
+		expect(offer()).toBeUndefined();
 		expect(await pressSoundly("B")).toBe(false);
 	});
 
@@ -518,36 +575,118 @@ describe("the camera on air", () => {
 		list();
 		expect(offer()).toBe(true);
 		plug({ B: "video2", D: "video4" });
-		const asked = Promise.withResolvers<void>();
-		const answer = Promise.withResolvers<void>();
-		const refreshed = refreshSourcesForHotplug(rowsOf(plugged), {
-			fetchEngineDevices: async () => {
-				asked.resolve();
-				await answer.promise;
-				return { devices: rowsOf(plugged) };
-			},
-		});
-		await asked.promise;
+		const listed = await hotplug();
 		expect(offer()).toBe(false);
 		expect(await pressSoundly("B")).toBe(false);
-		answer.resolve();
-		await refreshed;
+		await listed();
 		expect(offer()).toBe(true);
 	});
 });
 
-test.each(["B", "C"] as const)(
-	"nothing is switched while %s covers and the program is not proven",
-	async (covering) => {
-		plug({ C: "video3", B: "video2" });
-		onAir = covering;
-		list();
-		setMockActiveEncodeProvider(encode);
+describe("while the program is not proven", () => {
+	test.each([
+		["B", "its last report"],
+		["C", "its last report"],
+		["B", "nothing"],
+		["C", "nothing"],
+	] as const)(
+		"nothing is switched with %s on air and %s to go by",
+		async (covering, known) => {
+			plug({ C: "video3", B: "video2" });
+			onAir = covering;
+			list();
+			if (known !== "nothing") setMockActiveEncodeProvider(encode);
+			program = undefined;
+			for (const camera of ["B", "C"] as const)
+				expect(await pressSoundly(camera)).toBe(false);
+			expect(sent).toEqual([]);
+
+			program = { sessionId: "running-stream" };
+			expect(await pressSoundly("B")).toBe(true);
+			expect(sent).toHaveLength(1);
+		},
+	);
+
+	test("a stream without a layout is switched as ever", async () => {
+		getConfig().composition = undefined;
+		start();
+		layout = undefined;
+		onAir = "A";
 		program = undefined;
-		expect(await pressSoundly("B")).toBe(false);
-		expect(sent).toEqual([]);
-	},
-);
+		expect(await press("C")).toBe(true);
+		expect(getConfig()).toMatchObject({ source_stable_id: "usb:C" });
+	});
+});
+
+test("a layout that is known not to wait is switched as ever", async () => {
+	plug({ A: "video1", C: "video3" });
+	onAir = "A";
+	list();
+	expect(await press("C")).toBe(true);
+	expect(await records()).toEqual(["C/B", "C/B", "C/B"]);
+});
+
+describe("a camera that no list has named", () => {
+	const cover = () => {
+		plug({ B: "video2" });
+		onAir = "B";
+		list();
+		plug({ B: "video2", D: "video4" });
+	};
+
+	test.each<[string, () => Rows]>([
+		["does not have it", () => rowsOf({ B: "video2" })],
+		[
+			"has it without an identity",
+			() =>
+				rowsOf(plugged).map((row) =>
+					row.display_name === "D" ? { ...row, stable_id: undefined } : row,
+				),
+		],
+		[
+			"never comes",
+			() => {
+				throw new Error("The engine does not answer.");
+			},
+		],
+	])(
+		"is checked only as long as a list is due: the list %s",
+		async (_, answer) => {
+			cover();
+			for (const _ of ["first", "second", "third"]) {
+				const listed = await hotplug(answer);
+				expect(offer("D")).toBe(false);
+				await listed();
+				expect(offer("D")).toBeUndefined();
+				expect(await pressSoundly("D")).toBe(false);
+			}
+			expect(sent).toEqual([]);
+
+			await (await hotplug())();
+			expect([offer("B"), offer("D")]).toEqual([true, true]);
+			expect(await pressSoundly("D")).toBe(true);
+		},
+	);
+
+	test("is not checked when nobody knows what the stream runs", async () => {
+		cover();
+		pinLaunchedAudio(undefined);
+		const listed = await hotplug();
+		expect([offer("B"), offer("D")]).toEqual([undefined, undefined]);
+		await listed();
+		expect([offer("B"), offer("D")]).toEqual([undefined, undefined]);
+	});
+
+	test("does not take Switch from a test picture", () => {
+		cover();
+		const bars = { input_id: "bars", kind: "synthetic" } as const;
+		report = { switch_targets: [...targets(), bars] };
+		const offers = () => buildInitialStatus().status.layout_switch;
+		expect(offers()).toEqual({ video2: true, bars: true });
+		report = { ...report, active_input: "bars" };
+		expect(offers()).toEqual({ video2: true });
+	});
+});
 
 describe("B, back in the engine before the list has it", () => {
 	beforeEach(() => {
@@ -592,24 +731,48 @@ describe("B, back in the engine before the list has it", () => {
 		expect(nextStart()).toBe("B/A");
 	});
 
-	test("is not saved when the stream ends before the engine answers", async () => {
-		list();
-		beforeAnswer = () => {
-			updateStatus(false);
-			pinLaunchedAudio(undefined);
-		};
-		expect(await press("B")).toBe(false);
-		expect((await records()).slice(0, 2)).toEqual(["A/B", "A/B"]);
-	});
+	test.each([
+		["the stream ends", () => undefined, "nobody/nobody"],
+		["another stream starts", start, "A/B"],
+	])(
+		"is not saved when %s before the engine answers",
+		async (_, then, runs) => {
+			list();
+			beforeAnswer = () => {
+				updateStatus(false);
+				pinLaunchedAudio(undefined);
+				then();
+			};
+			expect(await press("B")).toBe(false);
+			expect(await records()).toEqual(["A/B", "A/B", runs]);
+		},
+	);
 });
 
-test("an unchosen camera gets the place of B also under a number that B had later", async () => {
-	plug({ ...HOME, B: "video5" });
+test.each(["C", "D"] as const)(
+	"an unchosen camera on the last number of B has its place, with %s on air",
+	async (covering) => {
+		plug({ ...HOME, B: "video5" });
+		list();
+		plug({ C: "video3", D: "video5" });
+		onAir = covering;
+		list();
+		expect(offer("D")).toBe(true);
+		expect(await pressSoundly("D")).toBe(true);
+		expect(await pressSoundly("D")).toBe(true);
+		expect(sent).toEqual(["video5"]);
+		expect(await records()).toEqual(["D/A", "D/A", "D/A"]);
+		expect(nextStart()).toBe("D/A");
+	},
+);
+
+test("a camera of the stream on the last number of B does not have its place", async () => {
+	plug({ C: "video2", D: "video4" });
+	onAir = "D";
 	list();
-	plug({ C: "video3", D: "video5" });
-	list();
-	expect(await pressSoundly("D")).toBe(true);
-	expect(await records()).toEqual(["D/A", "D/A", "D/A"]);
+	expect(await press("C")).toBe(true);
+	expect(layout).toBeUndefined();
+	expect(await records()).toEqual(["C/B", "C/B", "C/B"]);
 });
 
 test("a second camera saved for the next Start does not become both", async () => {

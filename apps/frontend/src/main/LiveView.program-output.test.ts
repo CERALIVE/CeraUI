@@ -755,8 +755,10 @@ it("restores legacy Match Camera after Switch without offering program editing",
 
 /** Sony, the main camera of a layout, is away. The backup covers for it alone. */
 function waitForSony(
-	layout_switch: Record<string, boolean> | null = { [backup.id]: true },
+	cameras: Record<string, boolean> | null = { [backup.id]: true },
+	listed = Object.keys(cameras ?? { [backup.id]: true }),
 ) {
+	const layout_switch = cameras && { a: true, ...cameras };
 	ingest("status", {
 		is_streaming: true,
 		stream_lifecycle: "streaming",
@@ -765,9 +767,7 @@ function waitForSony(
 		active_encode: {
 			...cover(),
 			switch_targets: [
-				...Object.keys(layout_switch ?? { [backup.id]: true }).map(
-					(input_id) => ({ kind: "capture" as const, input_id }),
-				),
+				...listed.map((input_id) => ({ kind: "capture" as const, input_id })),
 				{ kind: "synthetic", input_id: "a" },
 			],
 			capture: {
@@ -1395,9 +1395,14 @@ it.each([
 	},
 );
 
+const switchOn = (id: string) =>
+	document.querySelector<HTMLElement>(`[data-switch-input="${id}"]`);
+
 async function expectSwapHeld() {
 	const swap = expectHeld(swapButton());
 	expect(swap.textContent?.trim()).toBe(m["live.inputPicker.switch"]());
+	// The device cannot name Sony, so it gets no Switch for the time of the change either.
+	expect(switchOn(sony.id)).toBeNull();
 	await fireEvent.click(swap);
 	expect(switchInput).not.toHaveBeenCalled();
 }
@@ -1410,7 +1415,7 @@ it.each([
 	"holds the swap of a waiting layout during %s, and then the device %s",
 	async (change, then) => {
 		ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
-		waitForSony();
+		waitForSony(undefined, [backup.id, sony.id]);
 		render(LiveView);
 		const reply = Promise.withResolvers<unknown>();
 		setConfig.mockReturnValueOnce(reply.promise);
@@ -1462,16 +1467,14 @@ it.each([
 		ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
 		waitForSony({ [backup.id]: true, [id]: false });
 		render(LiveView);
-		const find = () =>
-			document.querySelector<HTMLElement>(`[data-switch-input="${id}"]`);
-		const held = expectHeld(find(), m["network.devices.checkingTitle"]());
+		const held = expectHeld(switchOn(id), m["network.devices.checkingTitle"]());
 		expect(held.textContent?.trim()).toBe(m["live.inputPicker.switch"]());
 		held.focus();
 		await fireEvent.click(held);
 		expect(switchInput).not.toHaveBeenCalled();
 
 		waitForSony({ [backup.id]: true, [id]: true });
-		expect(find()).toBe(held);
+		expect(switchOn(id)).toBe(held);
 		expect(document.activeElement).toBe(held);
 		expectNotHeld();
 		expect(held.hasAttribute("aria-disabled")).toBe(false);
@@ -1480,6 +1483,27 @@ it.each([
 		expect(switchInput.mock.calls).toEqual([[{ input_id: id }]]);
 	},
 );
+
+it("has no Switch for a camera that the device cannot name, until it can", () => {
+	ingest("sources", { hardware: "rk3588", sources: [sony, backup] });
+	const both = [backup.id, sony.id];
+	waitForSony({ [backup.id]: true, [sony.id]: false }, both);
+	render(LiveView);
+	const shown = () =>
+		[...document.querySelectorAll<HTMLElement>("[data-switch-input]")].map(
+			({ dataset }) => dataset.switchInput,
+		);
+	expect(shown()).toEqual([...both, "a"]);
+	screen.getByTestId("match-camera-reason");
+
+	waitForSony({ [backup.id]: true }, both);
+	expect(shown()).toEqual([backup.id, "a"]);
+	expectNotHeld();
+
+	waitForSony({ [backup.id]: true, [sony.id]: true }, both);
+	expect(shown()).toEqual([...both, "a"]);
+	expectNotHeld();
+});
 
 it("offers a swap that comes up during a change when the change is over", async () => {
 	const reply = await sendMatch();

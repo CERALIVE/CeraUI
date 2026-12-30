@@ -388,7 +388,7 @@ const layoutPicks = (source: string, secondary_input_id: string) => ({
 const coveringStatus = (waits: boolean, isKnown = true) => ({
 	is_streaming: true,
 	stream_lifecycle: 'streaming',
-	layout_switch: waits ? { video1: isKnown } : null,
+	layout_switch: waits ? { video1: isKnown, a: true } : null,
 	active_encode: {
 		active_input: 'video1',
 		resolution: '1920x1080',
