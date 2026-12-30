@@ -1,15 +1,24 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { captureStatusSchema } from "@ceraui/cerastream";
+import {
+	captureStatusSchema,
+	SCHEMA_VERSION,
+	statusEventSchema,
+} from "@ceraui/cerastream";
 import {
 	captureSourceSchema,
 	notificationsMessageSchema,
 } from "@ceraui/rpc/schemas";
 import { getConfig } from "../modules/config.ts";
 import {
+	clearCapabilitiesCache,
+	getCapabilities,
+} from "../modules/streaming/capabilities.ts";
+import {
 	CAPTURE_STANDBY_LONG_NOTICE_MS,
 	noteCaptureStatus,
 	setCaptureResilienceDepsForTest,
 } from "../modules/streaming/capture-resilience.ts";
+import { CerastreamBackend } from "../modules/streaming/cerastream-backend.ts";
 import {
 	notificationBroadcast,
 	notificationRemove,
@@ -534,4 +543,155 @@ test("the notice names the camera that carries the stream now", () => {
 		"HDMI Input",
 		"BRIO",
 	]);
+});
+
+test.each([
+	["composition_primary_absent", "capture-composition-suspended"],
+	["passthrough_source_absent", "capture-passthrough-suspended"],
+	["rate_adapted", "capture-rate-adapted"],
+])(
+	"while viewers see black, %s adds no notice of its own to the standby one",
+	(kind, name) => {
+		const h = harness();
+		const suspension = { kind, since_ms: 10_000, resume_attempts: 0 };
+		const black = fixture({
+			state: "standby",
+			live_inputs: [],
+			degraded_inputs: [{ input_id: "camera-a" }, { input_id: "camera-b" }],
+			suspension,
+		});
+		noteCaptureStatus(black, true);
+		expect(h.shown.map((n) => n.name)).toEqual(["capture-standby"]);
+		noteCaptureStatus(
+			fixture({
+				state: "degraded",
+				live_inputs: ["camera-b"],
+				degraded_inputs: [{ input_id: "camera-a" }],
+				active_source: active("camera-b"),
+				suspension,
+			}),
+			true,
+		);
+		expect(h.removed).toEqual(["capture-standby"]);
+		expect(h.shown.slice(1).map((n) => n.name)).toEqual([
+			"capture-input-lost:camera-a",
+			name,
+		]);
+		noteCaptureStatus(black, true);
+		expect(h.removed.slice(1)).toEqual(["capture-input-lost:camera-a", name]);
+		expect(h.shown.slice(3).map((n) => n.name)).toEqual(["capture-standby"]);
+	},
+);
+
+test("after a passthrough loss, a backup is announced only while another camera is on air", async () => {
+	await getCapabilities({
+		fetchEngineCapabilities: async () => ({
+			caps: {
+				platform: {
+					supports_h265: true,
+					hardware_accelerated: true,
+					max_resolution: "1080p",
+				},
+				encoder: {
+					codecs: ["h264"],
+					bitrate_range: { min: 500, max: 8000, unit: "kbps" },
+				},
+				sources: [],
+				features: ["capture-standby"],
+			},
+			schemaVersion: SCHEMA_VERSION,
+		}),
+		fetchEngineDevices: async () => ({ devices: [] }),
+	});
+	const standing = new Set<string>();
+	let change = Promise.withResolvers<void>();
+	setCaptureResilienceDepsForTest({
+		sources: () => sources,
+		networkInput: () => false,
+		selectedInputs: () => ["camera-a"],
+		now: () => 10_000,
+		setTimer: () => 1,
+		clearTimer: () => undefined,
+		notify: (name) => {
+			standing.add(name);
+			change.resolve();
+		},
+		removeNotification: (name) => {
+			standing.delete(name);
+			change.resolve();
+		},
+		emitEvent: () => undefined,
+	});
+	const backend = new CerastreamBackend({
+		bridge: {
+			notify: () => {},
+			notificationExists: () => false,
+			removeNotification: () => {},
+			broadcastStatus: () => {},
+			broadcastBuffering: () => {},
+		},
+		onEngineStatus: () => {},
+	});
+	let seq = 0;
+	// No `active_source`: the engine leaves it out when the stream has no set size.
+	const frame = async (
+		active_input: string,
+		capture: Record<string, unknown>,
+	) => {
+		change = Promise.withResolvers<void>();
+		seq += 1;
+		backend.handleEvent(
+			statusEventSchema.parse({
+				type: "status",
+				seq,
+				state: "streaming",
+				streaming: true,
+				active_encode: {
+					codec: "h264",
+					resolution: "1920x1080",
+					framerate: 30,
+					active_input,
+					capture: fixture({
+						suspension: {
+							kind: "passthrough_source_absent",
+							since_ms: 10_000,
+							resume_attempts: 0,
+						},
+						...capture,
+					}),
+				},
+			}),
+		);
+		await change.promise;
+		return [...standing];
+	};
+	try {
+		// The only camera is unplugged.
+		expect(
+			await frame("standby", {
+				state: "standby",
+				live_inputs: [],
+				degraded_inputs: [{ input_id: "camera-a" }],
+			}),
+		).toEqual(["capture-standby"]);
+		// It is back, encoded until passthrough resumes.
+		expect(await frame("camera-a", { live_inputs: ["camera-a"] })).toEqual([]);
+		// Unplugged again, now with a backup.
+		expect(
+			await frame("camera-b", {
+				state: "degraded",
+				live_inputs: ["camera-b"],
+				degraded_inputs: [{ input_id: "camera-a" }],
+			}),
+		).toEqual(["capture-input-lost:camera-a", "capture-passthrough-suspended"]);
+		// Back on air. An empty HDMI input keeps the state degraded for the whole stream.
+		expect(
+			await frame("camera-a", {
+				state: "degraded",
+				degraded_inputs: [{ input_id: "camera-c", cause: "no_signal" }],
+			}),
+		).toEqual([]);
+	} finally {
+		clearCapabilitiesCache();
+	}
 });

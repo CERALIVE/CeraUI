@@ -117,6 +117,8 @@ const STANDBY = encodeState(
 		],
 		failover_rate_policy: "retime",
 		standby_since_ms: 1,
+		// The engine keeps reporting what waits for the camera while viewers see black.
+		suspension: { kind: "rate_adapted", since_ms: 1, resume_attempts: 0 },
 	},
 	[],
 );

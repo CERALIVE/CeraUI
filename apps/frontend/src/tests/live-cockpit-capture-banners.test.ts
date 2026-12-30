@@ -341,6 +341,73 @@ describe("LiveCockpit — suspension bands", () => {
 		);
 	});
 
+	it("shows the standby band alone while a layout, passthrough or rate waits on black", async () => {
+		for (const kind of [
+			"composition_primary_absent",
+			"passthrough_source_absent",
+			"rate_adapted",
+		]) {
+			const { queryByTestId, unmount } = render(
+				LiveCockpit,
+				baseProps({
+					...twoCameras,
+					activeEncode: activeEncode(
+						"standby",
+						captureBlock({
+							state: "standby",
+							live_inputs: [],
+							degraded_inputs: [{ input_id: "cam0" }],
+							suspension: { kind, since_ms: 1, resume_attempts: 0 },
+						}),
+						[],
+					),
+				}),
+			);
+			await tick();
+			expect(
+				CAPTURE_BANNERS.filter((banner) => queryByTestId(banner) !== null),
+			).toEqual(["capture-standby-banner"]);
+			unmount();
+		}
+	});
+
+	it("names no backup once the picked camera is on air again, before passthrough resumes", async () => {
+		// It can be back under another number, and an empty HDMI input keeps the state degraded.
+		for (const source of ["cam0", "cam0-before-replug"]) {
+			for (const state of ["normal", "degraded"]) {
+				const { queryByTestId, unmount } = render(
+					LiveCockpit,
+					baseProps({
+						config: { source },
+						sources: {
+							hardware: [],
+							sources: [
+								{ ...capture("cam0"), previousIds: ["cam0-before-replug"] },
+								capture("cam1"),
+							],
+						},
+						activeEncode: activeEncode(
+							"cam0",
+							captureBlock({
+								state,
+								suspension: {
+									kind: "passthrough_source_absent",
+									since_ms: 1,
+									resume_attempts: 0,
+								},
+							}),
+						),
+					}),
+				);
+				await tick();
+				for (const banner of CAPTURE_BANNERS) {
+					expect(queryByTestId(banner)).toBeNull();
+				}
+				unmount();
+			}
+		}
+	});
+
 	it("names the backup camera's mode on the rate-adapted band", async () => {
 		const { getByTestId } = render(
 			LiveCockpit,
@@ -453,44 +520,47 @@ describe("LiveCockpit — suspension bands", () => {
 
 describe("LiveCockpit — operator copy never leaks engine tokens", () => {
 	it("shows no wire enum token or input id on any capture band", async () => {
-		const { getByTestId } = render(
-			LiveCockpit,
-			baseProps({
-				...twoCameras,
-				activeEncode: activeEncode(
-					"standby",
-					captureBlock({
-						state: "standby",
-						suspension: {
-							kind: "rate_adapted",
-							since_ms: 1,
-							resume_attempts: 0,
-						},
-						active_source: {
-							input_id: "/dev/video7",
-							width: 1920,
-							height: 1080,
-							framerate: 30,
-							retimed: true,
-							rescaled: false,
-						},
-					}),
-					[],
-				),
-			}),
-		);
-		await tick();
-		const text = [
-			getByTestId("capture-standby-banner").textContent,
-			getByTestId("rate-adapted-banner").textContent,
-		].join(" ");
-		for (const token of [
-			"rate_adapted",
-			"standby_since",
-			"/dev/video7",
-			"retime",
-		]) {
-			expect(text).not.toContain(token);
+		for (const [activeInput, state, banner] of [
+			["standby", "standby", "capture-standby-banner"],
+			["/dev/video7", "degraded", "rate-adapted-banner"],
+		] as const) {
+			const { getByTestId, unmount } = render(
+				LiveCockpit,
+				baseProps({
+					...twoCameras,
+					activeEncode: activeEncode(
+						activeInput,
+						captureBlock({
+							state,
+							suspension: {
+								kind: "rate_adapted",
+								since_ms: 1,
+								resume_attempts: 0,
+							},
+							active_source: {
+								input_id: "/dev/video7",
+								width: 1920,
+								height: 1080,
+								framerate: 30,
+								retimed: true,
+								rescaled: false,
+							},
+						}),
+						[],
+					),
+				}),
+			);
+			await tick();
+			const text = getByTestId(banner).textContent;
+			for (const token of [
+				"rate_adapted",
+				"standby_since",
+				"/dev/video7",
+				"retime",
+			]) {
+				expect(text).not.toContain(token);
+			}
+			unmount();
 		}
 	});
 });

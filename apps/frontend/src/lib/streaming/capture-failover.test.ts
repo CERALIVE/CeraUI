@@ -165,19 +165,21 @@ describe("deriveCaptureBands — which mid-stream bands the capture block earns"
 		).toEqual([]);
 	});
 
-	it("lists standby FIRST when a suspension is also reported", () => {
-		const bands = deriveCaptureBands(
-			capture({
-				state: "standby",
-				suspension: {
-					kind: "composition_primary_absent",
-					since_ms: 1,
-					resume_attempts: 0,
-				},
-			}),
-		);
-		expect(bands[0]).toEqual({ kind: "standby" });
-		expect(bands).toHaveLength(2);
+	it("shows standby ALONE when a suspension is also reported: viewers see black, no other camera", () => {
+		for (const kind of [
+			"composition_primary_absent",
+			"passthrough_source_absent",
+			"rate_adapted",
+		]) {
+			expect(
+				deriveCaptureBands(
+					capture({
+						state: "standby",
+						suspension: { kind, since_ms: 1, resume_attempts: 0 },
+					}),
+				),
+			).toEqual([{ kind: "standby" }]);
+		}
 	});
 });
 
