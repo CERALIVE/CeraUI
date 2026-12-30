@@ -12,6 +12,8 @@ export type BoardPort = {
 	readonly place: 'socket' | 'built-in';
 	/** First path supplies the stable display name, regardless of the active companion. */
 	readonly paths: readonly [PortPath, ...PortPath[]];
+	/** A device can use an unverified path. Never infer vacancy from these paths. */
+	readonly partial?: true;
 	readonly nameKey?: string;
 };
 

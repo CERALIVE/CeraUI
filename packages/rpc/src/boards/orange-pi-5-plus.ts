@@ -1,6 +1,6 @@
 import type { BoardProfile } from './index';
 
-// Facing the sockets, components up. No low/full-speed OHCI paths were confirmed.
+// Facing the sockets, components up. Each OHCI controller has one 12 Mb/s root.
 export default {
 	compatible: 'ceralive-orangepi5-plus',
 	title: 'Orange Pi 5 Plus',
@@ -9,13 +9,19 @@ export default {
 			id: 'usb2-upper',
 			place: 'socket',
 			nameKey: 'network.devices.port.usb2Upper',
-			paths: [{ controller: 'fc880000.usb', rootSide: 'usb2', port: '1' }],
+			paths: [
+				{ controller: 'fc880000.usb', rootSide: 'usb2', port: '1' },
+				{ controller: 'fc8c0000.usb', port: '1' },
+			],
 		},
 		{
 			id: 'usb2-lower',
 			place: 'socket',
 			nameKey: 'network.devices.port.usb2Lower',
-			paths: [{ controller: 'fc800000.usb', rootSide: 'usb2', port: '1' }],
+			paths: [
+				{ controller: 'fc800000.usb', rootSide: 'usb2', port: '1' },
+				{ controller: 'fc840000.usb', port: '1' },
+			],
 		},
 		{
 			id: 'blue-upper',

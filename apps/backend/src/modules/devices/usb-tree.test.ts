@@ -2335,6 +2335,9 @@ it("names the ROCK 5B+ reader positions but not the unverified slot or OHCI host
 		(root) => rauc(root, "ceralive-rock-5b-plus"),
 	);
 	expect(tree.board).toBe("ROCK 5B+");
+	expect(pageFor(tree).groups.map((group) => group.nameKey)).not.toContain(
+		"network.devices.port.blueUpper",
+	);
 	for (const [name, position] of Object.entries({
 		"1-1": "blueLower",
 		"2-1.1": "otherLower",
@@ -2374,6 +2377,102 @@ describe("Orange Pi 5 Plus plug captures, December 30, 2026", () => {
 	];
 	const detect = (root: string) => rauc(root, compatible);
 
+	it("names the Sony FX30 on the Orange USB-C SuperSpeed root", async () => {
+		const controller = "fc000000.usb";
+		const xhciIndex = "9";
+		const tree = await withTree(
+			[
+				{ ...rootHub("usb7", controller, "480"), xhciIndex },
+				{ ...rootHub("usb8", controller, "5000"), xhciIndex },
+				{
+					name: "8-1",
+					controller,
+					xhciIndex,
+					speed: "5000",
+					vendor: "054c",
+					productId: "0e0e",
+					planted: { devnum: "2" },
+				},
+			],
+			"detect",
+			detect,
+		);
+		expect(nodeNamed(tree, "8-1")).toMatchObject({
+			socketKey: "usb-c-data",
+			rootSpeedClass: "usb3",
+			speedMbps: 5000,
+			port: { scope: "socket", nameKey: "network.devices.port.usbCData" },
+		});
+	});
+
+	it("never calls a partial socket empty when only its USB 2 path is verified", async () => {
+		const controller = "fc000000.usb";
+		const partial: BoardProfile = {
+			compatible: "test-partial",
+			title: "Partial USB-C",
+			ports: [
+				{
+					id: "usb-c-data",
+					place: "socket",
+					partial: true,
+					nameKey: "network.devices.port.usbCData",
+					paths: [{ controller, rootSide: "usb2", port: "1" }],
+				},
+			],
+		};
+		const roots = [
+			rootHub("usb7", controller, "480"),
+			rootHub("usb8", controller, "5000"),
+		];
+		for (const extra of [[], [{ name: "8-1", controller, speed: "5000" }]]) {
+			const tree = await withTree([...roots, ...extra], partial);
+			expect(pageFor(tree).groups.map((g) => g.nameKey)).not.toContain(
+				"network.devices.port.usbCData",
+			);
+			if (extra.length) {
+				expect(nodeNamed(tree, "8-1").port).toMatchObject({
+					scope: "generic",
+					nameKey: null,
+				});
+			}
+		}
+		const occupied = await withTree(
+			[...roots, { name: "7-1", controller, speed: "12" }],
+			partial,
+		);
+		expect(nodeNamed(occupied, "7-1").port.nameKey).toBe(
+			"network.devices.port.usbCData",
+		);
+	});
+
+	it("maps both full-speed OHCI arrivals to their USB 2 sockets, not separate ports", async () => {
+		const devices: FixtureDevice[] = [];
+		for (const [bus, controller] of [
+			["4", "fc8c0000.usb"],
+			["3", "fc840000.usb"],
+		] as const) {
+			devices.push(
+				shapedRoot(`usb${bus}`, controller, "12", { busDriver: "ehci" }),
+				{ name: `${bus}-1`, controller, busDriver: "ehci", speed: "12" },
+			);
+		}
+		const tree = await withTree(devices, "detect", detect);
+		for (const [name, id] of [
+			["4-1", "usb2-upper"],
+			["3-1", "usb2-lower"],
+		] as const) {
+			expect(nodeNamed(tree, name)).toMatchObject({
+				socketKey: id,
+				rootSpeedClass: "full",
+			});
+			expect(
+				flatten(tree.roots)
+					.filter((n) => n.socketKey === id)
+					.map((n) => n.presence),
+			).toEqual(["present"]);
+		}
+	});
+
 	it("keeps both hub halves and MediaTek wireless off the external port count", async () => {
 		const tree = await withTree(idle, "detect", detect);
 		expect(pageFor(tree)).toMatchObject({
@@ -2389,26 +2488,29 @@ describe("Orange Pi 5 Plus plug captures, December 30, 2026", () => {
 	});
 
 	// Each row replays a separate visit, not five devices connected at once.
-	for (const [name, controller, speed, devnum, seqnum, position] of [
-		["3-1", "fc880000.usb", "480", 2, 4599, "usb2Upper"],
-		["6-1", "fc800000.usb", "480", 2, 4630, "usb2Lower"],
-		["2-1.3", "fc400000.usb", "5000", 3, 4661, "blueLower"],
-		["2-1.4", "fc400000.usb", "5000", 4, 4692, "blueUpper"],
-		["7-1", "fc000000.usb", "480", 2, 4743, "usbCData"],
+	for (const [name, controller, speed, devnum, seqnum, product, position] of [
+		["3-1", "fc880000.usb", "480", 2, 4599, "05e3:0764", "usb2Upper"],
+		["6-1", "fc800000.usb", "480", 2, 4630, "05e3:0764", "usb2Lower"],
+		["2-1.3", "fc400000.usb", "5000", 3, 4661, "05e3:0764", "blueLower"],
+		["2-1.4", "fc400000.usb", "5000", 4, 4692, "05e3:0764", "blueUpper"],
+		["7-1", "fc000000.usb", "480", 2, 4743, "2ca3:0020", "usbCData"],
+		["1-1.3", "fc400000.usb", "480", 5, 4675, "046d:c54d", "blueLower"],
+		["1-1.4", "fc400000.usb", "480", 6, 4730, "046d:c54d", "blueUpper"],
+		["7-1", "fc000000.usb", "12", 2, 4802, "1050:0407", "usbCData"],
 	] as const) {
-		it(`names ${controller} ${name} in the tree and history`, async () => {
-			const camera = controller === "fc000000.usb";
+		it(`names ${controller} ${name} at ${speed} Mb/s in the tree and history`, async () => {
+			const usbC = controller === "fc000000.usb";
 			const device: FixtureDevice = {
 				name,
 				controller,
 				speed,
-				...(camera
+				...(usbC
 					? { xhciIndex: "9" }
 					: controller === onboard.controller
 						? onboard
 						: { busDriver: "ehci" }),
-				vendor: camera ? "2ca3" : "05e3",
-				productId: camera ? "0020" : "0764",
+				vendor: product.slice(0, 4),
+				productId: product.slice(5),
 				planted: { devnum: String(devnum) },
 			};
 			const devices = [...idle, device];
@@ -2417,8 +2519,8 @@ describe("Orange Pi 5 Plus plug captures, December 30, 2026", () => {
 					shapedRoot(
 						`usb${busOf(name)}`,
 						controller,
-						speed,
-						camera
+						"480",
+						usbC
 							? { busDriver: "xhci", xhciIndex: "9" }
 							: { busDriver: "ehci" },
 					),
@@ -2438,7 +2540,7 @@ describe("Orange Pi 5 Plus plug captures, December 30, 2026", () => {
 				devpath: physicalDir("/", device).slice("/sys".length),
 				devnum,
 				seqnum,
-				product: `${device.vendor}:${device.productId}`,
+				product,
 			});
 			history.reconcile(tree, history.sequence);
 			expect(history.snapshot().rows).toMatchObject([

@@ -10,6 +10,7 @@ export default {
 			id: 'blue-upper',
 			place: 'socket',
 			nameKey: 'network.devices.port.blueUpper',
+			partial: true,
 			paths: [
 				{ controller: 'fc880000.usb', rootSide: 'usb2', port: '1' },
 				{ controller: 'fcd00000.usb', rootSide: 'usb3', port: '1' },
