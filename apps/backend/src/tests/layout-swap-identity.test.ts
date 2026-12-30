@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { ActiveEncode } from "@ceraui/cerastream";
 import { call } from "@orpc/server";
-import { getConfig, getConfigFilePath } from "../modules/config.ts";
+import { getConfig, getConfigFilePath, saveConfig } from "../modules/config.ts";
 import {
 	clearArmedStreamMarker,
 	pinLaunchedAudio,
@@ -153,6 +153,7 @@ beforeEach(async () => {
 			secondary_stable_id: "usb:B",
 		},
 	});
+	saveConfig();
 	start();
 	layout = "A/B";
 	onAir = "C";
@@ -282,9 +283,9 @@ describe("a switch while C covers saves the pair that the engine has", () => {
 			if (pressAgain && !isDropped) await press(camera);
 			if (!isDropped) expect(layout).toBe(engine);
 
-			// The list that never missed B is right about it all the time.
-			const isKnown = listed !== "never" || before[camera] === number;
-			const expected = isKnown && !isDropped ? AFTER[camera] : "A/B";
+			const isSaved =
+				before[camera] === number || (listed !== "never" && !isDropped);
+			const expected = isSaved ? AFTER[camera] : "A/B";
 			expect(await records()).toEqual([expected, expected, expected]);
 			expect(nextStart(camera === "D" ? { D: "video5" } : {})).toBe(expected);
 		});
