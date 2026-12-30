@@ -99,6 +99,7 @@ import {
 	type CaptureDegradedSnapshot,
 	getSelectedCaptureDegraded,
 } from "./capture-degraded.ts";
+import { compositionResidueShouldClear } from "./composition.ts";
 import { captureWritePending } from "./config-change-staging.ts";
 import { fromEngineDevice } from "./devices.ts";
 import { cameraClosings, releasesV4l2Node } from "./held-devices.ts";
@@ -1264,7 +1265,7 @@ let engineViewSelectionToken = 0;
  * number, as at a Start.
  *
  * "keep": the camera is not known to have the second place. "refuse": it has, and nothing
- * can take it.
+ * can take it. On an engine without layouts that is no reason, and the saved one goes.
  */
 export function layoutWithMain(
 	{
@@ -1277,7 +1278,7 @@ export function layoutWithMain(
 		stableId,
 	}: { readonly id: string; readonly stableId: string | undefined },
 	sources: readonly StreamSource[],
-): SavedComposition | "keep" | "refuse" {
+): SavedComposition | "keep" | "refuse" | undefined {
 	const originOf = (number: string | undefined) =>
 		sources.find((row) => row.id === number)?.origin ?? "capture";
 	if (composition === undefined || originOf(id) !== "capture") return "keep";
@@ -1295,7 +1296,9 @@ export function layoutWithMain(
 		originOf(source) !== "capture" ||
 		(main === undefined && source === id)
 	)
-		return "refuse";
+		return compositionResidueShouldClear(getLastCapabilities())
+			? undefined
+			: "refuse";
 	return {
 		...composition,
 		secondary_input_id: source,
@@ -1338,7 +1341,7 @@ export function noteSourceSelectionWrite(
 			: getSourcesMessage().sources,
 	);
 	if (layout === "refuse") return false;
-	if (typeof layout === "object") config.composition = layout;
+	if (layout !== "keep") config.composition = layout;
 	config.source = sourceId;
 	config.source_stable_id = stableId;
 	return true;

@@ -142,7 +142,14 @@ and the restoration marker carry it with no field of their own.
 - **The pair stays** when the second camera is picked and no camera can take its place: the main
   source is a test pattern or a network source, none is chosen, or the main camera was saved by a
   number alone that the picked one has now. A pick is refused as `composition_same_camera`, and
-  Switch changes only what is on air. The layout is not turned off by itself.
+  Switch changes only what is on air and answers with `source_saved: false`. The layout is not
+  turned off by itself, except on an engine without layouts, which cannot run it.
+- **A save with a camera and a layout is judged once,** as the pair it leaves, before anything is
+  written or sent. A refusal changes nothing. One camera named for both places is refused, as the
+  engine does. The second camera picked together with another opacity or position is saved for the
+  next Start. Applied to the stream it is refused, because the engine changes the places only for a
+  pick alone. If the saved cameras have changed by the time the engine answers, nothing is saved and
+  the answer is `composition_stale`.
 - **The limit.** The second camera is picked under a new number, and its identity is not known at
   that moment, because none was saved with it or no list has named it yet. Both places are then the
   same camera, and the next Start is refused until another camera is picked for one of them.
