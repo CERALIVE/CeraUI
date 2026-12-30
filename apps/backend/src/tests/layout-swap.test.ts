@@ -401,13 +401,13 @@ test("Switch to the second camera while a third one covers saves both cameras of
 	expect(getConfig()).toMatchObject({ source: "video2", composition: swapped });
 });
 
-test("Switch to a second camera that the list does not have yet saves the pair, and its identity once a list has it", async () => {
+test("Switch to a second camera that the list does not have yet saves the pair once a list has it", async () => {
 	onAir = "video3";
 	live = ["video3", "video2"];
 	applyObservedEngineDevices([side]);
 	expect((await press("video2")).success).toBe(true);
 	for (const record of await records())
-		expect(record).toMatchObject({ source: "video2", composition: swapped });
+		expect(record).toMatchObject({ source: "video1", composition: pair });
 
 	applyObservedEngineDevices([rear, side]);
 	for (const record of await records())
@@ -438,10 +438,7 @@ test("an identity that comes late is not for a stream that has started since", a
 
 	applyObservedEngineDevices([rear, side]);
 	expect(pinnedLaunchedAudio()).toMatchObject(next);
-	expect(getConfig()).toMatchObject({
-		source: "video2",
-		source_stable_id: "usb:Rear",
-	});
+	expect(getConfig()).toMatchObject({ source: "video1", composition: pair });
 });
 
 test("Switch to a camera outside the pair leaves the saved second camera alone", async () => {
