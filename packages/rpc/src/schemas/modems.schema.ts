@@ -68,6 +68,8 @@ export const modemConfigSchema = z.object({
 	// then silently discard. ABSENT = a backend that predates the field: the
 	// switch stays offered, exactly as before.
 	autoconfig_supported: z.boolean().optional(),
+	// Reported only for a confirmed cross-SIM copy, never a setting or save receipt.
+	apn_copied: z.literal(true).optional(),
 });
 export type ModemConfig = z.infer<typeof modemConfigSchema>;
 
@@ -1943,6 +1945,26 @@ export type Modem = z.infer<typeof modemSchema>;
 // Modem list schema
 export const modemListSchema = z.record(z.string(), modemSchema);
 export type ModemList = z.infer<typeof modemListSchema>;
+
+export const modemApnHelpInputSchema = z.strictObject({
+	device: z.int().nonnegative(),
+});
+export type ModemApnHelpInput = z.infer<typeof modemApnHelpInputSchema>;
+
+// These display bounds apply only to published examples, not saved credentials.
+const providerLoginSchema = z.string().regex(/^[^\p{Cc}\p{Zl}\p{Zp}]{1,128}$/u);
+
+export const modemApnHelpOutputSchema = z.discriminatedUnion('kind', [
+	z.strictObject({
+		kind: z.literal('example'),
+		apn: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+		providerUsername: providerLoginSchema.optional(),
+		providerPassword: providerLoginSchema.optional(),
+		plan: z.enum(['prepaid', 'postpaid', 'both', 'unspecified']),
+	}),
+	z.strictObject({ kind: z.literal('unavailable') }),
+]);
+export type ModemApnHelpOutput = z.infer<typeof modemApnHelpOutputSchema>;
 
 // Modem config input schema.
 //

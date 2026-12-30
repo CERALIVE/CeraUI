@@ -4,9 +4,13 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 
+test -s ./scripts/carrier-catalog/verify.test.ts
+bun test ./scripts/carrier-catalog/verify.test.ts
+bun scripts/carrier-catalog/verify.ts
 bash scripts/build/build-provenance.test.sh
 bash scripts/build/shared-build-functions.test.sh
 bash scripts/build/frontend-cache-notifications.test.sh
+bash scripts/build/carrier-package.test.sh
 bash scripts/build/build-identity.test.sh
 bun test scripts/ci/notification-bundle.test.ts
 bun scripts/tsc.mjs --project scripts/ci/tsconfig.json --noEmit

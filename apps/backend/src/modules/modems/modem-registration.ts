@@ -358,14 +358,15 @@ export interface ReadyModemSim {
 /** A SIM object alone does not prove its ICCID is readable (e.g. PIN locked). */
 export async function readReadyModemSim(
 	id: ModemId,
+	diagnostics?: "private",
 ): Promise<ReadyModemSim | "unreadable" | undefined> {
-	const modemInfo = await mmGetModem(id);
+	const modemInfo = await mmGetModem(id, diagnostics);
 	if (modemInfo === undefined) return undefined;
 	const simId = modemInfo["modem.generic.sim"]?.match(
 		/^\/org\/freedesktop\/ModemManager1\/SIM\/(\d+)$/,
 	)?.[1];
 	if (simId === undefined) return "unreadable";
-	const simInfo = await mmGetSim(Number(simId));
+	const simInfo = await mmGetSim(Number(simId), diagnostics);
 	if (simInfo === undefined) return undefined;
 	if (!simInfo["sim.properties.iccid"]?.trim()) return "unreadable";
 	return { modemInfo, simInfo };

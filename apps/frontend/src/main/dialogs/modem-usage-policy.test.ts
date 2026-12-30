@@ -5,7 +5,11 @@ import {
 	diffUsagePolicyWireFields,
 	formatThresholdGb,
 	isThresholdInvalid,
+	knownAfterAnswer,
+	knownAfterSend,
+	knownFromForm,
 	readUsagePolicyForm,
+	storedBounds,
 	toUsagePolicyWireFields,
 } from "./modem-usage-policy";
 
@@ -164,6 +168,15 @@ describe("diffUsagePolicyWireFields — the three states, kept apart", () => {
 		expect(change).not.toHaveProperty("data_usage_cycle_day");
 	});
 
+	it("a bound nobody can vouch for is stated again, even when it looks the same", () => {
+		expect(
+			diffUsagePolicyWireFields(
+				{ cycleDay: "17", thresholdGb: undefined },
+				seeded,
+			),
+		).toEqual({ data_usage_threshold_bytes: 10 * GB });
+	});
+
 	it("a save that changed neither bound mentions neither", () => {
 		expect(diffUsagePolicyWireFields(seeded, { ...seeded })).toEqual({});
 	});
@@ -191,6 +204,56 @@ describe("diffUsagePolicyWireFields — the three states, kept apart", () => {
 			diffUsagePolicyWireFields(seeded, { ...seeded, thresholdGb: "-1" }),
 		).toBeUndefined();
 	});
+});
+
+describe("what one form knows after several saves", () => {
+	const SENT = ["20", "30", "40"];
+	const OUTCOMES = ["stored", "refused", "unanswered"] as const;
+	const ORDERS = [
+		[0, 1, 2],
+		[0, 2, 1],
+		[1, 0, 2],
+		[1, 2, 0],
+		[2, 0, 1],
+		[2, 1, 0],
+	];
+	const combinations = OUTCOMES.flatMap((first) =>
+		OUTCOMES.flatMap((second) =>
+			OUTCOMES.map((third) => [first, second, third] as const),
+		),
+	);
+
+	// The newest stored save decides, unless a later one may still have landed.
+	it.each(combinations)(
+		"%s, %s, %s: the order of the answers does not matter",
+		(...outcomes) => {
+			const newestStored = outcomes.lastIndexOf("stored");
+			const expected = outcomes.slice(newestStored + 1).includes("unanswered")
+				? undefined
+				: (SENT[newestStored] ?? "10");
+
+			for (const order of ORDERS) {
+				let form = { cycleDay: "17", thresholdGb: "40" };
+				let known = knownFromForm({ ...form, thresholdGb: "10" }, 1);
+				for (const [index, thresholdGb] of SENT.entries()) {
+					const change = { data_usage_threshold_bytes: +thresholdGb * GB };
+					known = knownAfterSend(known, change, index + 1);
+				}
+				for (const index of order) {
+					if (outcomes[index] === "unanswered") continue;
+					const sent = { ...form, thresholdGb: SENT[index] ?? "" };
+					const stored = outcomes[index] === "stored" ? sent : undefined;
+					const answer = { save: index + 1, sent, stored };
+					({ known, form } = knownAfterAnswer(known, form, answer));
+				}
+				expect(storedBounds(known)).toEqual({
+					cycleDay: "17",
+					thresholdGb: expected,
+				});
+				expect(form).toEqual({ cycleDay: "17", thresholdGb: "40" });
+			}
+		},
+	);
 });
 
 describe("CYCLE_DAY_OPTIONS", () => {

@@ -29,6 +29,7 @@ import {
 import { setup } from "../setup.ts";
 import {
 	describeCliError,
+	describePrivateCliError,
 	logParseError,
 	type ParseResult,
 	parseFail,
@@ -228,7 +229,7 @@ export function validateModeSpec(value: string): string {
 	return value;
 }
 
-export function mmcliParseSep(input: string) {
+export function mmcliParseSep(input: string, diagnostics?: "private") {
 	const output: Record<string, string | Array<string>> = {};
 	for (const line of input.split("\n")) {
 		if (!line) {
@@ -236,14 +237,14 @@ export function mmcliParseSep(input: string) {
 		}
 
 		const kv = line.split(/:(.*)/); // splits on the first ':' only
-		if (kv.length !== 3) {
-			logger.warn(`mmcliParseSep: error parsing line ${line}`);
-			continue;
-		}
 		let key = kv[0]?.trim();
 		const rawValue = kv[1]?.trim();
-		if (key === undefined || rawValue === undefined) {
-			logger.warn(`mmcliParseSep: error parsing line ${line}`);
+		if (kv.length !== 3 || key === undefined || rawValue === undefined) {
+			logger.warn(
+				diagnostics === "private"
+					? "mmcliParseSep: malformed line"
+					: `mmcliParseSep: error parsing line ${line}`,
+			);
 			continue;
 		}
 		// Unescaped AFTER the key/value split, never before: a decoded byte
@@ -267,7 +268,11 @@ export function mmcliParseSep(input: string) {
 			if (Array.isArray(target)) {
 				target.push(value);
 			} else {
-				logger.warn(`mmcliParseSep: mixed array and non-array for key ${key}`);
+				logger.warn(
+					diagnostics === "private"
+						? "mmcliParseSep: mixed array and non-array"
+						: `mmcliParseSep: mixed array and non-array for key ${key}`,
+				);
 			}
 		} else {
 			output[key] = value;
@@ -671,60 +676,37 @@ export async function mmList() {
 	return undefined;
 }
 
-export async function mmGetModem(id: ModemId) {
+async function readMmInfo<T>(
+	selector: "-m" | "-i",
+	id: number,
+	parse: (record: MmcliRecord) => ParseResult<T>,
+	diagnostics?: "private",
+) {
+	const args = ["-K", selector, String(id)];
+	const privateRead = diagnostics === "private";
 	try {
-		// Check for mock mode
-		if (shouldMockModems()) {
-			const mockOutput = handleMmcliCommand(["-K", "-m", String(id)]);
-			if (mockOutput) {
-				const mocked = parseModemInfo(mmcliParseSep(mockOutput));
-				if (!mocked.ok) {
-					logParseError(mocked);
-					return;
-				}
-				return mocked.value;
-			}
-		}
-
-		const stdout = await run(mmcliBinary, ["-K", "-m", String(id)]);
-		const parsed = parseModemInfo(mmcliParseSep(stdout));
-		if (!parsed.ok) {
-			logParseError(parsed);
-			return;
-		}
-		return parsed.value;
+		const mockOutput = shouldMockModems() && handleMmcliCommand(args);
+		const stdout =
+			mockOutput ||
+			(await run(mmcliBinary, args, { omitArgsFromLog: privateRead }));
+		const parsed = parse(mmcliParseSep(stdout, diagnostics));
+		if (parsed.ok) return parsed.value;
+		if (privateRead) logger.warn(`CLI output drift in ${parsed.parser}`);
+		else logParseError(parsed);
 	} catch (err) {
-		logger.error(`mmGetModem err: ${describeCliError(err)}`);
+		const operation = selector === "-m" ? "mmGetModem" : "mmGetSim";
+		const describe = privateRead ? describePrivateCliError : describeCliError;
+		logger.error(`${operation} err: ${describe(err)}`);
 	}
 	return undefined;
 }
 
-export async function mmGetSim(id: number) {
-	try {
-		// Check for mock mode
-		if (shouldMockModems()) {
-			const mockOutput = handleMmcliCommand(["-K", "-i", String(id)]);
-			if (mockOutput) {
-				const mocked = parseSimInfo(mmcliParseSep(mockOutput));
-				if (!mocked.ok) {
-					logParseError(mocked);
-					return;
-				}
-				return mocked.value;
-			}
-		}
+export function mmGetModem(id: ModemId, diagnostics?: "private") {
+	return readMmInfo("-m", id, parseModemInfo, diagnostics);
+}
 
-		const stdout = await run(mmcliBinary, ["-K", "-i", String(id)]);
-		const parsed = parseSimInfo(mmcliParseSep(stdout));
-		if (!parsed.ok) {
-			logParseError(parsed);
-			return;
-		}
-		return parsed.value;
-	} catch (err) {
-		logger.error(`mmGetSim err: ${describeCliError(err)}`);
-	}
-	return undefined;
+export function mmGetSim(id: number, diagnostics?: "private") {
+	return readMmInfo("-i", id, parseSimInfo, diagnostics);
 }
 
 // Regex: mmcli's confirmation line for `--set-allowed-modes` / `--set-preferred-mode`.

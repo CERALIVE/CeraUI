@@ -29,6 +29,7 @@ export EXPECTED_GUARD="$fixture/scripts/ci/notification-bundle.ts"
   source scripts/build/shared-build-functions.sh
   mkdir -p "$FRONTEND_CACHE/public"
   printf 'cached-public\n' > "$FRONTEND_CACHE/public/index.html"
+  hash_frontend_output "$FRONTEND_CACHE/public" > "$FRONTEND_CACHE/output.sha256"
   get_frontend_hash > "$FRONTEND_CACHE/hash.txt"
 
   # Given a matching input hash but a notification-incomplete cached artifact

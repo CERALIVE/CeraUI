@@ -185,6 +185,14 @@ export const MODEM_ASYNC_SURFACES = {
 		terminal: ["applied", "refused", "failed", "timed-out"],
 		staleAfterMs: undefined,
 	},
+	getApnHelp: {
+		what: "a published APN example for this SIM, read when help is opened",
+		bound: "read-bound",
+		boundMs: MODEM_READ_BOUND_MS,
+		terminal: ["loaded", "empty", "failed", "timed-out"],
+		// The catalog ships with the app, so an answer cannot age while it is open.
+		staleAfterMs: undefined,
+	},
 	scan: {
 		what: "the operator-initiated network scan",
 		bound: "scan-lifecycle",

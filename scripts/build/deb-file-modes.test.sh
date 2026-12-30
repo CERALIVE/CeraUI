@@ -27,12 +27,17 @@ for mask in 077 022; do
     cd "$work"
     mkdir -p "$mask/dist/public/assets" "$mask/dist/debian" "$mask/apps/backend"
     cd "$mask"
+    BUILD_REPO_ROOT="$repo_root"
     ln -s "$repo_root/deployment" deployment
+    mkdir -p dist/carriers
+    printf 'stale\n' > dist/carriers/v1.json
+    printf 'stale\n' > dist/carriers/THIRD_PARTY_NOTICES.txt
     cp "$repo_root/apps/backend/ceralive-addon-helper" apps/backend/
     cp "$repo_root/apps/backend/ceralive-addon-helper.sudoers" apps/backend/
     cp "$repo_root/apps/backend/setup.json" apps/backend/
     cp "$repo_root/deployment/"{ceralive.service,98-ceralive-audio.rules,99-ceralive-check-usb-devices.rules,override-ceralive.sh,reset-to-default.sh} dist/
     printf '#!/bin/sh\nexit 0\n' > dist/ceralive
+    sha256sum deployment/carriers/v1.json | cut -d' ' -f1 >> dist/ceralive
     printf '{}\n' > dist/config.json
     printf '<html>fixture</html>\n' > dist/public/index.html
     printf 'fixture asset\n' > 'dist/public/assets/with space.js'
@@ -77,6 +82,8 @@ for mask in 077 022; do
     cut -d ' ' -f1 "$work/$mask.modes" | sort | uniq -c > "$work/$mask.histogram"
     mkdir extracted
     dpkg-deb -x "$deb" extracted
+    cmp deployment/carriers/v1.json extracted/usr/share/ceralive/carriers/v1.json
+    cmp deployment/carriers/THIRD_PARTY_NOTICES.txt extracted/usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt
     (
       cd "$TEMP_DIR"
       find . -type f -print0 | sort -z | xargs -0 sha256sum > "$work/$mask.hashes"
@@ -104,6 +111,10 @@ done << 'EOF'
 644 var/www/ceralive/index.html
 644 var/www/ceralive/assets/with space.js
 755 var/www/ceralive/assets
+755 usr/share/ceralive/carriers
+755 usr/share/doc/ceralive-device/carriers
+644 usr/share/ceralive/carriers/v1.json
+644 usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt
 EOF
 [[ "$(readlink "$work/077/extracted/opt/ceralive/public")" == /var/www/ceralive ]] || fail 'public symlink changed'
 [[ "$(readlink "$work/077/extracted/var/www/ceralive/index-link.html")" == index.html ]] || fail 'asset symlink changed'

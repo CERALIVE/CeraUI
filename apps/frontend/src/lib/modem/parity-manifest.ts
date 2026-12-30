@@ -286,6 +286,11 @@ export const BACKEND_RPC_PARITY: ParityRecord = {
 		reason:
 			"CellularSection renders the roster; the same payload reaches clients through the modems broadcast, and this procedure is its pull-equivalent.",
 	},
+	"modems.getApnHelp": {
+		disposition: "wired",
+		reason:
+			"ModemConfigDialog requests a published example only when the operator opens mobile data help.",
+	},
 	"modems.configure": {
 		disposition: "wired",
 		reason:

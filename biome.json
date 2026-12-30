@@ -26,6 +26,14 @@
 	},
 	"overrides": [
 		{
+			"includes": [
+				"deployment/carriers/v1.json",
+				"scripts/carrier-catalog/catalog-manifest.json",
+				"scripts/carrier-catalog/decisions.json"
+			],
+			"formatter": { "enabled": false }
+		},
+		{
 			"includes": ["scripts/sync-brand-assets.ts"],
 			"javascript": { "globals": ["Bun"] }
 		}

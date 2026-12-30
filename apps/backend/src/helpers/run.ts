@@ -338,13 +338,15 @@ async function spawnCollect(
 export async function run(
 	bin: string,
 	args: string[],
-	opts?: RunOpts,
+	opts?: RunOpts & { readonly omitArgsFromLog?: boolean },
 ): Promise<string> {
 	if (!ALLOWED.has(bin)) {
 		throw new Error(`binary not allowlisted: ${bin}`);
 	}
 
-	const redacted = `${bin} ${redactArgs(args)}`.trim();
+	const redacted = opts?.omitArgsFromLog
+		? bin
+		: `${bin} ${redactArgs(args)}`.trim();
 	logger.debug(`run: ${redacted}`);
 
 	if (opts?.signal?.aborted) {

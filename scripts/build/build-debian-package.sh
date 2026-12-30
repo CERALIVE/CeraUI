@@ -86,6 +86,7 @@ mkdir -p "$TEMP_DIR/opt/ceralive"
 # Copy files to appropriate locations
 log_step "Copying files to package structure"
 cp dist/ceralive "$TEMP_DIR/usr/local/bin/ceralive"
+bash "$BUILD_REPO_ROOT/scripts/build/stage-carriers.sh" "$TEMP_DIR"
 cp dist/ceralive.service "$TEMP_DIR/etc/systemd/system/"
 # Post-boot add-on reconciler oneshot (T29). Non-blocking; never gates rollback.
 # Sourced from deployment/ (the repo source of truth), not dist/, so the unit lands
