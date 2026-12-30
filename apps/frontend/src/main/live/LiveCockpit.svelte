@@ -97,6 +97,7 @@ interface Props {
 	activeInput?: string | undefined;
 	switchingInput?: string | undefined;
 	layoutSwapInput?: string | undefined;
+	layoutSwapHeld?: boolean;
 	onSwitch?: (id: string) => void;
 	/** Adopt the backup camera's mode as the stream settings (LiveView's apply-now save). */
 	onMatchCamera?: (action: MatchAction) => void;
@@ -184,6 +185,7 @@ const {
 	activeInput = undefined,
 	switchingInput = undefined,
 	layoutSwapInput = undefined,
+	layoutSwapHeld = false,
 	onSwitch = undefined,
 	onMatchCamera = undefined,
 	capabilities = undefined,
@@ -539,6 +541,7 @@ const BAND_ICON_CLASS = 'text-status-warning mt-0.5 size-4 shrink-0';
 				{activeInput}
 				{switchingInput}
 				{layoutSwapInput}
+				{layoutSwapHeld}
 				{onSwitch}
 				{onMatchCamera}
 				sourceLost={activeSourceLost}

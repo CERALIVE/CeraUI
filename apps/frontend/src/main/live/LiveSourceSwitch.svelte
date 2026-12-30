@@ -45,6 +45,8 @@ interface Props {
 	switchingInput?: string | undefined;
 	/** The camera on air whose Switch swaps a waiting layout, as long as the device offers it. */
 	layoutSwapInput?: string | undefined;
+	/** That Switch is shown but inert: this browser's live change is still running. */
+	layoutSwapHeld?: boolean;
 	/** Dispatch a live input switch (LiveView's handleSwitchInput). */
 	onSwitch?: (id: string) => void;
 	/** Adopt the backup camera's mode as the stream settings, after the operator confirms. */
@@ -65,6 +67,7 @@ const {
 	activeInput,
 	switchingInput,
 	layoutSwapInput = undefined,
+	layoutSwapHeld = false,
 	onSwitch,
 	onMatchCamera = undefined,
 	sourceLost = false,
@@ -111,6 +114,9 @@ const matchAction = $derived(currentMatch ? currentMatch() : deriveMatchAction(a
 
 // The dialog's own button is filled, and outline names no text colour to replace its white.
 const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm', class: 'text-foreground' });
+
+/** Why Match and the swap of a waiting layout have to wait. */
+const HELD_REASON_ID = 'match-camera-reason';
 
 const showCard = $derived(
 	sessionTargets === undefined
@@ -162,12 +168,15 @@ function kindBadgeClass(kind: DeviceKind): string {
 }
 </script>
 
-{#snippet switchButton(id: string, displayName: string, lost = false)}
+{#snippet switchButton(id: string, displayName: string, lost = false, held = false)}
 	<Button
+		class={held ? 'cursor-not-allowed opacity-50' : undefined}
+		aria-describedby={held ? HELD_REASON_ID : undefined}
+		aria-disabled={held ? 'true' : undefined}
 		aria-label={`${m["live.inputPicker.switch"]()} \u2013 ${displayName}`}
 		data-switch-input={id}
 		disabled={id === switchingInput || lost}
-		onclick={() => onSwitch?.(id)}
+		onclick={held ? undefined : () => onSwitch?.(id)}
 		size="sm"
 		variant="default"
 	>
@@ -185,12 +194,12 @@ function kindBadgeClass(kind: DeviceKind): string {
 			<div class="flex items-center gap-1.5">
 				<RefreshCw aria-hidden={true} class="text-primary size-4 shrink-0" />
 				<span class="text-sm font-semibold">{m["live.summary.switchTitle"]()}</span>
-				{#if matchAction?.held}
+				{#if matchAction?.held || (layoutSwapHeld && layoutSwapInput !== undefined)}
 					<!-- On this line, so that nothing below it moves. -->
 					<span
 						class="text-muted-foreground ms-auto text-xs"
 						data-testid="match-camera-reason"
-						id="match-camera-reason"
+						id={HELD_REASON_ID}
 					>
 						{m["network.os.applying"]()}
 					</span>
@@ -267,7 +276,7 @@ function kindBadgeClass(kind: DeviceKind): string {
 												buttonClasses={matchButtonClasses}
 												buttonText={m["live.capture.matchCamera"]({ mode: action.mode })}
 												confirmButtonText={m["live.capture.matchConfirmAction"]()}
-												heldBy={action.held ? 'match-camera-reason' : undefined}
+												heldBy={action.held ? HELD_REASON_ID : undefined}
 												onconfirm={() => onMatchCamera?.(action)}
 											>
 												{#snippet dialogTitle()}
@@ -286,7 +295,7 @@ function kindBadgeClass(kind: DeviceKind): string {
 									{/key}
 								{/if}
 								{#if source.id === layoutSwapInput}
-									{@render switchButton(source.id, displayName)}
+									{@render switchButton(source.id, displayName, false, layoutSwapHeld)}
 								{/if}
 							</span>
 						{:else}

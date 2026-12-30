@@ -71,7 +71,10 @@ the camera that has just become the main one.
   could not prove withholds it, because the engine would end the layout. So does an engine
   without `live-program-output`: that feature and the swap come in the same release.
 - **Control.** `LiveSourceSwitch` shows the ordinary Switch beside Active on that row, also
-  when it is the only one. A press uses the offer up until the next status.
+  when it is the only one. A press uses the offer up until the next status. While Match or an
+  Encoder Apply of this browser runs, it stays there inert beside Match, with the same
+  **Applying…**, so nothing moves
+  ([one live change at a time](agents/apply-now-config-change-frontend-half.md)).
 - **Late press.** Another tab can press before it has seen the swap. `judgeOnAirSwitch`
   lets a press on the camera on air through only when it is the offered swap, or when that
   camera is surely not one of the pair. For the main camera it answers success and sends

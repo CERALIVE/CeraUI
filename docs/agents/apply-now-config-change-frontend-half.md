@@ -125,9 +125,10 @@ A browser runs one live change at a time (`live-change.svelte.ts`), saved or
 temporary, because the device refuses a second one meanwhile. From the press
 until its result is shown, Match stays in place as an inert `aria-disabled`
 button described by **Applying…**, and Encoder Settings opens with Save locked
-and the reason beside it. Leaving Live changes neither the lock nor the result.
-Switch, Stop and Audio Settings are not part of it, and a change from another
-browser does not start it.
+and the reason beside it. The Switch that swaps a waiting layout is held like
+Match. Leaving Live changes neither the lock nor the result. Every other Switch,
+Stop and Audio Settings are not part of it, and a change from another browser does
+not start it.
 
 If `program_session` becomes null meanwhile, the result waits until the device
 identifies the program again. Show it once, on whatever page the operator is by

@@ -8,6 +8,8 @@ import type { MatchAction } from "$lib/streaming/capture-failover";
 interface LiveChange {
 	/** The Match offer at the press, so its button can stay where it is. */
 	readonly match: MatchAction | undefined;
+	/** The camera whose Switch swapped a waiting layout then, kept for the same reason. */
+	readonly swapInput: string | undefined;
 }
 
 let running = $state.raw<LiveChange>();
@@ -28,10 +30,14 @@ export function getLiveChange(): LiveChange | undefined {
  */
 export function beginLiveChange(
 	match: MatchAction | undefined,
+	swapInput: string | undefined,
 ): (report: () => void, now: boolean) => void {
 	const session = getStreamSessionEpoch();
 	const program = getStatus()?.program_session;
-	const change: LiveChange = { match: match && { ...match, held: true } };
+	const change: LiveChange = {
+		match: match && { ...match, held: true },
+		swapInput,
+	};
 	let result: { report: () => void; now: boolean } | undefined;
 	let expired = false;
 	running = change;
