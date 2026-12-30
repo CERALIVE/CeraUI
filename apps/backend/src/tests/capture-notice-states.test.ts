@@ -188,6 +188,12 @@ const ROWS: Record<string, Row> = {
 	},
 };
 
+/** Which notices stand says something, their order does not: a replaced one keeps its place. */
+const sorted = (notices: readonly unknown[]) =>
+	[...notices].sort((a, b) =>
+		JSON.stringify(a).localeCompare(JSON.stringify(b)),
+	);
+
 /** The standing notices of one open page, folded as the page's own store does it. */
 function page() {
 	const listed = new Map<
@@ -201,13 +207,14 @@ function page() {
 			const names = new Set(show?.map(({ name }) => name));
 			if (replay)
 				for (const [name, entry] of listed)
-					if (entry.from === publisher && !names.has(name)) listed.delete(name);
+					if (entry.from && entry.from === publisher && !names.has(name))
+						listed.delete(name);
 			for (const { name, key, params, is_persistent, ...sent } of show ?? [])
 				if (is_persistent)
 					listed.set(name, { from: sent.publisher, notice: [key, params] });
 			for (const { id } of remove ?? []) listed.delete(id);
 		},
-		notices: () => [...listed.values()].map(({ notice }) => notice),
+		notices: () => sorted([...listed.values()].map(({ notice }) => notice)),
 	};
 }
 
@@ -370,10 +377,11 @@ describe.each(Object.entries(ROWS))("%s", (_, row) => {
 			reloaded: notices,
 			second: notices,
 		});
-		expect(shown()).toEqual(each(row.notices));
+		const notices = sorted(row.notices);
+		expect(shown()).toEqual(each(notices));
 		// The heartbeat says the same again.
 		reports(row);
-		expect(shown()).toEqual(each(row.notices));
+		expect(shown()).toEqual(each(notices));
 
 		lists(everyone);
 		reports(everyone);
