@@ -70,7 +70,7 @@ const INDICATOR_COPY: Record<LifecycleIndicator, IndicatorCopy> = {
 	"active-source-lost": {
 		lostKey: "notifications.activeSourceLost",
 		lostMsg:
-			"The video source you're streaming was lost. Reconnect it, or switch to another source to keep your stream alive.",
+			"The video source you're streaming was lost. Your stream stays live, on another camera or a black picture. Check that the source is on and its cable is plugged in.",
 		recoveredKey: "notifications.activeSourceDetected",
 		recoveredMsg: "Video source detected again. Check the picture.",
 	},

@@ -47,10 +47,9 @@ interface Props {
 	onMatchCamera?: (action: MatchAction) => void;
 	/**
 	 * LiveCockpit's active-source-lost verdict — the SAME boolean that renders the
-	 * "switch to another source to keep your stream alive" alert. It opens the
-	 * render gate on its own because a running id that resolves to no row is the
-	 * one moment the operator most needs this card, and the capture-origin test
-	 * below cannot pass in exactly that state.
+	 * lost-source alert. It opens the render gate on its own because a running id
+	 * that resolves to no row is the one moment the operator most needs this card,
+	 * and the capture-origin test below cannot pass in exactly that state.
 	 */
 	sourceLost?: boolean;
 }

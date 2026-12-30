@@ -333,12 +333,12 @@ test.describe("Capture failover (functional)", () => {
 		await expect(trigger).toBeVisible();
 		await trigger.click();
 
-		// The dialog states the reconnect and that the mode becomes the settings;
+		// The dialog states the pause and that the mode becomes the settings;
 		// nothing is dispatched until the operator confirms.
 		const dialog = page.getByRole("alertdialog");
 		await expect(dialog).toBeVisible();
 		await expect(dialog).toContainText("Match this camera?");
-		await expect(dialog).toContainText("reconnects briefly");
+		await expect(dialog).toContainText("may pause for a few seconds");
 		await expect(dialog).toContainText("1080p30");
 		expect(setConfigCalls).toHaveLength(0);
 
