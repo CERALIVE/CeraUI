@@ -1423,12 +1423,15 @@ test("a proven native family edit still saves both it and a defined sibling", as
 	});
 });
 
-function refusal(reason?: string) {
+/** A mode the device cannot do keeps the plain error the UI has advice for. */
+function refusal(reason = "device_mode_unsupported") {
 	return {
 		success: false,
-		error: reason ?? "device_mode_unsupported",
+		error: reason,
 		applied: {},
-		...(reason && { configChange: { result: "rejected", reason } }),
+		...(reason !== "device_mode_unsupported" && {
+			configChange: { result: "rejected", reason },
+		}),
 	};
 }
 

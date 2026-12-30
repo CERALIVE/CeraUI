@@ -1173,7 +1173,10 @@ export const setConfigProcedure = liveWriteProcedure
 				success: false,
 				error: reason,
 				applied: {},
-				configChange: { result: "rejected" as const, reason },
+				// The UI tells the person what to change when it is the mode itself.
+				...(reason !== DEVICE_MODE_UNSUPPORTED_ERROR && {
+					configChange: { result: "rejected" as const, reason },
+				}),
 			};
 		}
 		delete input.source_orientation;
@@ -1267,12 +1270,6 @@ export const setConfigProcedure = liveWriteProcedure
 					success: false,
 					error: DEVICE_MODE_UNSUPPORTED_ERROR,
 					applied: {},
-					...(changesRunningStream(input) && {
-						configChange: {
-							result: "rejected" as const,
-							reason: DEVICE_MODE_UNSUPPORTED_ERROR,
-						},
-					}),
 				};
 			}
 		}
