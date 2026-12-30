@@ -1539,6 +1539,46 @@ export function locateSecondCamera(
 		: { ...composition, secondary_input_id: id };
 }
 
+/** The number a config has for its main camera; `undefined` when its source is no camera. */
+export function mainCameraNumber({
+	source,
+	source_stable_id: stableId,
+	selected_video_input,
+}: Partial<
+	Pick<RuntimeConfig, "source" | "source_stable_id" | "selected_video_input">
+>): string | undefined {
+	return source !== undefined && (stableId !== undefined || wasCamera(source))
+		? source
+		: selected_video_input;
+}
+
+/**
+ * The layout after a live switch to `inputId`. When that is its second camera, the old
+ * main camera takes the second place, as in the engine: one camera cannot be both.
+ */
+export function layoutAfterSwitch(
+	pair: Partial<
+		Pick<
+			RuntimeConfig,
+			"source" | "source_stable_id" | "selected_video_input" | "composition"
+		>
+	>,
+	inputId: string,
+	sources: readonly StreamSource[],
+): SavedComposition | undefined {
+	const { composition, source_stable_id } = pair;
+	const main = mainCameraNumber(pair);
+	return composition !== undefined &&
+		main !== undefined &&
+		locateSecondCamera(composition, sources)?.secondary_input_id === inputId
+		? {
+				...composition,
+				secondary_input_id: main,
+				secondary_stable_id: source_stable_id,
+			}
+		: composition;
+}
+
 /**
  * The anchor governing `sourceId`, or `undefined` when it is not the PERSISTED
  * selection. A freshly stated pick carries no anchor yet — the operator is

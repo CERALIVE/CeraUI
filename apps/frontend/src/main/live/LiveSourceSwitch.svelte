@@ -3,7 +3,9 @@
   switchable pair, including one capture plus one synthetic fallback. An empty
   roster must not fall back to discovery. Without the contract, retain the legacy
   two-capture gate and identity-aware re-enumeration behavior. Discovery's virtual
-  rows never become live targets. The active row remains an affirmation, not a button.
+  rows never become live targets. The active row is an affirmation, not a button, but
+  for one case: the camera that covers for a layout's missing main camera also has
+  Switch, which swaps the two and keeps the layout.
   Presentational only; onSwitch is LiveView's existing switch-input handler.
 -->
 <script lang="ts">
@@ -41,6 +43,8 @@ interface Props {
 	activeInput?: string | undefined;
 	/** The capture source with an in-flight live switch (optimistic latch). */
 	switchingInput?: string | undefined;
+	/** The camera on air whose Switch swaps a waiting layout, as long as the device offers it. */
+	layoutSwapInput?: string | undefined;
 	/** Dispatch a live input switch (LiveView's handleSwitchInput). */
 	onSwitch?: (id: string) => void;
 	/** Adopt the backup camera's mode as the stream settings, after the operator confirms. */
@@ -60,6 +64,7 @@ const {
 	activeEncode,
 	activeInput,
 	switchingInput,
+	layoutSwapInput = undefined,
 	onSwitch,
 	onMatchCamera = undefined,
 	sourceLost = false,
@@ -109,7 +114,7 @@ const matchButtonClasses = buttonVariants({ variant: 'outline', size: 'sm' });
 const showCard = $derived(
 	sessionTargets === undefined
 		? canOfferLiveSourceSwitch(runningSource, captureSources.length, sourceLost)
-		: new Set(sessionTargets.map((target) => target.input_id)).size >= 2,
+		: layoutSwapInput !== undefined || new Set(sessionTargets.map((target) => target.input_id)).size >= 2,
 );
 
 // The row that IS the running source. `runningSource.id` (not the raw `activeInput`
@@ -156,6 +161,23 @@ function kindBadgeClass(kind: DeviceKind): string {
 }
 </script>
 
+{#snippet switchButton(id: string, displayName: string, lost = false)}
+	<Button
+		aria-label={`${m["live.inputPicker.switch"]()} \u2013 ${displayName}`}
+		data-switch-input={id}
+		disabled={id === switchingInput || lost}
+		onclick={() => onSwitch?.(id)}
+		size="sm"
+		variant="default"
+	>
+		{#if id === switchingInput}
+			{m["live.inputPicker.switching"]()}
+		{:else}
+			{m["live.inputPicker.switch"]()}
+		{/if}
+	</Button>
+{/snippet}
+
 {#if showCard}
 	<Card.Root data-testid="live-source-switch">
 		<Card.Content class="space-y-3 p-4 sm:p-5">
@@ -173,10 +195,11 @@ function kindBadgeClass(kind: DeviceKind): string {
 					<!-- A running source that VANISHED gets no lime affirmation — the lost
 					     banner is up and the operator is being told to leave this row. -->
 					{const affirmActive = $derived(isActive && source.lost !== true)}
+					{const canSwap = $derived(affirmActive && source.id === layoutSwapInput)}
 					<li
-						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 {isActive
-							? 'border-primary/40 bg-primary/5'
-							: 'border-border'}"
+						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 {canSwap
+							? 'flex-wrap'
+							: ''} {isActive ? 'border-primary/40 bg-primary/5' : 'border-border'}"
 						data-source-switch-row={source.id}
 						data-active={isActive}
 					>
@@ -202,14 +225,14 @@ function kindBadgeClass(kind: DeviceKind): string {
 							{/if}
 						</span>
 
-						<!-- The running row states what it IS; it offers no action, because
-						     switching to the source already on air is a no-op dressed as a
-						     control. Same affirmation SourceSection uses for the selected row
-						     (lime Check + label), so one visual language covers both surfaces.
-						     The one action it MAY carry is the failover match: adopting the
-						     backup's mode changes the SETTINGS, not the source on air. -->
+						<!-- The running row states what it IS. Switching to the source already
+						     on air is otherwise a no-op dressed as a control. Same affirmation
+						     SourceSection uses for the selected row (lime Check + label), so one
+						     visual language covers both surfaces. It MAY carry two actions: the
+						     failover match, which changes the SETTINGS, not the source on air,
+						     and the swap of a waiting layout, which changes whose layout it is. -->
 						{#if affirmActive}
-							<span class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+							<span class="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
 								{#if retimedInputId === source.id}
 									<span
 										class="text-status-warning inline-flex items-center gap-1 text-xs font-medium"
@@ -251,22 +274,12 @@ function kindBadgeClass(kind: DeviceKind): string {
 										</span>
 									{/key}
 								{/if}
+								{#if canSwap}
+									{@render switchButton(source.id, displayName)}
+								{/if}
 							</span>
 						{:else}
-							<Button
-								aria-label={`${m["live.inputPicker.switch"]()} \u2013 ${displayName}`}
-								data-switch-input={source.id}
-								disabled={source.id === switchingInput || source.lost === true}
-								onclick={() => onSwitch?.(source.id)}
-								size="sm"
-								variant="default"
-							>
-								{#if source.id === switchingInput}
-									{m["live.inputPicker.switching"]()}
-								{:else}
-									{m["live.inputPicker.switch"]()}
-								{/if}
-							</Button>
+							{@render switchButton(source.id, displayName, source.lost)}
 						{/if}
 					</li>
 				{/each}

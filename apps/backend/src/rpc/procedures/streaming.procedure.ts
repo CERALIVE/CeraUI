@@ -85,6 +85,7 @@ import {
 	followLiveVideo,
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
+	runningSize,
 } from "../../modules/streaming/armed-stream-marker.ts";
 import {
 	getAudioDevices,
@@ -165,6 +166,7 @@ import {
 } from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
+import { judgeOnAirSwitch } from "../../modules/streaming/layout-swap.ts";
 import { liveProgramChange } from "../../modules/streaming/live-program-output.ts";
 import {
 	choiceAfterSwitch,
@@ -194,6 +196,7 @@ import {
 	identifyPick,
 	identifySecondCamera,
 	isPickElsewhere,
+	layoutAfterSwitch,
 	locateSecondCamera,
 	noteSourceSelectionWrite,
 	publishSourcesIfChanged,
@@ -1962,7 +1965,8 @@ export const listDevicesProcedure = authedProcedure
  * from `config.source` and any "applies on next start" claim would be false.
  * `resolveSourceRouting` maps the switched id to its `{pipeline,
  * selected_video_input}`; an id that is not a known source is skipped with one
- * debug log (the live switch itself already succeeded).
+ * debug log (the live switch itself already succeeded). A switch to the layout's
+ * second camera swaps the pair, in the settings and in the running stream's record.
  *
  * (2) Deferred auto-audio follow. cerastream's `switch-audio` drives only the two
  * pre-built graph legs, so a live device-keyed audio follow is not possible today
@@ -1997,6 +2001,11 @@ export function applySwitchInputFollow(
 		return result;
 	}
 
+	// Judged before the new source is written: the old main camera can take the second place.
+	const layout = layoutAfterSwitch(config, inputId, sources);
+	const running = getIsStreaming() ? runningSize() : undefined;
+	const liveLayout = running && layoutAfterSwitch(running, inputId, sources);
+	if (layout !== undefined) config.composition = layout;
 	config.source = inputId;
 	config.pipeline = routed.pipeline;
 	config.input_mode = chosen.input_mode;
@@ -2008,7 +2017,10 @@ export function applySwitchInputFollow(
 	// it runs stays as launched. The marker follows before config.json.
 	if (getIsStreaming())
 		followLiveVideo(
-			{ selected_video_input: inputId },
+			{
+				selected_video_input: inputId,
+				...(liveLayout && { composition: liveLayout }),
+			},
 			{ source: inputId, stableId },
 		);
 	fitDeviceModeToSwitch(streamingProcedureDeps.getSourcesMessage().sources);
@@ -2042,6 +2054,7 @@ export const switchInputProcedure = liveWriteProcedure
 					legacySwitch: async (id) =>
 						applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
 					captureFollow: applySwitchInputFollow,
+					judgeOnAirSwitch,
 					now: () => performance.now(),
 				}),
 			);

@@ -119,7 +119,9 @@ decides on the notice here and on the band in Live (`deriveCaptureBands`):
 
 - On standby viewers see black. Only the standby notice stands.
 - With another camera on air, the notice names what waits: the layout, passthrough or
-  the rate.
+  the rate. Once the operator has [swapped a waiting
+  layout](../../../../docs/LIVE-SESSION-SWITCHING.md#swapping-a-waiting-layout-partial), its main
+  camera is on air and the engine reports no suspension, so there is no such notice.
 - After a passthrough loss the engine first encodes the returned camera, for about three
   seconds, or until Stop when passthrough fails to resume three times. That camera is the
   picked one, by `active_encode.active_input`, not a backup, so there is no notice.

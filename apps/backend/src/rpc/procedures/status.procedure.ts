@@ -46,6 +46,7 @@ import {
 import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { getDevicesMessage } from "../../modules/streaming/devices.ts";
 import { getEngineBitrateStatus } from "../../modules/streaming/engine-bitrate-status.ts";
+import { getLayoutSwapInput } from "../../modules/streaming/layout-swap.ts";
 import { buildBondMapping } from "../../modules/streaming/link-mapping-report.ts";
 import { linkTelemetryStatus } from "../../modules/streaming/link-telemetry.ts";
 import { automaticStartPending } from "../../modules/streaming/operator-stop-intent.ts";
@@ -123,6 +124,7 @@ export const getStatusProcedure = authedProcedure
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
 			program_session: getProgramSession(),
+			layout_swap_input: getLayoutSwapInput(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,
@@ -184,6 +186,7 @@ export function buildInitialStatus() {
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
 			program_session: getProgramSession(),
+			layout_swap_input: getLayoutSwapInput(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,

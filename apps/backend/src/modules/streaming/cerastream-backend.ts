@@ -119,6 +119,7 @@ import type {
 } from "@ceraui/rpc/schemas";
 import {
 	activeEncodeSchema,
+	isLivePictureUnconfirmed,
 	RELOAD_AUDIO_DELAY_ERRORS,
 	toEngineResolution,
 } from "@ceraui/rpc/schemas";
@@ -377,6 +378,7 @@ function defaultBridge(): CerastreamBridge {
 						{ broadcastMsg },
 						{ getIsStreaming },
 						{ getActiveEncodeStatus, getProgramSession },
+						{ getLayoutSwapInput },
 						{ getActiveAudio, getAudioMixActive, getAudioOffActive },
 						{ getEngineBitrateStatus },
 						{ getPreviewEncoderRealizedStatus },
@@ -384,6 +386,7 @@ function defaultBridge(): CerastreamBridge {
 						import("../ui/websocket-server.ts"),
 						import("./streaming.ts"),
 						import("./active-encode-status.ts"),
+						import("./layout-swap.ts"),
 						import("./audio-mix-status.ts"),
 						import("./engine-bitrate-status.ts"),
 						import("./preview-encoder-status.ts"),
@@ -405,6 +408,7 @@ function defaultBridge(): CerastreamBridge {
 						active_audio: getActiveAudio(),
 						active_encode: getActiveEncodeStatus(),
 						program_session: getProgramSession(),
+						layout_swap_input: getLayoutSwapInput(),
 						engine_bitrate: getEngineBitrateStatus(),
 						preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 					});
@@ -990,6 +994,8 @@ export class CerastreamBackend implements StreamingBackend {
 	private boundFlight: BoundFlight | undefined;
 	/** What the last negotiation learned: the peer speaks lifecycle authority. */
 	private peerAuthority: boolean | undefined;
+	/** The stream left with a picture that a failed live change could not prove. */
+	private trialPicture: BoundStream | undefined;
 	/** The running stream's own engine takes `picture_shape`, as its connection said. */
 	private pictureShape: boolean | undefined;
 	private lastPolicyReloadRequested: string | undefined;
@@ -2742,6 +2748,7 @@ export class CerastreamBackend implements StreamingBackend {
 		return {
 			caps: this.programCaps,
 			encode,
+			...(bound && bound === this.trialPicture && { isTrialPicture: true }),
 			...(encode &&
 				bound &&
 				this.programCaps.features?.includes(LIVE_PROGRAM_OUTPUT_FEATURE) && {
@@ -3311,6 +3318,9 @@ export class CerastreamBackend implements StreamingBackend {
 				break;
 			case "config-change": {
 				if (this.runtimeEvidence) this.runtimeEvidence.program = undefined;
+				const isTrial = isLivePictureUnconfirmed(event.phase, event.reason);
+				if (event.phase !== "applying")
+					this.trialPicture = isTrial ? this.boundStream : undefined;
 				// The BUS, not the RPC reply, is what settles a transaction whose
 				// engine escalates and exits: the reply then rejects on a dead socket
 				// and would otherwise leave the UI stuck in `applying`.

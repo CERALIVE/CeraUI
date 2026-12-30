@@ -18,7 +18,8 @@ switch this control needs.
 
 Two distinct roster members form a switchable pair, including one HDMI capture
 plus one synthetic leg. The current leg renders the ordinary Active affirmation,
-not a button. Synthetic labels use the translated Test Pattern name plus the
+not a button, except for [the swap of a waiting layout](#swapping-a-waiting-layout-partial).
+Synthetic labels use the translated Test Pattern name plus the
 session identifier, in both the selector and live summary. Discovery can supply
 capture display names, but cannot add or remove a session target.
 
@@ -51,6 +52,36 @@ Successful capture switches retain durable source selection and deferred Auto-au
 follow. Synthetic/network switches are session-only: they do not overwrite the
 next-start capture configuration or retarget program audio. No new start phase,
 boot-readiness behavior, or `change-config` transaction is introduced.
+
+## Swapping a waiting layout [PARTIAL]
+
+Host and browser tests only. No board has run it.
+
+When the main camera of a two-camera layout is lost, the engine shows the second one
+alone and waits. `switch-input` to that second camera, although it is on air already,
+swaps the two and keeps the layout: it returns with the cameras in their new places once
+the missing one is back. Any other `switch-input` ends the layout, also a second one to
+the camera that has just become the main one.
+
+- **Offer.** `status.layout_swap_input` names the camera on air whose Switch swaps the
+  pair, or is null. `getLayoutSwapInput` needs a proven program, a layout that waits for
+  its main camera, no change under way, a leg that can be switched to, and a record of
+  the running pair with a camera as the main source. A picture that a failed live change
+  could not prove withholds it, because the engine would end the layout. So does an engine
+  without `live-program-output`: that feature and the swap come in the same release.
+- **Control.** `LiveSourceSwitch` shows the ordinary Switch beside Active on that row, also
+  when it is the only one. A press uses the offer up until the next status.
+- **Late press.** Another tab can press before it has seen the swap. When the camera on air
+  is the main one of the running layout already, `judgeOnAirSwitch` answers success and
+  sends nothing. When the layout waits but the swap is not offered, it answers
+  `SWITCH_FAILED` and sends nothing.
+- **Save.** `layoutAfterSwitch` gives the old main camera the second place, with its number
+  and its identity, in the settings and in the running stream's record. So the next Start and
+  a restart after a crash run the swapped pair. It applies to every switch to a layout's
+  second camera, also while a third camera covers for both.
+
+A third camera that covers for both cameras of the layout is not one of the pair, so its row
+has no Switch.
 
 ## Historical npm dependency boundary (September 2026)
 
