@@ -10,6 +10,16 @@ import {
 	receivePulledStatus,
 } from "./subscriptions.svelte";
 
+/** Replace a view the device has just contradicted. Later pushes still apply. */
+export async function refreshStatus(): Promise<void> {
+	try {
+		const answer = await pullStatusEvidence();
+		if (answer) ingestPulledStatus(answer.status, answer.receipt);
+	} catch (error) {
+		console.warn("Could not refresh the status:", error);
+	}
+}
+
 /** By default, one supersession permits one fresh read. */
 export async function pullStatusEvidence(
 	isCurrent: () => boolean = () => true,

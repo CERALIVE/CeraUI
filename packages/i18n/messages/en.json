@@ -438,7 +438,6 @@
 	"live.encoder.applyChoice.now": "Apply now (picture and sound may pause)",
 	"live.encoder.applyChoice.title": "Apply now or on next start?",
 	"live.encoder.applyPhase.applied": "New settings are live",
-	"live.encoder.applyPhase.applying": "Applying the new settings…",
 	"live.encoder.applyPhase.pending": "Waiting for the engine to accept the settings change…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "The change took longer than expected.",
 	"live.encoder.applyPhase.reasonEngineLost": "The device's streaming engine stopped responding.",

@@ -23,6 +23,7 @@ const LL = {
 	"live.preview.unavailable.orientationUnavailable.body": () =>
 		"The camera has no mode in that orientation.",
 	"live.encoder.applyPhase.reasonUnknown": () => "Check the system logs.",
+	"network.os.deviceBusy": () => "Device is busy",
 	"notifications.saveFailed": () => "Save failed",
 	"notifications.saved": () => "Saved",
 } satisfies Parameters<typeof configChangeReport>[1];
@@ -189,13 +190,36 @@ describe("config-change operator copy", () => {
 		).toBeUndefined();
 	});
 
-	it("treats busy/rejected as a plain failed save — nothing about the stream changed", () => {
-		expect(configChangeReport({ result: "busy" }, LL)).toEqual({
-			level: "error",
-			message: "Save failed",
-		});
-		expect(
-			configChangeReport({ result: "rejected", reason: "x" }, LL)?.message,
-		).toBe("Save failed");
+	const busy = { level: "error", message: "Device is busy" };
+	const unconfirmed = { level: "warning", message: "Change not confirmed." };
+	const failed = { level: "error", message: "Save failed" };
+
+	it("calls a busy device busy", () => {
+		expect(configChangeReport({ result: "busy" }, LL)).toEqual(busy);
+		expect(configChangeReport({ result: "busy" }, LL, true)).toEqual(busy);
 	});
+
+	it.each([
+		// The device never looked at the settings, and they can be live by now.
+		["live_session_mismatch", unconfirmed, busy],
+		["live_program_unconfirmed", unconfirmed, busy],
+		// It looked and said no. Nothing was applied or saved.
+		["live_camera_unconfirmed", failed, failed],
+		["live_output_unconfirmed", failed, failed],
+		["live_format_unconfirmed", failed, failed],
+		["live_capabilities_unconfirmed", failed, failed],
+		["live_route_mismatch", failed, failed],
+		["live_output_mixed", failed, failed],
+		["change_config_unsupported", failed, failed],
+		["change_receipt_capacity", failed, failed],
+		["change_rejected", failed, failed],
+		["a reason this page does not know", failed, failed],
+	])(
+		"words the refusal %s for what it proves, alone and while another change runs",
+		(reason, alone, besideAnother) => {
+			const change = { result: "rejected", reason } as const;
+			expect(configChangeReport(change, LL)).toEqual(alone);
+			expect(configChangeReport(change, LL, true)).toEqual(besideAnother);
+		},
+	);
 });

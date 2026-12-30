@@ -388,7 +388,6 @@
 	"live.encoder.applyChoice.now": "Appliquer maintenant (redémarre brièvement le flux)",
 	"live.encoder.applyChoice.title": "Appliquer maintenant ou au prochain démarrage ?",
 	"live.encoder.applyPhase.applied": "Les nouveaux réglages sont actifs",
-	"live.encoder.applyPhase.applying": "Application — redémarrage du flux…",
 	"live.encoder.applyPhase.reasonDeadlineExceeded": "Le changement a pris plus de temps que prévu.",
 	"live.encoder.applyPhase.reasonEngineLost": "Le moteur de diffusion de l'appareil ne répond plus.",
 	"live.encoder.applyPhase.reasonRejected": "L'appareil n'a pas pu utiliser ces réglages.",
