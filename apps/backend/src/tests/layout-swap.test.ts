@@ -607,6 +607,47 @@ describe("while the program is not proven", () => {
 		},
 	);
 
+	const reportBefore = () => ({
+		...encode(),
+		capture: { ...capture(), suspension: undefined },
+	});
+	test.each<[string, (() => ActiveEncode) | null]>([
+		["nothing is reported", null],
+		["the last report has the layout waiting", encode],
+		["the last report is from before it waited", reportBefore],
+	])(
+		"B on the number that A had is not taken for A when %s",
+		async (_, last) => {
+			plug({ C: "video3", B: "video1" });
+			onAir = "B";
+			list();
+			expect(offer()).toBe(true);
+			setMockActiveEncodeProvider(last);
+			program = undefined;
+			expect(await pressSoundly("B")).toBe(false);
+			expect(sent).toEqual([]);
+			expect(await records()).toEqual(["A/B", "A/B", "A/B"]);
+
+			setMockActiveEncodeProvider(null);
+			program = { sessionId: "running-stream" };
+			expect(await pressSoundly("B")).toBe(true);
+			expect(sent).toEqual(["video1"]);
+			expect(await records()).toEqual(["B/A", "B/A", "B/A"]);
+			expect(nextStart()).toBe("B/A");
+		},
+	);
+
+	test("a second press before the next report changes nothing", async () => {
+		plug({ C: "video3", B: "video2" });
+		onAir = "B";
+		list();
+		expect(await pressSoundly("B")).toBe(true);
+		program = undefined;
+		expect(await pressSoundly("B")).toBe(false);
+		expect(sent).toHaveLength(1);
+		expect(await records()).toEqual(["B/A", "B/A", "B/A"]);
+	});
+
 	test("a stream without a layout is switched as ever", async () => {
 		getConfig().composition = undefined;
 		start();
