@@ -288,7 +288,7 @@ describe("applySwitchInputFollow — durable switch + deferred auto-audio follow
 		}
 	});
 
-	test("(6) unresolvable input_id: passthrough, NO config write, one debug log", () => {
+	test("(6) unresolvable input_id: says it is not saved, NO config write, one debug log", () => {
 		getConfig().asrc = AUDIO_SOURCE_AUTO;
 		getConfig().source = "hdmi-existing";
 		getConfig().pipeline = "existing-pipeline";
@@ -297,7 +297,7 @@ describe("applySwitchInputFollow — durable switch + deferred auto-audio follow
 			const result = switchOk("ghost-input");
 			const out = applySwitchInputFollow("ghost-input", result);
 
-			expect(out).toBe(result);
+			expect(out).toEqual({ ...result, source_saved: false });
 			expect(out.audio_follow_pending).toBeUndefined();
 			// No persistence, no config broadcast, no pending follow.
 			expect(getConfig().source).toBe("hdmi-existing");

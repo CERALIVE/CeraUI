@@ -70,6 +70,8 @@ afterEach(() => {
 
 it.each([
 	{ success: true, gap_ms: 7, audio_follow_pending: true },
+	{ success: true, gap_ms: 7, source_saved: false },
+	{ success: true, gap_ms: 7 },
 	{ success: false, error: "SOURCE_LOST" },
 ])(
 	"late switch reply %j preserves a retry after timeout (#496)",
@@ -100,9 +102,15 @@ it.each([
 			expect(feedback.success).toHaveBeenCalledExactlyOnceWith(
 				m["live.inputPicker.switched"]({ ms: 7 }),
 			);
-			expect(feedback.info).toHaveBeenCalledExactlyOnceWith(
-				m["live.inputPicker.audioFollowsOnRestart"](),
-			);
+			const notes = [
+				...(reply.audio_follow_pending
+					? [m["live.inputPicker.audioFollowsOnRestart"]()]
+					: []),
+				...(reply.source_saved === false
+					? [m["live.inputPicker.savedChoiceUnchanged"]()]
+					: []),
+			];
+			expect(feedback.info.mock.calls).toEqual(notes.map((note) => [note]));
 			expect(feedback.error).not.toHaveBeenCalled();
 		} else {
 			expect(feedback.error).toHaveBeenCalledExactlyOnceWith(
