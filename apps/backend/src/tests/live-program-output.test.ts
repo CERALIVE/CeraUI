@@ -663,6 +663,8 @@ test("a waiting layout can be swapped only while its program is proven", async (
 	pinLaunchedAudio({
 		...acceptStartAudio().config,
 		...native,
+		source: "video1",
+		source_stable_id: "usb:sony",
 		composition: {
 			secondary_input_id: "video2",
 			secondary_stable_id: OSMO_STABLE,
