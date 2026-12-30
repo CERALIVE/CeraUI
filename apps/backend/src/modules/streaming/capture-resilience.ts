@@ -708,7 +708,7 @@ export function noteCaptureStatus(
 			"passthrough_source_absent",
 			"capture-passthrough-suspended",
 			"notifications.capturePassthroughSuspended",
-			"Camera lost. The backup is on air, re-encoded on the device. Passthrough stays paused while your camera is away.",
+			"Camera lost. The backup is on air, re-encoded on the device. Passthrough is paused.",
 		],
 		[
 			"rate_adapted",
