@@ -231,26 +231,35 @@ function kindBadgeClass(kind: DeviceKind): string {
 						data-source-switch-row={source.id}
 						data-active={isActive}
 					>
-						<span class="flex min-w-0 items-center gap-2.5">
-							<RowIcon
-								aria-hidden={true}
-								class="size-4 shrink-0 {isActive ? 'text-primary' : 'text-muted-foreground'}"
-							/>
-							<span class="truncate text-sm font-medium" title={displayName}>{displayName}</span>
-							<span
-								class="{kindBadgeClass(source.kind)} shrink-0 rounded px-1.5 py-0.5 text-xs font-medium"
-								data-source-kind={source.kind}
-							>
-								{kindLabel(source.kind)}
+						<!-- On a phone the kind, the mode and Switch leave no space for the name, so
+						     the first two go below it. -->
+						{const labelsBelow = $derived(
+							!isActive && sourceMode !== undefined ? 'max-sm:shrink max-sm:flex-wrap max-sm:gap-y-1.5' : '',
+						)}
+						<span class="flex min-w-0 items-center gap-2.5 {labelsBelow}">
+							<span class="flex max-w-full min-w-0 items-center gap-2.5">
+								<RowIcon
+									aria-hidden={true}
+									class="size-4 shrink-0 {isActive ? 'text-primary' : 'text-muted-foreground'}"
+								/>
+								<span class="truncate text-sm font-medium" title={displayName}>{displayName}</span>
 							</span>
-							{#if sourceMode !== undefined}
+							<span class="flex shrink-0 items-center gap-2.5 {labelsBelow}">
 								<span
-									class="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 font-mono text-xs"
-									data-testid={`source-mode-chip-${source.id}`}
+									class="{kindBadgeClass(source.kind)} shrink-0 rounded px-1.5 py-0.5 text-xs font-medium"
+									data-source-kind={source.kind}
 								>
-									{sourceMode}
+									{kindLabel(source.kind)}
 								</span>
-							{/if}
+								{#if sourceMode !== undefined}
+									<span
+										class="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 font-mono text-xs"
+										data-testid={`source-mode-chip-${source.id}`}
+									>
+										{sourceMode}
+									</span>
+								{/if}
+							</span>
 						</span>
 
 						<!-- The running row states what it IS. Switching to the source already
