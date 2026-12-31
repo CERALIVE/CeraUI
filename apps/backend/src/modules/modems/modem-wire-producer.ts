@@ -171,14 +171,22 @@ export async function refreshModemIdPaths(
 			Object.values(getModems()).map((row) => row.apnCopy),
 		);
 		const next = await readIdPaths();
-		// Publish all names and their paths in one synchronous step. If udev
-		// hasn't caught up, the next poll will still see the rename.
+		// Commit the available paths together. A missing path must not
+		// leave the old owner's key on a newly registered modem.
 		if (renames?.size) {
 			const names = getModemIds().map(
 				(id) => renames.get(id) ?? getModem(id)?.ifname,
 			);
-			if (new Set(names).size !== names.length) return;
-			for (const name of renames.values()) if (!next.has(name)) return;
+			if (new Set(names).size !== names.length) {
+				// Neither row may use a name claimed twice in the current roster.
+				const held = getModemIds().map((id) => getModem(id)?.ifname);
+				idPaths = new Map(
+					[...idPaths].filter(
+						([name]) => held.indexOf(name) === held.lastIndexOf(name),
+					),
+				);
+				return;
+			}
 			for (const [id, ifname] of renames) {
 				const modem = getModem(id);
 				if (modem) setModem(id, { ...modem, ifname });

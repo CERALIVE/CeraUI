@@ -940,9 +940,10 @@ export async function refreshModemStatus(
 		};
 	}
 	const updated = mergeRefreshedModem(current, modemInfo);
-	// Keep the registered name until the entire interface map is ready.
+	// Ask again on the next poll if udev had no path for this name.
 	const ifname = modemNetworkInterface(modemInfo);
-	if (ifname && ifname !== current.ifname) renames?.set(id, ifname);
+	if (ifname && (ifname !== current.ifname || !modemStableKeyForId(id)))
+		renames?.set(id, ifname);
 	updated.device_identifier = device;
 	if (isSimObjectPath(path) || replaced) updated.sim_object = path;
 	recordRadioRegistration(updated, {

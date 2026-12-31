@@ -139,3 +139,102 @@ for (const swap of [false, true])
 			expect(writes).toEqual([createdProfile]);
 			expect(await modemNetworkScan(0)).toEqual({ ok: true, count: 0 });
 		});
+
+function partialRoster(names: string[]) {
+	const paths = new Map([[names[0] ?? "", a]]);
+	if (names[1]) paths.set(names[1], b);
+	setModemIdPathReader(async () => new Map(paths));
+	setModemPresenceDepsForTest({
+		listModems: async () => names.map((_, i) => i),
+	});
+	const run = cli.run;
+	spyOn(cli, "run").mockImplementation(async (bin, args, options) => {
+		const id = Number(args[2]);
+		if (args[1] === "-m") {
+			const base = await run(bin, ["-K", "-m", "0"], options);
+			return base
+				.replace("device-a", `device-${id}`)
+				.replace("SIM/7", `SIM/${id}`)
+				.replace("wwan0", names[id] ?? "");
+		}
+		if (args[1] === "-i")
+			return `sim.properties.iccid : card-${id}\nsim.properties.operator-code : 26221`;
+		if (args[1] === "add") {
+			const card = args[args.indexOf("gsm.sim-id") + 1];
+			const uuid = `00000000-0000-4000-8000-00000000001${card?.at(-1)}`;
+			return `Connection 'gsm' (${uuid}) successfully added.`;
+		}
+		return run(bin, args, options);
+	});
+	return paths;
+}
+
+test("a new modem cannot activate under the old owner's path while its rename settles", async () => {
+	using device = apnHelpDevice();
+	await device.init();
+	const names = ["wwan0"];
+	const paths = partialRoster(names);
+	await discoverModems();
+	await runModemStatusPoll();
+	expect(device.activations).toEqual(["00000000-0000-4000-8000-000000000010"]);
+	device.advanceClock();
+	names[0] = "wwan2";
+	names.push("wwan0");
+	paths.set("wwan0", b);
+	const held = beginModemMutation(b);
+	if (!held.ok) throw new Error(held.refusal);
+	try {
+		await runModemStatusPoll();
+		expect([
+			device.activations.slice(1),
+			modemStableKeyForId(0),
+			modemStableKeyForId(1),
+		]).toEqual([[], undefined, b]);
+		paths.set("wwan2", a);
+		await runModemStatusPoll();
+		expect([0, 1].map(modemStableKeyForId)).toEqual([a, b]);
+		expect(device.activations).toHaveLength(1);
+	} finally {
+		held.lease.release();
+	}
+	await runModemStatusPoll();
+	expect(device.activations).toContain("00000000-0000-4000-8000-000000000011");
+});
+
+test("a normal poll recovers a neighbour missed during a rename", async () => {
+	using device = apnHelpDevice();
+	await device.init();
+	const names = ["wwan0", "wwan1"];
+	const paths = partialRoster(names);
+	await discoverModems();
+	names[0] = "wwan2";
+	paths.clear();
+	paths.set("wwan2", a);
+	await runModemStatusPoll();
+	expect([0, 1].map(modemStableKeyForId)).toEqual([a, undefined]);
+	paths.set("wwan1", b);
+	await runModemStatusPoll();
+	expect([0, 1].map(modemStableKeyForId)).toEqual([a, b]);
+});
+
+test("a half swap and a new modem cannot share the old port", async () => {
+	using device = apnHelpDevice();
+	await device.init();
+	const names = ["wwan0", "wwan1"];
+	const paths = partialRoster(names);
+	await discoverModems();
+	names[0] = "wwan1";
+	names.push("wwan0");
+	paths.set("wwan0", "platform-usb-1:4");
+	await runModemStatusPoll();
+	expect([0, 2].map(modemStableKeyForId)).toEqual([undefined, undefined]);
+	names[1] = "wwan2";
+	paths.set("wwan1", a);
+	paths.set("wwan2", b);
+	await runModemStatusPoll();
+	expect([0, 1, 2].map(modemStableKeyForId)).toEqual([
+		a,
+		b,
+		"platform-usb-1:4",
+	]);
+});
