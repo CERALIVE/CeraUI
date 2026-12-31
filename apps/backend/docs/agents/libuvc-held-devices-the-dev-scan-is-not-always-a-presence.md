@@ -44,6 +44,8 @@ a camera whose preview was live on screen at that moment.
   therefore looks for both in the scan. This is not part of the exemption: the
   scan does see that camera's node, and the camera goes once the node does.
   Earlier engines list only the new camera, under the number.
+  A camera of the running stream that comes back under such a number keeps its own
+  `input_id`, so `hasNewNumber` compares its `device_path` with the kernel.
 - **A real unplug still reports lost.** An unplugged camera is in neither the
   engine's v4l2 registry nor its held set, so it is absent from the probe too.
   The exemption cannot manufacture a device the engine did not name.
