@@ -59,25 +59,26 @@ const recentCompactOffers = new Map<string, string>();
 // keep the existing banner while its entire offer is still pending. The
 // dialog and install decision always use the latest complete plan.
 export function capturePendingPackageNotices() {
-	const pending = persistentNotificationNames(PREFIX).flatMap((name) => {
+	const pending: Array<(rows: ReadonlySet<string>) => boolean> = [];
+	for (const name of persistentNotificationNames(PREFIX)) {
 		const id = name.slice(PREFIX.length);
-		const offer = COMPACT_ID.test(id) ? recentCompactOffers.get(id) : id;
 		const notice = notificationExists(name);
-		return notice && offer && noticeTargets(offer)
-			? [{ name, notice, rows: offer.split(",") }]
-			: [];
-	});
+		if (!notice || id.startsWith("os:")) continue;
+		const offer = COMPACT_ID.test(id) ? recentCompactOffers.get(id) : id;
+		// Unknown targets cannot prove the incoming plan is already covered.
+		if (!offer || !noticeTargets(offer)) return undefined;
+		const previous = offer.split(",");
+		pending.push(
+			(rows) =>
+				notificationExists(name) === notice &&
+				previous.every((row) => rows.has(row)),
+		);
+	}
+	if (!pending.length) return undefined;
 	return (current: readonly string[]) => {
 		const rows = new Set(current);
 		// An older subset must not mask a version change in another live offer.
-		return (
-			pending.length > 0 &&
-			pending.every(
-				({ name, notice, rows: previous }) =>
-					notificationExists(name) === notice &&
-					previous.every((row) => rows.has(row)),
-			)
-		);
+		return pending.every((unchanged) => unchanged(rows));
 	};
 }
 // #664's bounds: per command, and for the whole pass; past them nothing is proven.

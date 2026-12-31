@@ -12,6 +12,7 @@ import { resolveEventsDir } from "../modules/events/store.ts";
 import { setAptCommandRunnerForTest } from "../modules/system/software-updates.ts";
 import { noticeTargets } from "../modules/system/update-orchestrator/package-notice-proofs.ts";
 import {
+	capturePendingPackageNotices,
 	retireFulfilledPackageNotices,
 	scheduledPackageNoticeIdentity,
 } from "../modules/system/update-orchestrator/package-notice-retirement.ts";
@@ -231,6 +232,22 @@ test("a compact live slot can use its exact offer without history, within the ta
 		}
 	} finally {
 		setOrchestratorStateFilePathForTest(null);
+	}
+});
+
+test("a short live offer cannot mask a compact offer whose rows are unknown", () => {
+	const rows = Array.from({ length: 513 }, (_, i) => `pkg-${i}=2`).sort();
+	const id = scheduledPackageNoticeIdentity(rows.join(","));
+	const name = `update:updates-available:${id}`;
+	const next = ["curl=2", "pkg-0=3"];
+	notificationSend(undefined, NAME, "info", "updates", 0, true);
+	expect(capturePendingPackageNotices()?.(next)).toBe(true);
+	try {
+		notificationSend(undefined, name, "info", "updates", 0, true);
+		expect(notificationExists(name)).toBeDefined();
+		expect(capturePendingPackageNotices()).toBeUndefined();
+	} finally {
+		notificationWithdraw(name);
 	}
 });
 
