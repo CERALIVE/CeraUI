@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import { readStoredStateBytes } from "../system/update-orchestrator/stored-state-file.ts";
 import {
 	decodeAuthorityUtf8,
@@ -11,38 +10,59 @@ const path = "/usr/share/ceralive/carriers/v1.json";
 const maxBytes = 128 * 1024;
 const unavailable = Object.freeze({ kind: "unavailable" } as const);
 
+// Keep first Help off the schema compiler's cold path.
+function validLogin(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		/^[^\p{Cc}\p{Cs}\u2028\u2029]{0,128}$/u.test(value)
+	);
+}
+
+function example(value: unknown) {
+	if (!Array.isArray(value) || value.length !== 4) return undefined;
+	const [apn, username, password, plan]: unknown[] = value;
+	if (
+		typeof apn !== "string" ||
+		!/^[a-zA-Z0-9._-]{1,64}$/.test(apn) ||
+		!validLogin(username) ||
+		!validLogin(password) ||
+		(plan !== "prepaid" &&
+			plan !== "postpaid" &&
+			plan !== "both" &&
+			plan !== "unspecified")
+	)
+		return undefined;
+	return Object.freeze({
+		kind: "example",
+		apn,
+		...(username && { providerUsername: username }),
+		...(password && { providerPassword: password }),
+		plan,
+	} as const);
+}
+
 function parseCatalog(bytes: Uint8Array) {
 	const raw = parseAuthorityJson(decodeAuthorityUtf8(bytes));
-	const { entries } = z
-		.strictObject({ version: z.literal(1), entries: z.unknown() })
-		.parse(raw);
+	if (
+		!raw ||
+		typeof raw !== "object" ||
+		Array.isArray(raw) ||
+		!("version" in raw) ||
+		raw.version !== 1 ||
+		!("entries" in raw) ||
+		Object.keys(raw).length !== 2
+	)
+		return undefined;
+	const { entries } = raw;
 	if (!entries || typeof entries !== "object" || Array.isArray(entries))
 		return undefined;
 
-	const login = z
-		.string()
-		.max(128)
-		.regex(/^[^\p{Cc}\p{Cs}\u2028\u2029]*$/u);
-	const row = z.tuple([
-		z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/),
-		login,
-		login,
-		z.enum(["prepaid", "postpaid", "both", "unspecified"]),
-	]);
-	function example([apn, username, password, plan]: z.infer<typeof row>) {
-		return Object.freeze({
-			kind: "example" as const,
-			apn,
-			...(username && { providerUsername: username }),
-			...(password && { providerPassword: password }),
-			plan,
-		});
-	}
-
-	const index = new Map<string, ReturnType<typeof example>>();
+	const index = new Map<string, NonNullable<ReturnType<typeof example>>>();
 	for (const [code, value] of Object.entries(entries)) {
 		if (!/^[0-9]{5,6}$/.test(code)) return undefined;
-		index.set(code, example(row.parse(value)));
+		const row = example(value);
+		if (!row) return undefined;
+		index.set(code, row);
 	}
 	return (code: string | undefined) => index.get(code ?? "") ?? unavailable;
 }

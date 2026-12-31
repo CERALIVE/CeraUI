@@ -130,6 +130,14 @@ test("the byte limit includes whitespace and rejects one overflow byte", async (
 });
 
 for (const [name, bad] of Object.entries({
+	nil: null,
+	scalar: 1,
+	list: [1, entries],
+	noVersion: { entries, other: 1 },
+	noEntries: { version: 1, other: {} },
+	stringVersion: { version: "1", entries },
+	nullEntries: { version: 1, entries: null },
+	stringEntries: { version: 1, entries: "" },
 	truncated: bytes.subarray(0, -2),
 	utf8: Buffer.from(bytes.toString().replace("user", "usér"), "latin1"),
 	duplicate: '{"version":2,"version":1,"entries":{}}',
@@ -152,6 +160,14 @@ for (const [name, bad] of Object.entries({
 }
 
 for (const [name, invalid] of Object.entries({
+	object: { ...tuple, length: 4 },
+	numericApn: [123, "", "", "both"],
+	numericPassword: ["web", "", 123, "both"],
+	planType: ["web", "", "", ["both"]],
+	surrogate: ["web", "\ud800", "", "both"],
+	paragraph: ["web", "", "\u2029", "both"],
+	longUnicodeUser: ["web", "🚀".repeat(129), "", "both"],
+	longUnicodePassword: ["web", "", "🚀".repeat(129), "both"],
 	partial: ["web", "", ""],
 	extra: [...tuple, "extra"],
 	missing: ["", "", "", "both"],
@@ -176,3 +192,24 @@ for (const [name, invalid] of Object.entries({
 		expect(await load()).toBeUndefined();
 	});
 }
+
+test("published logins allow 128 Unicode code points, not just 128 UTF-16 units", async () => {
+	const login = "🚀".repeat(128);
+	const data = Buffer.from(
+		JSON.stringify({
+			version: 1,
+			entries: { "01234": ["web", login, login, "both"] },
+		}),
+	);
+	const lookup = await createProviderApnReader(
+		digest(data),
+		async () => data,
+	)();
+	expect(lookup?.("01234")).toStrictEqual({
+		kind: "example",
+		apn: "web",
+		providerUsername: login,
+		providerPassword: login,
+		plan: "both",
+	});
+});
