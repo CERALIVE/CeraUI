@@ -2,6 +2,10 @@
 
 ## NETWORK-INGEST GATEWAY (LAN RTMP/SRT) [EXISTS]
 
+MediaMTX devices do not poll the legacy nginx XML statistics endpoint.
+Legacy images still read loopback port 1936. Only successive readings can
+produce a rate, and a failed read retires the prior measurement.
+
 Two image-baked LAN ingest gateways (image-building-pipeline `feat/network-ingest-gateway`
 branch, Todos 14–15) let a phone or OBS on the same LAN publish directly into cerastream
 without going through the cloud relay. CeraUI is the runtime-verification + UI layer; the
