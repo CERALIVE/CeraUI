@@ -45,6 +45,7 @@ import {
 	vi,
 } from "vitest";
 
+import { DESKTOP_CHROME_QUERY } from "$lib/layout";
 import { MODEM_READ_BOUND_MS } from "$lib/modem/async-surface";
 import {
 	ASYNC_OP_TTL_MS,
@@ -53,6 +54,10 @@ import {
 	sweepOperations,
 } from "$lib/rpc/async-operation.svelte";
 import { mergeModemList } from "$lib/rpc/modem-list-merge";
+import {
+	installMediaQueries,
+	type MediaQueryControl,
+} from "../../tests/helpers/media-query";
 import {
 	publishModems,
 	resetModemsFeed,
@@ -743,6 +748,102 @@ describe("help costs one read per opening", () => {
 		expect(status()).toBe("");
 		expect(apnInput().value).toBe("internet");
 		expect(configure).not.toHaveBeenCalled();
+	});
+});
+
+describe("help while the device cannot be reached", () => {
+	const lost = () => resolveMessageKey("network.modem.apnHelp.connectionLost");
+
+	it.each([
+		["an example on screen", undefined],
+		["a request still waiting", holdHelp],
+	])(
+		"blames the lost connection, not the SIM, over %s",
+		async (_name, hold) => {
+			hold?.();
+			mount();
+			await fireEvent.click(helpToggle());
+			await settle();
+
+			setFeedConnected(false);
+			await settle();
+			expect(example()).toBeNull();
+			expect(status()).toBe(lost());
+
+			await fireEvent.click(helpToggle());
+			await fireEvent.click(helpToggle());
+			await settle();
+			expect(status()).toBe(lost());
+			expect(getApnHelp).toHaveBeenCalledTimes(1);
+
+			setFeedConnected(true);
+			await fireEvent.click(helpToggle());
+			await fireEvent.click(helpToggle());
+			await settle();
+			expect(example()).not.toBeNull();
+		},
+	);
+});
+
+describe("turning a phone rebuilds the dialog in its other form", () => {
+	let media: MediaQueryControl;
+	const turn = async (sideways: boolean) => {
+		media.set((query) => sideways && query === DESKTOP_CHROME_QUERY);
+		await settle();
+	};
+
+	beforeEach(() => {
+		media = installMediaQueries(() => false);
+	});
+	afterEach(() => media.restore());
+
+	it("keeps open help open with its example, both ways", async () => {
+		mount();
+		const upright = screen.getByRole("dialog");
+		await type(apnInput(), "typed.apn");
+		await fireEvent.click(helpToggle());
+		await settle();
+
+		for (const sideways of [true, false]) {
+			await turn(sideways);
+			expect(helpToggle().getAttribute("aria-expanded")).toBe("true");
+			expect(byId("modem-apn-help-apn")?.textContent).toBe("web");
+			expect(apnInput().value).toBe("typed.apn");
+		}
+		expect(upright.isConnected).toBe(false);
+		expect(configure).not.toHaveBeenCalled();
+	});
+
+	it("finds an example the device had not answered yet", async () => {
+		const reply = holdHelp();
+		mount();
+		await fireEvent.click(helpToggle());
+		await turn(true);
+		reply.resolve({ ...EXAMPLE, apn: "stale" });
+		await settle();
+
+		expect(byId("modem-apn-help-apn")?.textContent).toBe("web");
+	});
+
+	it("keeps closed help closed, and asks for nothing", async () => {
+		mount();
+		await turn(true);
+
+		expect(helpToggle().getAttribute("aria-expanded")).toBe("false");
+		expect(getApnHelp).not.toHaveBeenCalled();
+	});
+
+	it("still closes help with the dialog", async () => {
+		const view = mount();
+		await fireEvent.click(helpToggle());
+		await turn(true);
+		await cancel(view);
+		await view.reopen();
+		await settle();
+
+		expect(helpToggle().getAttribute("aria-expanded")).toBe("false");
+		expect(status()).toBe("");
+		expect(getApnHelp).toHaveBeenCalledTimes(2);
 	});
 });
 

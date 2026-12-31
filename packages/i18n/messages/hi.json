@@ -1260,6 +1260,7 @@
 	"network.modem.advanced.title": "उन्नत",
 	"network.modem.apn": "APN",
 	"network.modem.apnCopied": "इसी नेटवर्क के किसी दूसरे SIM से कॉपी की गई APN सेटिंग्स",
+	"network.modem.apnHelp.connectionLost": "डिवाइस से कनेक्शन टूट गया। कनेक्शन वापस आने पर, उदाहरण खोजने के लिए यह मदद बंद करके दोबारा खोलें।",
 	"network.modem.apnHelp.exampleNote": "ये आपकी सहेजी हुई सेटिंग्स नहीं हैं और आपके प्लान से अलग हो सकती हैं। कुछ भी बदलने से पहले इनकी तुलना अपनी सेटिंग्स से करें।",
 	"network.modem.apnHelp.exampleTitle": "प्रदाता डेटाबेस से प्रकाशित उदाहरण",
 	"network.modem.apnHelp.intro": "मोबाइल डेटा काम न करने पर भी मॉडेम कनेक्टेड दिख सकता है। हो सकता है कि APN सेटिंग्स आपके प्लान से मेल न खाती हों।",

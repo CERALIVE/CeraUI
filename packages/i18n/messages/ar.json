@@ -1319,6 +1319,7 @@
 	"network.modem.advanced.title": "متقدم",
 	"network.modem.apn": "APN",
 	"network.modem.apnCopied": "إعدادات APN منسوخة من شريحة SIM أخرى على هذه الشبكة",
+	"network.modem.apnHelp.connectionLost": "انقطع الاتصال بالجهاز. عند عودته، أغلق هذه المساعدة وافتحها مجددًا للبحث عن مثال.",
 	"network.modem.apnHelp.exampleNote": "هذه ليست إعداداتك المحفوظة وقد لا تتوافق مع باقتك. قارنها بإعداداتك الحالية قبل تغيير أي شيء.",
 	"network.modem.apnHelp.exampleTitle": "مثال منشور ضمن قاعدة بيانات لإعدادات المزوّدين",
 	"network.modem.apnHelp.intro": "قد يظهر المودم متصلًا بينما لا تعمل بيانات الهاتف المحمول. ربما لا تتوافق إعدادات APN مع باقتك.",

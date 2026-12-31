@@ -1115,6 +1115,7 @@
 	"network.modem.advanced.title": "고급",
 	"network.modem.apn": "APN",
 	"network.modem.apnCopied": "같은 네트워크를 사용하는 다른 SIM에서 복사한 APN 설정",
+	"network.modem.apnHelp.connectionLost": "기기와의 연결이 끊어졌습니다. 연결이 복구되면 이 도움말을 닫았다가 다시 열어 예시를 찾아보세요.",
 	"network.modem.apnHelp.exampleNote": "이 값은 현재 저장된 설정이 아니라 예시이며, 사용 중인 요금제와 맞지 않을 수 있습니다. 변경하기 전에 현재 설정과 비교해 보세요.",
 	"network.modem.apnHelp.exampleTitle": "공개된 통신사 정보 데이터베이스의 예시",
 	"network.modem.apnHelp.intro": "모바일 데이터가 작동하지 않아도 모뎀이 ‘연결됨’으로 표시될 수 있습니다. APN 설정이 요금제와 맞지 않을 수 있습니다.",

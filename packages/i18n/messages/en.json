@@ -1260,6 +1260,7 @@
 	"network.modem.advanced.title": "Advanced",
 	"network.modem.apn": "APN",
 	"network.modem.apnCopied": "APN settings copied from another SIM on this network",
+	"network.modem.apnHelp.connectionLost": "The connection to the device was lost. When it is back, close this help and open it again to look for an example.",
 	"network.modem.apnHelp.exampleNote": "These are not your saved settings and may not match your plan. Compare them before you change anything.",
 	"network.modem.apnHelp.exampleTitle": "Published example from a provider database",
 	"network.modem.apnHelp.intro": "A modem can show as connected while mobile data does not work. The APN settings may not match your plan.",

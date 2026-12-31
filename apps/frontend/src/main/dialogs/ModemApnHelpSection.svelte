@@ -9,11 +9,15 @@
   An answer belongs to one opening, and to the SIM it was asked for. It may be
   asked for, shown or accepted only while `exampleAllowed` holds. Losing that
   withdraws it, and `lookup` keeps a reply already on its way from bringing it
-  back. Closing the dialog closes this section too, whatever else is pending.
+  back.
+
+  The dialog owns `open`, because turning a phone rebuilds everything inside it.
+  A section rebuilt while open asks again. Closing the dialog closes this too.
 -->
 <script lang="ts">
 import { m } from '@ceraui/i18n/svelte';
 import type { Modem, ModemApnHelpOutput } from '@ceraui/rpc/schemas';
+import { onMount } from 'svelte';
 
 import CollapsibleSection from '$lib/components/custom/CollapsibleSection.svelte';
 import { loadWithinBound } from '$lib/modem/async-surface';
@@ -24,7 +28,7 @@ import { getIsConnected } from '$lib/rpc/subscriptions.svelte';
 import { simIccid } from './modem-detail';
 
 interface Props {
-	dialogOpen: boolean;
+	open: boolean;
 	modem: Modem;
 	deviceId: string | number;
 	/** False once the SIM or modem this dialog was opened on has changed. */
@@ -34,14 +38,13 @@ interface Props {
 }
 
 let {
-	dialogOpen,
+	open = $bindable(),
 	modem,
 	deviceId,
 	sameModem,
 	automaticApn,
 }: Props = $props();
 
-let open = $state(false);
 let answer = $state.raw<ModemApnHelpOutput | undefined>(undefined);
 let looking = $state(false);
 let lookup = 0;
@@ -50,7 +53,7 @@ const simConfirmed = $derived(
 	deriveSim(modem).presence === 'present' && simIccid(modem.iccid) !== undefined,
 );
 const exampleAllowed = $derived(
-	open && dialogOpen && sameModem && simConfirmed && getIsConnected(),
+	open && sameModem && simConfirmed && getIsConnected(),
 );
 const example = $derived(answer?.kind === 'example' ? answer : undefined);
 const loginMissing = $derived(
@@ -71,6 +74,7 @@ const planText = $derived.by(() => {
 });
 const statusText = $derived.by(() => {
 	if (!open) return '';
+	if (!getIsConnected()) return m['network.modem.apnHelp.connectionLost']();
 	if (looking) return m['network.modem.apnHelp.looking']();
 	return example
 		? m['network.modem.apnHelp.exampleTitle']()
@@ -84,11 +88,9 @@ function withdraw(): void {
 }
 
 $effect(() => {
-	if (!dialogOpen) open = false;
-});
-$effect(() => {
 	if (!exampleAllowed) withdraw();
 });
+onMount(() => void findExample());
 
 async function findExample(): Promise<void> {
 	if (!exampleAllowed) return;

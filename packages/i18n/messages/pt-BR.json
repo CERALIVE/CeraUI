@@ -1286,6 +1286,7 @@
 	"network.modem.advanced.title": "Avançado",
 	"network.modem.apn": "APN",
 	"network.modem.apnCopied": "Configurações de APN copiadas de outro SIM desta rede",
+	"network.modem.apnHelp.connectionLost": "A conexão com o dispositivo foi perdida. Quando ela voltar, feche esta ajuda e abra-a de novo para procurar um exemplo.",
 	"network.modem.apnHelp.exampleNote": "Estas não são as suas configurações salvas e podem não corresponder ao seu plano. Compare antes de mudar qualquer coisa.",
 	"network.modem.apnHelp.exampleTitle": "Exemplo publicado em um banco de dados de operadoras",
 	"network.modem.apnHelp.intro": "Um modem pode aparecer como conectado mesmo quando os dados móveis não funcionam. Talvez as configurações de APN não correspondam ao seu plano.",

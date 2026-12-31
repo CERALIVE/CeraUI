@@ -457,6 +457,12 @@ const savePending = $derived(isOperationPending(configKey));
 // every future modem on the diagnostics panel.
 let advancedOpen = $state(false);
 
+// Held here so that turning a phone, which rebuilds the dialog, leaves it open.
+let apnHelpOpen = $state(false);
+$effect(() => {
+	if (!open || !offersApnHelp(modem)) apnHelpOpen = false;
+});
+
 function currentIdentity(): ModemIdentity {
 	return readModemIdentity(deviceId, modem);
 }
@@ -676,6 +682,14 @@ let unconfirmedExpectation = $state<ModemConfigSent | undefined>(undefined);
 // would tell an operator their check failed before they made one.
 let reconcileUnresolved = $state(false);
 
+function deviceReports(expected: ModemConfigSent): boolean {
+	return modemConfigEchoMatches(expected, {
+		networkTypeActive: modem.network_type?.active ?? null,
+		config: modem.config,
+		usagePolicy: modem.data_usage_policy,
+	});
+}
+
 // Confirm a configure once a broadcast `modem` echo proves the device stored
 // what we sent (configure-echo predicate). A `connecting → connected` cycle on
 // any re-attach must NOT confirm — only a matching stored config does. Closes
@@ -703,15 +717,7 @@ $effect(() => {
 		saveUnconfirmed = true;
 		return;
 	}
-	if (
-		phase === 'pending' &&
-		modemConfigEchoMatches(expected, {
-			networkTypeActive: modem.network_type?.active ?? null,
-			config: modem.config,
-		})
-	) {
-		confirmOperation(configKey);
-	}
+	if (phase === 'pending' && deviceReports(expected)) confirmOperation(configKey);
 });
 
 /**
@@ -727,12 +733,7 @@ $effect(() => {
 function reconcileSave() {
 	const expected = unconfirmedExpectation;
 	if (!expected) return;
-	if (
-		modemConfigEchoMatches(expected, {
-			networkTypeActive: modem.network_type?.active ?? null,
-			config: modem.config,
-		})
-	) {
+	if (deviceReports(expected)) {
 		saveUnconfirmed = false;
 		unconfirmedExpectation = undefined;
 		reconcileUnresolved = false;
@@ -792,6 +793,7 @@ async function handleSave() {
 		apn: input.apn,
 		username: input.username,
 		password: input.password,
+		...policyChange,
 	};
 	const result = await osCommand({
 		key: attempt.key,
@@ -842,6 +844,15 @@ async function handleSave() {
 			apn: applied.apn,
 			username: applied.username,
 			password: applied.password,
+			// A bound this save did not send is not its to wait for.
+			data_usage_cycle_day:
+				policyChange.data_usage_cycle_day === undefined
+					? undefined
+					: (applied.data_usage_cycle_day ?? null),
+			data_usage_threshold_bytes:
+				policyChange.data_usage_threshold_bytes === undefined
+					? undefined
+					: (applied.data_usage_threshold_bytes ?? null),
 		};
 		// The echo may have settled this save already, or its limit may have passed.
 		if (saveExpected) saveExpected = stored;
@@ -1965,9 +1976,9 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 				<ModemApnHelpSection
 					automaticApn={formData.autoconfig && !autoApnUnsupported}
 					{deviceId}
-					dialogOpen={open}
 					{modem}
 					sameModem={!draftRetired}
+					bind:open={apnHelpOpen}
 				/>
 			{/if}
 		</fieldset>

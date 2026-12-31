@@ -898,4 +898,94 @@ describe("the usage policy across several saves from one open form", () => {
 			"open",
 		);
 	});
+
+	/**
+	 * The connection settings already match here, so they prove nothing about the
+	 * usage limit. Only the limit the device reports, or its answer, does.
+	 */
+	describe.each([
+		["the limit", () => typeLimit("20"), [20, 17]],
+		["the day", () => pickDay("3"), [10, 3]],
+		["a cleared limit", () => typeLimit(""), [undefined, 17]],
+		["a cleared day", () => pickDay(""), [10, undefined]],
+	] as Array<[string, () => Promise<void>, Bounds]>)(
+		"a save that changes only %s",
+		(_name, edit, stored) => {
+			const dialogOpen = () =>
+				screen.queryByRole("dialog")?.getAttribute("data-state") === "open";
+			const refusal = () =>
+				screen.queryByTestId("modem-save-refused")?.dataset.refusal;
+
+			it("stays open to show the refusal", async () => {
+				const answer = hold();
+				const view = open([10, 17]);
+				await edit();
+				await save();
+				await settle();
+				expect(dialogOpen()).toBe(true);
+				await view.broadcast(reporting("internet", [10, 17]));
+
+				await answer(REFUSED);
+				expect(dialogOpen()).toBe(true);
+				expect(refusal()).toBe("write_failed");
+			});
+
+			it("closes once the device reports the new value", async () => {
+				const answer = hold();
+				const view = open([10, 17]);
+				await edit();
+				await save();
+				await view.broadcast(reporting("internet", stored));
+				expect(dialogOpen()).toBe(false);
+				await answer(receipt(0, stored));
+				expect(refusal()).toBeUndefined();
+			});
+
+			it("is not called saved by a check while the old value stands", async () => {
+				hold();
+				const view = open([10, 17]);
+				await edit();
+				await save();
+				await outlive();
+				const check = () =>
+					fireEvent.click(screen.getByTestId("modem-save-reconcile"));
+
+				await check();
+				expect(
+					screen.queryByTestId("modem-save-reconcile-unresolved"),
+				).not.toBeNull();
+
+				await view.broadcast(reporting("internet", stored));
+				await check();
+				expect(screen.queryByTestId("modem-save-unconfirmed")).toBeNull();
+			});
+		},
+	);
+
+	it("waits for the limit when the new APN is reported first", async () => {
+		const answer = hold();
+		const view = open([10, 17]);
+		await typeLimit("20");
+		await saveApn("first");
+		await view.broadcast(reporting("first", [10, 17]));
+		await answer(REFUSED);
+
+		expect(screen.getByTestId("modem-save-refused").dataset.refusal).toBe(
+			"write_failed",
+		);
+		expect([apnInput().value, ...shown()]).toEqual(["first", "20", "17"]);
+	});
+
+	it("closes on the limit the device stored, not the one that was typed", async () => {
+		const answer = hold();
+		const view = open([10, 17]);
+		await typeLimit("20");
+		await save();
+		await answer(receipt(0, [15, 17]));
+		await view.broadcast(reporting("internet", [15, 17]));
+
+		expect(screen.queryByRole("dialog")?.getAttribute("data-state")).not.toBe(
+			"open",
+		);
+	});
 });

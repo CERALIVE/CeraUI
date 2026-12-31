@@ -1275,6 +1275,7 @@
 	"network.modem.advanced.title": "Erweitert",
 	"network.modem.apn": "APN",
 	"network.modem.apnCopied": "APN-Einstellungen von einer anderen SIM in diesem Netz kopiert",
+	"network.modem.apnHelp.connectionLost": "Die Verbindung zum Gerät wurde getrennt. Sobald sie wieder besteht, schließe diese Hilfe und öffne sie erneut, um nach einem Beispiel zu suchen.",
 	"network.modem.apnHelp.exampleNote": "Diese Werte sind nicht deine gespeicherten Einstellungen und passen vielleicht nicht zu deinem Tarif. Vergleiche sie mit deinen Einstellungen, bevor du etwas änderst.",
 	"network.modem.apnHelp.exampleTitle": "Veröffentlichtes Beispiel aus einer Anbieterdatenbank",
 	"network.modem.apnHelp.intro": "Ein Modem kann als verbunden angezeigt werden, obwohl mobile Daten nicht funktionieren. Vielleicht passen die APN-Einstellungen nicht zu deinem Tarif.",
