@@ -411,7 +411,10 @@ interface SaveAttempt {
 	/** The form as sent, then as the device stored it. */
 	form: ModemForm;
 	accepted: boolean;
-	/** What the device reports cannot be pinned on this save. */
+	/**
+	 * The device already reported these settings when they were sent, or an earlier
+	 * save is still open. A report then says nothing about this save.
+	 */
 	readonly needsAnswer: boolean;
 }
 let saveAttempt: SaveAttempt | undefined;
@@ -692,21 +695,12 @@ function deviceReports(expected: ModemConfigSent): boolean {
 	});
 }
 
-// A report settles a save only when it is news. Settings the device already
-// reported when the save was sent, or that an earlier open save may have stored,
-// say nothing about this one. Taking them as proof closed the dialog on the state
-// from before the save and hid its refusal. Then only the answer counts.
-function provesSave(expected: ModemConfigSent): boolean {
-	return (
-		(saveAttempt?.accepted === true || saveAttempt?.needsAnswer === false) &&
-		deviceReports(expected)
-	);
-}
-
-// Confirm a configure once a broadcast `modem` echo proves the device stored
-// what we sent (configure-echo predicate). A `connecting → connected` cycle on
-// any re-attach must NOT confirm — only a matching stored config does. Closes
-// the dialog on confirm; releases the snapshot on any terminal phase.
+// Confirm a configure once the device has accepted THIS save and a broadcast `modem`
+// echo proves it stored what we sent (configure-echo predicate). An echo alone is
+// not enough: it can come before a refusal, or from an earlier save. A
+// `connecting → connected` cycle on any re-attach must NOT confirm — only a
+// matching stored config does. Closes the dialog on confirm; releases the
+// snapshot on any terminal phase.
 $effect(() => {
 	const expected = saveExpected;
 	if (!expected) return;
@@ -730,7 +724,9 @@ $effect(() => {
 		saveUnconfirmed = true;
 		return;
 	}
-	if (phase === 'pending' && provesSave(expected)) confirmOperation(configKey);
+	if (phase === 'pending' && saveAttempt?.accepted && deviceReports(expected)) {
+		confirmOperation(configKey);
+	}
 });
 
 /**
@@ -746,7 +742,9 @@ $effect(() => {
 function reconcileSave() {
 	const expected = unconfirmedExpectation;
 	if (!expected) return;
-	if (provesSave(expected)) {
+	// Without an answer, a report has to be news to say anything about this save.
+	const provable = saveAttempt?.accepted || saveAttempt?.needsAnswer === false;
+	if (provable && deviceReports(expected)) {
 		saveUnconfirmed = false;
 		unconfirmedExpectation = undefined;
 		reconcileUnresolved = false;

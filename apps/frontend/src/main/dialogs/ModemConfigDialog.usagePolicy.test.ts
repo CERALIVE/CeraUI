@@ -908,7 +908,7 @@ describe("the usage policy across several saves from one open form", () => {
 
 	/**
 	 * The connection settings already match here, so they prove nothing about the
-	 * usage limit. Only the limit the device reports, or its answer, does.
+	 * usage limit.
 	 */
 	describe.each([
 		["the limit", () => typeLimit("20"), [20, 17]],
@@ -937,14 +937,15 @@ describe("the usage policy across several saves from one open form", () => {
 				expect(refusal()).toBe("write_failed");
 			});
 
-			it("closes once the device reports the new value", async () => {
+			it("closes on the answer, not on the report before it", async () => {
 				const answer = hold();
 				const view = open([10, 17]);
 				await edit();
 				await save();
 				await view.broadcast(reporting("internet", stored));
-				expect(dialogOpen()).toBe(false);
+				expect(dialogOpen()).toBe(true);
 				await answer(receipt(0, stored));
+				expect(dialogOpen()).toBe(false);
 				expect(refusal()).toBeUndefined();
 			});
 
@@ -968,6 +969,18 @@ describe("the usage policy across several saves from one open form", () => {
 			});
 		},
 	);
+
+	it("shows a refusal that follows a report of the new settings", async () => {
+		const answer = hold();
+		const view = open([10, 17]);
+		await saveApn("first");
+		await view.broadcast(reporting("first", [10, 17]));
+		await answer(REFUSED);
+
+		expect(screen.getByTestId("modem-save-refused").dataset.refusal).toBe(
+			"write_failed",
+		);
+	});
 
 	it("waits for the limit when the new APN is reported first", async () => {
 		const answer = hold();

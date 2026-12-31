@@ -37,16 +37,17 @@ connection Help says so, also once it is back, until Help is opened again.
 Turning a phone rebuilds the dialog. Help stays open and requests the example
 again.
 
-Save closes the dialog when the device reports every setting that was sent,
-including a changed usage limit or cycle day. A refusal keeps it open. The
+Save closes the dialog when the device has accepted this save and reports every
+setting that was sent, including a changed usage limit or cycle day. A report
+that comes before the answer does not close it. A refusal keeps it open. The
 device stores the connection settings before the usage limit and cycle day. If
 it refuses only those two, the dialog says that the connection settings are
 saved. A failed write can leave part of a save stored, and the dialog says that.
 
-A report settles a save only when it is news. If the device already reported
-those settings when they were sent, or an earlier save is still open, only the
-answer to this save closes the dialog. **Check again** follows the same rule. A
-save that nothing confirms is shown as unclear, not as accepted.
+A save that nothing confirms is shown as unclear, not as accepted. **Check
+again** then compares it with what the device reports. If no answer came, that
+settles it only when the report is news: the device did not report those settings
+when they were sent, and no earlier save was open.
 
 ### How modems appear
 
