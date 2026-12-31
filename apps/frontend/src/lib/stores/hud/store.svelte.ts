@@ -38,6 +38,7 @@ import {
 	createStalenessClock,
 	type InterfaceFreshnessMap,
 	interfaceFingerprints,
+	NETIF_STALE_MS,
 	shouldClockRun,
 	staleInterfaceIds,
 	trackInterfaceFreshness,
@@ -105,9 +106,9 @@ function createHudStore(): HudStore {
 	let prevWifi: unknown;
 	let prevConnected: boolean | undefined;
 
-	// Plain (like the prev* refs) so updating it inside the tracking effect never
-	// re-triggers that effect; staleness still tracks nowTick via the snapshot.
+	// Keep the previous snapshot outside the reactive graph.
 	let freshness: InterfaceFreshnessMap = new Map();
+	let observed = $state.raw<InterfaceFreshnessMap>(freshness);
 
 	const clock = createStalenessClock(
 		() =>
@@ -194,12 +195,6 @@ function createHudStore(): HudStore {
 				prevWifi = wifi;
 			}
 
-			freshness = trackInterfaceFreshness(
-				freshness,
-				interfaceFingerprints(modems, wifi, getNetif()),
-				t,
-			);
-
 			const connected = getIsConnected();
 			if (connected) {
 				timestamps.connectionLostAt = null;
@@ -208,6 +203,36 @@ function createHudStore(): HudStore {
 				timestamps.connectionLostAt = t;
 			}
 			prevConnected = connected;
+		});
+
+		$effect(() => {
+			const netif = getNetif();
+			freshness = trackInterfaceFreshness(
+				freshness,
+				interfaceFingerprints(getModems(), getWifi(), netif),
+				Date.now(),
+			);
+			observed = freshness;
+			// The idle HUD has no interval. Wake at each outstanding deadline
+			// even if a sibling continues to report fresh samples.
+			const timers = new Set<number>();
+			for (const [name, entry] of Object.entries(netif ?? {})) {
+				const sample = freshness.get(name);
+				if (entry.sampledAt !== undefined && sample)
+					timers.add(sample.lastChangedAt + NETIF_STALE_MS);
+			}
+			const now = Date.now();
+			if (timers.size) nowTick = now;
+			const pending = [...timers]
+				.filter((at) => at > now)
+				.map((at) =>
+					setTimeout(() => {
+						nowTick = Date.now();
+					}, at - now),
+				);
+			return () => {
+				for (const timer of pending) clearTimeout(timer);
+			};
 		});
 
 		// Resume/stop the clock when a reactive gate input changes: `sync()` reads
@@ -223,7 +248,7 @@ function createHudStore(): HudStore {
 			readSources(),
 			timestamps,
 			nowTick,
-			staleInterfaceIds(freshness, nowTick),
+			staleInterfaceIds(observed, nowTick),
 			getLinkNames(),
 		);
 

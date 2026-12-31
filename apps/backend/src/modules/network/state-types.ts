@@ -10,6 +10,7 @@ export type NetifState = Record<
 		up: boolean;
 		tp: number;
 		txb: number;
+		sampledAt?: number;
 		error: number;
 	}
 >;

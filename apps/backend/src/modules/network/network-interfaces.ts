@@ -734,6 +734,7 @@ function syncNetifState(): void {
 			up: i.enabled,
 			tp: i.tp,
 			txb: i.txb,
+			...(i.sampledAt !== undefined && { sampledAt: i.sampledAt }),
 			error: i.error,
 		};
 	}
@@ -1180,7 +1181,7 @@ function publishIfconfigEntries(
 				...(netmask !== undefined ? { netmask } : {}),
 				txb: txBytes,
 				rxb: rxBytes,
-				sampledAt: now,
+				...(txBytesMatch && rxBytesMatch && { sampledAt: now }),
 				tx_bps: txBps,
 				rx_bps: rxBps,
 				tp,
@@ -1530,6 +1531,7 @@ type NetworkInterfaceResponseMessage = {
 		ipv6Eligible?: boolean;
 		error?: string;
 		same_subnet_group?: string;
+		sampledAt?: number;
 		tx_bps?: number;
 		rx_bps?: number;
 		dongle?: DongleMarker | null;
@@ -1571,6 +1573,9 @@ export function netIfBuildMsg() {
 				}),
 			...(networkInterface.ip !== undefined ? { ip: networkInterface.ip } : {}),
 			tp: networkInterface.tp,
+			...(networkInterface.sampledAt !== undefined && {
+				sampledAt: networkInterface.sampledAt,
+			}),
 			enabled: isBondCandidate(i, networkInterface),
 			...(networkInterface.tx_bps !== undefined
 				? { tx_bps: networkInterface.tx_bps }

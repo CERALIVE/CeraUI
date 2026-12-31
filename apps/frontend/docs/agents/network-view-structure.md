@@ -2,6 +2,11 @@
 
 ## NETWORK VIEW STRUCTURE [EXISTS]
 
+For devices sending `netif.sampledAt`, the HUD compares the device's counter
+sample per interface, not the traffic volume. A new sample refreshes an idle
+row. Replaying one does not. Two missed five-second polls plus a second of
+slack mark the reading stale. Disconnect and older-device rules are unchanged.
+
 The destination uses a compact card/row rhythm. Ethernet states bond membership
 once, in `BondToggle`, rather than repeating it as Connected/Off beside the IP.
 `NetworkView` still applies the shared marker-plus-modem-claim handover before

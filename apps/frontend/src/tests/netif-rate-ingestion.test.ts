@@ -46,6 +46,7 @@ describe("netif ingestion — measured rate fields", () => {
 				tp: 59376320,
 				enabled: true,
 				tx_bps: 94964126,
+				sampledAt: 0,
 				rx_bps: 1288584,
 			},
 		});
@@ -53,6 +54,9 @@ describe("netif ingestion — measured rate fields", () => {
 		const eth0 = getNetif()?.eth0;
 		expect(eth0).toBeDefined();
 		expect(eth0?.tx_bps).toBe(94964126);
+		expect(eth0?.sampledAt).toBe(0);
+		handlers.message?.("netif", { eth0: { tp: 0, enabled: true } });
+		expect(getNetif()?.eth0?.sampledAt).toBeUndefined();
 		expect(eth0?.rx_bps).toBe(1288584);
 	});
 
