@@ -2257,6 +2257,14 @@ test.describe("Capability truthfulness (functional)", () => {
 		await openWifiCapabilities(page);
 		await expect(strip).toBeVisible({ timeout: 15_000 });
 		await expect(strip).toHaveAttribute("data-generation", "wifi6");
+		const details = page.getByTestId("wifi-interface-details").filter({ has: strip });
+		await expect(details.locator("summary")).toHaveCount(1);
+		await expect(details.locator("bdi")).toBeVisible();
+		await expect(details.getByText("Radio capabilities", { exact: true })).toBeVisible();
+		await test.info().attach("wifi-details", {
+			body: await details.screenshot(),
+			contentType: "image/png",
+		});
 
 		// The badge is the wire's own verdict and nothing else — the shipped
 		// RTL8852BE prints all-zero EHT structures, so a UI that inferred it from

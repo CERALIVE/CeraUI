@@ -15,6 +15,7 @@ import {
 } from '@lucide/svelte';
 import Badge from '$lib/components/custom/Badge.svelte';
 import BondToggle from '$lib/components/custom/BondToggle.svelte';
+import WifiInterfaceDetails from '$lib/components/custom/WifiInterfaceDetails.svelte';
 import { LazyDialog, lazyDialog } from '$lib/components/dialogs';
 import { Button } from '$lib/components/ui/button';
 import * as Popover from '$lib/components/ui/popover';
@@ -405,22 +406,10 @@ $effect(() => {
 						{/if}
 					{/snippet}
 					{#snippet details()}
-						<details class="group/radio ps-5" data-testid="wifi-interface-details" data-device={id}>
-							<summary
-								class="text-muted-foreground hover:text-foreground flex min-h-[var(--touch-target-min)] cursor-pointer list-none items-center gap-1.5 text-xs font-medium select-none"
-								data-testid="wifi-details-toggle"
-								data-device={id}
-							>
-								<ChevronRight
-									aria-hidden="true"
-									class="size-3.5 shrink-0 transition-transform group-open/radio:rotate-90 rtl:rotate-180 rtl:group-open/radio:-rotate-90"
-								/>
-								{m['network.status.details']()}
-							</summary>
-							<div class="text-muted-foreground space-y-2 ps-5 pb-1 text-xs">
-							<p class="wrap-anywhere">{m['networking.labels.interface']()} <bdi class="font-mono">{iface.ifname}</bdi></p>
+						<div class="ps-5">
+						<WifiInterfaceDetails ifname={iface.ifname} device={id}>
 							{#if cap}
-							<div class="space-y-1.5" data-testid="wifi-capabilities" data-device={id} data-generation={cap.generation} data-phy={cap.phy}>
+							<div class="space-y-1.5 pt-1 pb-2" data-testid="wifi-capabilities" data-device={id} data-generation={cap.generation} data-phy={cap.phy}>
 							<p class="text-foreground font-medium">{m['network.wifiCapability.disclosure']()}</p>
 							<div class="flex flex-wrap items-center gap-1.5">
 								<!-- NEVER inferred: the shipped RTL8852BE prints all-zero EHT
@@ -531,8 +520,8 @@ $effect(() => {
 							{/if}
 							</div>
 							{/if}
-							</div>
-						</details>
+						</WifiInterfaceDetails>
+						</div>
 					{/snippet}
 				</NetworkRow>
 			{/each}
