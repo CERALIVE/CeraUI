@@ -136,6 +136,11 @@ const routerCellularIdentities = new Map<string, PhysicalDeviceRecord>();
  */
 let readIdPaths: ModemIdPathReader = readModemIdPaths;
 
+/** Verify a lease without publishing a new map or falling back to cached paths. */
+export async function readCurrentModemKey(ifname: string) {
+	return deriveModemStableKey((await readIdPaths()).get(ifname));
+}
+
 /** Test seam, mirroring the `set*Runner` convention. */
 export function setModemIdPathReader(reader: ModemIdPathReader | null): void {
 	readIdPaths = reader ?? readModemIdPaths;

@@ -312,6 +312,7 @@ async function refreshRetained(
 	const current = getModem(id);
 	if (!before || !current || current.config) return;
 	if (
+		(before.iccid !== undefined && before.iccid !== current.iccid) ||
 		(before.sim_object !== undefined &&
 			before.sim_object !== current.sim_object) ||
 		(before.device_identifier !== undefined &&

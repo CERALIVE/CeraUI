@@ -36,10 +36,42 @@ import { deriveModemStableKey } from "@ceraui/rpc/schemas";
 import { mockModems } from "../../mocks/mock-config.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 
-import { getModemIdPath } from "./modem-wire-producer.ts";
-import { getModem } from "./modems-state.ts";
+import { readReadyModemSim } from "./modem-registration.ts";
+import { getModemIdPath, readCurrentModemKey } from "./modem-wire-producer.ts";
+import { getModem, type Modem } from "./modems-state.ts";
 
 const MM_INDEX_RE = /(?:^|\/)(\d+)$/;
+
+/** A modem index is reusable, even when its SIM object path also matches. */
+export async function matchesRegisteredModem(
+	id: number,
+	modem: Modem,
+	key = modemStableKeyForIfname(modem.ifname),
+) {
+	// Only ModemManager registrations carry a SIM object. Synthetic rows
+	// without a registration have no ModemManager target to look up.
+	if (!modem.sim_object && !modem.device_identifier && !modem.iccid)
+		return true;
+	if (!key || !modem.iccid || !modem.sim_object) return false;
+	try {
+		if ((await readCurrentModemKey(modem.ifname)) !== key) return false;
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+		return false;
+	}
+	const fresh = await readReadyModemSim(id, "private");
+	if (!fresh || fresh === "unreadable") return false;
+	const { modemInfo, simInfo } = fresh;
+	return (
+		getModem(id)?.config === modem.config &&
+		modemStableKeyForId(id) === key &&
+		modemInfo["modem.generic.device-identifier"] === modem.device_identifier &&
+		modemInfo["modem.generic.sim"] === modem.sim_object &&
+		modemInfo["modem.generic.ports"].find((port) => port.endsWith(" (net)")) ===
+			`${modem.ifname} (net)` &&
+		simInfo["sim.properties.iccid"] === modem.iccid
+	);
+}
 
 export function modemStableKeyForIfname(ifname: string): string | undefined {
 	if (ifname === "") return undefined;

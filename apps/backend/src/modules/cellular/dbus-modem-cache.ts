@@ -341,7 +341,9 @@ export class DbusModemCache {
 
 	#publish(views: readonly DbusModemView[]): void {
 		const reading: BusReading = {
-			service: this.#service,
+			// A failed observation cannot identify the maker of a new copy
+			// for a replacement SIM. Keep the service for earlier proven copies.
+			service: this.#state.authority === "demoted" ? {} : this.#service,
 			views,
 			complete: this.#state.authority === "authoritative",
 		};

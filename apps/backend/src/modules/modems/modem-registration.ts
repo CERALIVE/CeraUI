@@ -913,12 +913,16 @@ export async function refreshModemStatus(id: ModemId): Promise<void> {
 			path !== modem.sim_object &&
 			isSimObjectPath(path)) ||
 		deriveSimPresence(modemInfo) === "absent";
-	let current = modem;
-	if (replaced) {
-		const sim = isSimObjectPath(path)
-			? await mmGetSim(Number(path.slice(path.lastIndexOf("/") + 1)))
+	// ModemManager can reuse both object numbers after a missed restart.
+	// A missing reading is not evidence of a different card.
+	const sim =
+		isSimObjectPath(path) && (replaced || (modem.sim_object && modem.iccid))
+			? await mmGetSim(Number(path.slice(path.lastIndexOf("/") + 1)), "private")
 			: undefined;
-		if (getModem(id) !== modem) return;
+	if (getModem(id) !== modem) return;
+	const iccid = sim?.["sim.properties.iccid"]?.trim();
+	let current = modem;
+	if (replaced || (iccid && iccid !== modem.iccid)) {
 		const {
 			iccid: _old,
 			home_network: _home,
@@ -926,7 +930,6 @@ export async function refreshModemStatus(id: ModemId): Promise<void> {
 			apnCopy: _copy,
 			...retained
 		} = modem;
-		const iccid = sim?.["sim.properties.iccid"].trim();
 		current = {
 			...retained,
 			sim_network: sim?.["sim.properties.operator-name"] ?? "",
