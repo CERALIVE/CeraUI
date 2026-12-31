@@ -3,6 +3,9 @@
 The backend runs on the streaming device. It serves the web app over HTTP and handles device commands over WebSocket using oRPC.
 It controls `cerastream` and supervises the separate `srtla_send` process.
 
+[Stream health](docs/agents/raw-active-encode-bridge-session-vs-connection-lifetime.md)
+allows one output frame interval before treating a repeated count as a stall.
+
 [Run locally](#development) · [Find the code](#structure) · [Test safely](#tests) · [Diagnose a failed start](#start-failure-diagnostics) · [System Logs](docs/agents/device-logs.md)
 
 ## Development

@@ -54,6 +54,12 @@ been observed, the grace cannot re-arm within that session. If the initial
 counter stays flat through the deadline, or stalls after frame flow, the next
 health evaluation reports no video.
 
+After frame flow starts, a camera loss or recovery can repeat the current
+counter before the next output frame is due. Keep the prior verdict for less
+than one frame at the reported output rate. Measure from the first sight of
+that count so repeated updates cannot postpone a stall. Without a usable rate
+(at least 1 fps), compare counts as before. Standby still takes priority.
+
 Coverage: `tests/liveness-bridge-reconnect.test.ts` (the blip drives the real
 `close`/`error` handlers over an injected socket; the engine-authored stop, the
 fresh-start reset, and both cold-start cases are the controls).
