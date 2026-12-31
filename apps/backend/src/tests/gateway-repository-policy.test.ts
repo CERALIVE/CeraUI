@@ -102,6 +102,41 @@ describe("host repository policy reaches route application", () => {
 				String(message).includes("via uplink-a"),
 			),
 		).toBe(true);
+		for (const at of [122_000, 138_000]) {
+			const before = h.installed.length;
+			clock.mockReturnValue(at - 1);
+			await updateGwWrapper(false, deps);
+			expect(h.installed).toHaveLength(before);
+			clock.mockReturnValue(at);
+			await updateGwWrapper(false, deps);
+			expect(h.installed).toHaveLength(before + 1);
+		}
+		const recovered = {
+			...deps,
+			probes: {
+				...deps.probes,
+				probeRepository: () => h.deps.probes.probeRepository("uplink-b"),
+			},
+		};
+		clock.mockReturnValue(154_000);
+		await updateGwWrapper(false, recovered);
+		clock.mockReturnValue(156_000);
+		await updateGwWrapper(false, recovered);
+		expect(h.installed).toHaveLength(7);
+		const changed = {
+			...deps,
+			probes: {
+				...deps.probes,
+				probeRepository: async () => deriveVerdict([]),
+			},
+		};
+		const before = info.mock.calls.length;
+		await updateGwWrapper(true, changed);
+		expect(
+			info.mock.calls
+				.slice(before)
+				.some(([message]) => String(message).includes("via uplink-b")),
+		).toBe(true);
 	});
 	test.each([4, 6] as const)(
 		"the sole TLS-impaired uplink still applies its working IPv%i fallback",
