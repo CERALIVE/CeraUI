@@ -1155,6 +1155,7 @@ function publishIfconfigEntries(
 				tp = txBytes - previous.txb;
 			}
 
+			const complete = Boolean(txBytesMatch && rxBytesMatch);
 			const elapsedMs =
 				previous?.sampledAt !== undefined ? now - previous.sampledAt : 0;
 			const txBps = computeInterfaceRate(txBytes, previous?.txb, elapsedMs);
@@ -1179,12 +1180,17 @@ function publishIfconfigEntries(
 				...(ipv6 && { ipv6 }),
 				...(inetAddr !== undefined ? { ip: inetAddr } : {}),
 				...(netmask !== undefined ? { netmask } : {}),
-				txb: txBytes,
-				rxb: rxBytes,
-				...(txBytesMatch && rxBytesMatch && { sampledAt: now }),
-				tx_bps: txBps,
-				rx_bps: rxBps,
-				tp,
+				// Never advance half the baseline or mark a cached rate as a new read.
+				txb: complete ? txBytes : (previous?.txb ?? 0),
+				rxb: complete ? rxBytes : (previous?.rxb ?? 0),
+				...(complete
+					? { sampledAt: now }
+					: previous?.sampledAt !== undefined && {
+							sampledAt: previous.sampledAt,
+						}),
+				tx_bps: complete ? txBps : (previous?.tx_bps ?? 0),
+				rx_bps: complete ? rxBps : (previous?.rx_bps ?? 0),
+				tp: complete ? tp : (previous?.tp ?? 0),
 				enabled,
 				error,
 				...(usb ? { usb } : {}),

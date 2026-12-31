@@ -10,7 +10,9 @@
  * TOTAL BANDWIDTH read `0 kbps` on a device genuinely carrying ~95 Mbit/s
  * (confirmed on a Rock 5B+ against the Device Stats widget as ground truth).
  */
+import { flushSync } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { destroyHudStore, getHudState } from "$lib/stores/hud.svelte";
 
 const handlers: { message?: (t: string, d: unknown, s?: number) => void } = {};
 
@@ -37,6 +39,36 @@ describe("netif ingestion — measured rate fields", () => {
 	beforeEach(() => {
 		resetState();
 		initSubscriptions();
+	});
+
+	it("expires only the frozen twin while idle, recovers and cancels pending wakes", () => {
+		vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+		const push = (a: number, b: number) => {
+			const row = { tp: 0, enabled: true, ip: "192.168.8.100" };
+			handlers.message?.("netif", {
+				eth1: { ...row, sampledAt: a },
+				enx0c5b8f279a64: { ...row, sampledAt: b },
+			});
+			flushSync();
+		};
+		try {
+			getHudState();
+			push(0, 0);
+			vi.advanceTimersByTime(5000);
+			push(5000, 0);
+			vi.advanceTimersByTime(6000);
+			expect(getHudState().staleInterfaces).toEqual(
+				new Set(["enx0c5b8f279a64"]),
+			);
+			push(11000, 11000);
+			expect(getHudState().staleInterfaces.size).toBe(0);
+			expect(vi.getTimerCount()).toBeGreaterThan(0);
+			destroyHudStore();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			destroyHudStore();
+			vi.useRealTimers();
+		}
 	});
 
 	it("carries tx_bps/rx_bps through the per-field merge", () => {

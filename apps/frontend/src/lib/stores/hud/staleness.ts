@@ -32,9 +32,8 @@ export type InterfaceFreshnessMap = Map<string, InterfaceFreshness>;
  * Fingerprint each interface's *telemetry-bearing* fields, keyed by `ifname`
  * (the join key shared by modems, wifi and netif). A whole-source push refreshes
  * every interface's object reference, so reference identity cannot tell which
- * single interface actually got new data; the content fingerprint can. Modem,
- * wifi and netif parts for the same ifname are concatenated so a fresh push from
- * ANY source counts as that interface updating.
+ * single interface actually got new data. The counter sample owns freshness
+ * when reported. Older devices fall back to changes across all three sources.
  */
 export function interfaceFingerprints(
 	modems: ModemList | undefined,
