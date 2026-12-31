@@ -3331,6 +3331,65 @@ describe("another camera gets a chosen one's number, and that one has none", () 
 	});
 });
 
+// For the rest of a stream the engine calls a camera by the number it had first. When it
+// comes back under another one, only its path has that.
+describe("the main one comes back during a stream, on the number of the open second one", () => {
+	const returned = (number: number) => ({
+		...main(number),
+		input_id: "video1",
+	});
+	const listed = () => [returned(2), inset(2)];
+	const engineSays = (...devices: typeof plugged) => {
+		plugged = devices;
+		return spyOn(capabilities, "defaultFetchEngineDevices").mockResolvedValue({
+			devices,
+		} as never);
+	};
+	beforeEach(async () => {
+		spyOn(Bun, "sleep").mockResolvedValue(undefined);
+		expect(await start()).toMatchObject({ success: true });
+		await plugWhileEngineLists(listed(), [main(2)], [inset(2)]);
+		engineSays(...listed());
+	});
+
+	test("a preview opens, and again after the page was out of sight for 30 s", async () => {
+		expect(await previewOf("video1")).toBe("video1");
+		await sources.refreshEngineDeviceCache();
+		expect(await previewOf("video1")).toBe("video1");
+	});
+
+	test.each([
+		["is still the one from before", () => main(1), () => main(2)],
+		[
+			"has no path for it",
+			() => ({ ...main(1), device_path: "video1" }),
+			() => main(2),
+		],
+		[
+			"is from before it was plugged in once more",
+			() => returned(2),
+			() => main(4),
+		],
+	])(
+		"a preview does not open it while the engine's list %s",
+		async (_what, row, now) => {
+			await plugWhileEngineLists([row(), inset(2)], [now()], [inset(2)]);
+			engineSays(row(), inset(2));
+			expect(await previewOf("video1")).toBeNull();
+		},
+	);
+
+	test("after the stream, a preview and a Start ask what it is called now", async () => {
+		await stop();
+		[mainOnAir, onAir] = [[], []];
+		engineSays(named(main(2)), inset(2));
+
+		expect(await previewOf("video1")).toBe(String(main(2).stable_id));
+		expect(await start()).toMatchObject({ success: true });
+		expect([mainOnAir, onAir]).toEqual([["MAIN"], ["INSET"]]);
+	});
+});
+
 describe("the engine lists a camera without an identity on the main one's old number", () => {
 	const nameless = (row: ReturnType<typeof main>) => {
 		const { stable_id: _none, ...rest } = row;
