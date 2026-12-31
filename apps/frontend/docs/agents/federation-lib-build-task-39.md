@@ -61,7 +61,9 @@ via `bun run build:federation` from the CeraUI root (delegates to the frontend
   `encoder.js` omits session checks, native-mode validation for temporary
   output and the live Apply timing choice. Hosted saves still use the host's
   settings and capabilities. Revisit this boundary if the host gains a live
-  program feed.
+  program feed or streaming status. The device build checks the emitted
+  JavaScript for the same live markers that `scripts/federation-assets.test.mjs`
+  rejects in hosted entries and shared chunks.
 - **CI ordering caveat**: the backend `build` script does `rm -rf ../../dist/`, so
   `build:federation` MUST run AFTER `bun run build` (the full SPA/backend build) — never before,
   or its output is wiped.
