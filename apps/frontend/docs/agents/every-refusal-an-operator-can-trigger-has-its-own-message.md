@@ -67,6 +67,8 @@ save-refused SENTENCE has its own node (`modem-save-refused-reason`).
 **A refused usage policy is its own class.** The device writes it after the
 connection settings, so `usage_policy_write_failed` means those are stored.
 Both its heading and its sentence say so. "Nothing was applied" would be false.
+It would be false for `write_failed` too: the connection profile and the network
+type are two writes, and either can land without the other.
 
 Do NOT re-introduce a per-surface refusal map, a `default` arm, a `??` fallback,
 or a key built by interpolating a token into a namespace. Coverage:

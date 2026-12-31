@@ -411,6 +411,8 @@ interface SaveAttempt {
 	/** The form as sent, then as the device stored it. */
 	form: ModemForm;
 	accepted: boolean;
+	/** What the device reports cannot be pinned on this save. */
+	readonly needsAnswer: boolean;
 }
 let saveAttempt: SaveAttempt | undefined;
 
@@ -657,9 +659,9 @@ $effect(() => {
 	}
 });
 
-// The device ACCEPTED the write but never echoed it back inside the async-op
-// TTL. Distinct from `saveRefusal` in both directions: nothing was refused, so
-// calling it an error would be a lie, and nothing was confirmed, so closing on
+// Nothing confirmed the write inside the async-op TTL: no answer came, the
+// dispatch failed, or it was accepted and never echoed back. Distinct from
+// `saveRefusal` in both directions: nothing was refused, so calling it an error would be a lie, and nothing was confirmed, so closing on
 // success would be the other one. It is the honest third answer, and rendering
 // it is what bounds the spinner — the TTL always fires, but the phase it lands
 // in used to render NOTHING, so the operator watched the spinner stop and had
@@ -690,6 +692,17 @@ function deviceReports(expected: ModemConfigSent): boolean {
 	});
 }
 
+// A report settles a save only when it is news. Settings the device already
+// reported when the save was sent, or that an earlier open save may have stored,
+// say nothing about this one. Taking them as proof closed the dialog on the state
+// from before the save and hid its refusal. Then only the answer counts.
+function provesSave(expected: ModemConfigSent): boolean {
+	return (
+		(saveAttempt?.accepted === true || saveAttempt?.needsAnswer === false) &&
+		deviceReports(expected)
+	);
+}
+
 // Confirm a configure once a broadcast `modem` echo proves the device stored
 // what we sent (configure-echo predicate). A `connecting → connected` cycle on
 // any re-attach must NOT confirm — only a matching stored config does. Closes
@@ -717,7 +730,7 @@ $effect(() => {
 		saveUnconfirmed = true;
 		return;
 	}
-	if (phase === 'pending' && deviceReports(expected)) confirmOperation(configKey);
+	if (phase === 'pending' && provesSave(expected)) confirmOperation(configKey);
 });
 
 /**
@@ -733,7 +746,7 @@ $effect(() => {
 function reconcileSave() {
 	const expected = unconfirmedExpectation;
 	if (!expected) return;
-	if (deviceReports(expected)) {
+	if (provesSave(expected)) {
 		saveUnconfirmed = false;
 		unconfirmedExpectation = undefined;
 		reconcileUnresolved = false;
@@ -757,6 +770,7 @@ function learnPolicyAnswer(attempt: SaveAttempt, stored?: UsagePolicyForm): void
 async function handleSave() {
 	// A confirmed save closes the dialog, but its button takes clicks until it has gone.
 	if (!open || primaryDisabled || isOperationPending(configKey)) return;
+	const earlierSaveOpen = saveUnconfirmed;
 	saveRefusal = undefined;
 	saveUnconfirmed = false;
 	unconfirmedExpectation = undefined;
@@ -764,14 +778,6 @@ async function handleSave() {
 	const policyChange = usagePolicyWritable
 		? (diffUsagePolicyWireFields(storedBounds(policyKnown), formData) ?? {})
 		: {};
-	const attempt: SaveAttempt = {
-		order: ++saveCount,
-		key: configKey,
-		form: { ...formData },
-		accepted: false,
-	};
-	saveAttempt = attempt;
-	policyKnown = knownAfterSend(policyKnown, policyChange, attempt.order);
 	const input = {
 		device: String(deviceId),
 		network_type: formData.selectedNetwork,
@@ -785,7 +791,7 @@ async function handleSave() {
 	};
 	// Capture the dispatched config as the echo baseline BEFORE the broadcast can
 	// land, so the confirm compares against what we sent — never a later edit.
-	saveExpected = {
+	const sent: ModemConfigSent = {
 		network_type: input.network_type,
 		roaming: input.roaming,
 		network: input.network,
@@ -795,6 +801,16 @@ async function handleSave() {
 		password: input.password,
 		...policyChange,
 	};
+	const attempt: SaveAttempt = $state({
+		order: ++saveCount,
+		key: configKey,
+		form: { ...formData },
+		accepted: false,
+		needsAnswer: earlierSaveOpen || deviceReports(sent),
+	});
+	saveAttempt = attempt;
+	saveExpected = sent;
+	policyKnown = knownAfterSend(policyKnown, policyChange, attempt.order);
 	const result = await osCommand({
 		key: attempt.key,
 		rpc: () => rpc.modems.configure(input),
@@ -1615,9 +1631,13 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 				<ShieldAlert class="text-status-error mt-0.5 size-5 shrink-0" aria-hidden="true" />
 				<div class="min-w-0">
 					<p class="text-sm font-semibold">
-						{saveRefusal === 'usage_policy_write_failed'
-							? m["network.modem.saveRefusedUsageTitle"]()
-							: m["network.modem.saveRefusedTitle"]()}
+						{#if saveRefusal === 'usage_policy_write_failed'}
+							{m["network.modem.saveRefusedUsageTitle"]()}
+						{:else if saveRefusal === 'write_failed'}
+							{m["network.modem.saveRefusedPartialTitle"]()}
+						{:else}
+							{m["network.modem.saveRefusedTitle"]()}
+						{/if}
 					</p>
 					<p
 						class="text-muted-foreground mt-0.5 text-xs leading-relaxed"
@@ -1631,10 +1651,9 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 		{/if}
 
 		{#if showSaveUnconfirmed}
-			<!-- Neither "saved" nor "refused" — the device took the settings and
-			     never echoed them back in time, so the only honest thing to
-			     report is that we do not know. Amber, never the destructive
-			     register: nothing is known to have failed. It also outlives the
+			<!-- Neither "saved" nor "refused" — nothing confirmed the settings in
+			     time, so the only honest thing to report is that we do not know.
+			     Amber, never the destructive register: nothing is known to have failed. It also outlives the
 			     spinner deliberately, because the spinner stopping is exactly
 			     what used to leave the operator with no answer at all. -->
 			<div

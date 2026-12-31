@@ -1010,4 +1010,120 @@ describe("the usage policy across several saves from one open form", () => {
 			"open",
 		);
 	});
+
+	/**
+	 * After a save without an answer, the device can still report the settings from
+	 * before it. Putting those back matches at once, and proves nothing.
+	 */
+	describe.each([
+		["the limit", () => typeLimit("20"), () => typeLimit("10")],
+		["the APN", () => typeApn("other"), () => typeApn("internet")],
+	] as Array<[string, () => Promise<void>, () => Promise<void>]>)(
+		"putting %s back after a save that got no answer",
+		(_name, change, putBack) => {
+			const BUSY: ModemConfigOutput = { success: false, error: "device_busy" };
+			const dialogOpen = () =>
+				screen.queryByRole("dialog")?.getAttribute("data-state") === "open";
+			const check = () =>
+				fireEvent.click(screen.getByTestId("modem-save-reconcile"));
+
+			async function undoUnanswered() {
+				const first = hold();
+				const second = hold();
+				const view = open([10, 17]);
+				await change();
+				await save();
+				await outlive();
+				await putBack();
+				await save();
+				await settle();
+				return { ...view, first, second };
+			}
+
+			it("shows the refusal of the second save", async () => {
+				const { second } = await undoUnanswered();
+				expect(dialogOpen()).toBe(true);
+
+				await second(BUSY);
+				expect(screen.getByTestId("modem-save-refused").dataset.refusal).toBe(
+					"device_busy",
+				);
+			});
+
+			it("closes once the second save is answered", async () => {
+				const { second } = await undoUnanswered();
+				await second(receipt(1, [10, 17]));
+				expect(dialogOpen()).toBe(false);
+			});
+
+			it("is not called saved by a check until it is answered", async () => {
+				const { second } = await undoUnanswered();
+				await outlive();
+				await check();
+				expect(
+					screen.queryByTestId("modem-save-reconcile-unresolved"),
+				).not.toBeNull();
+
+				await second(receipt(1, [10, 17]));
+				await check();
+				expect(screen.queryByTestId("modem-save-unconfirmed")).toBeNull();
+			});
+
+			it("is not settled by the answer to the first save", async () => {
+				const { first } = await undoUnanswered();
+				await first(receipt(0, [10, 17]));
+				expect(dialogOpen()).toBe(true);
+			});
+		},
+	);
+
+	it("does not take the first save's report as proof of a retry", async () => {
+		hold();
+		const second = hold();
+		const view = open([10, 17]);
+		await typeLimit("20");
+		await save();
+		await outlive();
+		await save();
+		await view.broadcast(reporting("internet", [20, 17]));
+		await second({ success: false, error: "device_busy" });
+
+		expect(screen.getByTestId("modem-save-refused").dataset.refusal).toBe(
+			"device_busy",
+		);
+	});
+
+	it.each([
+		["got no answer", async () => outlive()],
+		["lost its connection", async (lose: () => void) => lose()],
+	] as Array<[string, (lose: () => void) => Promise<void> | void]>)(
+		"does not say the modem accepted a save that %s",
+		async (_name, end) => {
+			const reply = Promise.withResolvers<ModemConfigOutput>();
+			configure.mockReturnValueOnce(reply.promise);
+			open([10, 17]);
+			await typeLimit("20");
+			await save();
+			await end(() => reply.reject(new Error("connection reset")));
+			await settle();
+
+			const band = screen.getByTestId("modem-save-unconfirmed");
+			expect(band.textContent).not.toMatch(/accepted/i);
+		},
+	);
+
+	// The connection profile and the network type are two writes. One can fail alone.
+	it("does not promise that a failed write changed nothing", async () => {
+		const answer = hold();
+		open([10, 17]);
+		await saveApn("first");
+		await answer(REFUSED);
+
+		const band = screen.getByTestId("modem-save-refused");
+		expect(band.textContent).not.toMatch(/nothing was applied/i);
+		expect(band.textContent).not.toContain(
+			resolveMessageKey("network.modem.saveRefusedTitle"),
+		);
+		within(band).getByTestId("view-logs-action");
+	});
 });

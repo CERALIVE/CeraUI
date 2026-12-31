@@ -41,7 +41,12 @@ Save closes the dialog when the device reports every setting that was sent,
 including a changed usage limit or cycle day. A refusal keeps it open. The
 device stores the connection settings before the usage limit and cycle day. If
 it refuses only those two, the dialog says that the connection settings are
-saved.
+saved. A failed write can leave part of a save stored, and the dialog says that.
+
+A report settles a save only when it is news. If the device already reported
+those settings when they were sent, or an earlier save is still open, only the
+answer to this save closes the dialog. **Check again** follows the same rule. A
+save that nothing confirms is shown as unclear, not as accepted.
 
 ### How modems appear
 

@@ -313,6 +313,7 @@ export const REFUSAL_CLASS_OF = {
 	timed_out: "timed-out-unknown-outcome",
 
 	// ── It ran and the write did not land ───────────────────────────────────
+	// A save has several writes, so another one may have landed.
 	write_failed: "write-failed",
 	// The usage policy is written last, so the connection settings are stored.
 	usage_policy_write_failed: "usage-write-failed",
