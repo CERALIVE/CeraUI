@@ -109,6 +109,15 @@ describe("rtmp ingest — directory-aware existence (post node:fs migration)", (
 			bytes = -1;
 			await jest.advanceTimersByTimeAsync(1000);
 			expect(getRTMPIngestStats()).toEqual({});
+			bytes = 8192;
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(getRTMPIngestStats()).toEqual({});
+			bytes = 1024;
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(getRTMPIngestStats()).toEqual({});
+			bytes += 2048;
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(getRTMPIngestStats()).toEqual({ "RTMP ingest - live": "16 Kbps" });
 		} finally {
 			jest.useRealTimers();
 			fetchStats.mockRestore();
