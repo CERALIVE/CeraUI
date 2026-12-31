@@ -335,9 +335,10 @@ mmcli supplies the wire ICCID. A joined ICCID cannot prove its own origin.
   raw ICCID is absent. After an observed owner change only the same raw
   ICCID can establish the new service's authority for this copy. A bus error
   may fall back to mmcli only for a service that made or proved the copy.
-  A failed bus reading cannot identify the service that made a new copy
-  for a replacement SIM. With the bus backend inactive, mmcli uses the
-  matching local row.
+  A client error alone does not erase the origin of a new copy. If the
+  error interrupts a restarted service before its roster settles, a new
+  copy needs the card number as proof. With the bus backend inactive,
+  mmcli uses the matching local row.
 
 The notice can therefore return after uncertainty. It can also stay missing
 when the bus never supplies an ICCID after restart or reports an old slot

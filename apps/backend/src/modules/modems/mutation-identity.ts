@@ -36,7 +36,10 @@ import { deriveModemStableKey } from "@ceraui/rpc/schemas";
 import { mockModems } from "../../mocks/mock-config.ts";
 import { shouldUseMocks } from "../../mocks/mock-service.ts";
 
-import { readReadyModemSim } from "./modem-registration.ts";
+import {
+	modemNetworkInterface,
+	readReadyModemSim,
+} from "./modem-registration.ts";
 import { getModemIdPath, readCurrentModemKey } from "./modem-wire-producer.ts";
 import { getModem, type Modem } from "./modems-state.ts";
 
@@ -67,8 +70,7 @@ export async function matchesRegisteredModem(
 		modemStableKeyForId(id) === key &&
 		modemInfo["modem.generic.device-identifier"] === modem.device_identifier &&
 		modemInfo["modem.generic.sim"] === modem.sim_object &&
-		modemInfo["modem.generic.ports"].find((port) => port.endsWith(" (net)")) ===
-			`${modem.ifname} (net)` &&
+		modemNetworkInterface(modemInfo) === modem.ifname &&
 		simInfo["sim.properties.iccid"] === modem.iccid
 	);
 }

@@ -329,11 +329,14 @@ export async function applyModemConfig(
 		: ({ reactivate: false, reason: "unchanged" } as const);
 
 	modem.inhibit = true;
+	let reconnected = false;
 	if (decision.reactivate) {
 		logger.info(
 			`Reconnecting modem ${msg.device} to apply ${decision.changed.join(", ")}`,
 		);
-		if (!(await deps.disconnect(connUuid))) {
+		reconnected = await deps.disconnect(connUuid);
+		// The link can drop on its own between the hold read and Down.
+		if (!reconnected && (await deps.readConnectionHold(connUuid)) !== "idle") {
 			delete modem.inhibit;
 			broadcastModems({ [msg.device]: true });
 			return { ok: false, reason: "write_failed" };
@@ -371,7 +374,7 @@ export async function applyModemConfig(
 	if (!written || !networkTypeWritten) {
 		return { ok: false, reason: "write_failed" };
 	}
-	return { ok: true, reconnected: decision.reactivate };
+	return { ok: true, reconnected };
 }
 
 async function handleModemScan(

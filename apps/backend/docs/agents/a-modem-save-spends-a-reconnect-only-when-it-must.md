@@ -271,13 +271,17 @@ ModemManager restart.
 
 ### Save and scan targets [EXISTS]
 
-If the disconnect fails, Save reports `write_failed`. The profile on disk
-has changed, but the row keeps the previous connection settings so another
-explicit Save can request the disconnect again. There is no automatic retry.
+If NetworkManager refuses the disconnect, Save checks the connection once
+more. If the link already dropped, Save succeeds without claiming a reconnect.
+If the profile is still active or unreadable, Save reports `write_failed`.
+The profile on disk has changed, but the row keeps the previous connection
+settings so another explicit Save can request the disconnect again.
 
 ModemManager can reuse both the modem number and the SIM path. Refresh
 checks the card number again and drops the old profile and copy notice on
-a confirmed change. The normal late setup path resolves the new profile.
+a confirmed change. Late setup checks the current network interface and
+USB path before taking the replacement modem's lease. It waits if the port
+is unknown or busy and checks the interface again after waiting.
 Save checks the registered modem, interface, physical port and card inside
 the profile queue before writing. Scan checks the same facts even when
 profile creation failed, and checks again after a disconnect. These checks

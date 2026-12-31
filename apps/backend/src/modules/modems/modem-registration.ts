@@ -423,6 +423,12 @@ export interface ReadyModemSim {
 	readonly since?: BusReading;
 }
 
+export function modemNetworkInterface(info: ModemInfo) {
+	return info["modem.generic.ports"]
+		.find((port) => port.endsWith(" (net)"))
+		?.replace(/ \(net\)$/, "");
+}
+
 /** A SIM object alone does not prove its ICCID is readable (e.g. PIN locked). */
 export async function readReadyModemSim(
 	id: ModemId,
@@ -473,6 +479,7 @@ export async function resolveLateModemConfig(
 	): now is ReadyModemSim =>
 		now !== undefined &&
 		now !== "unreadable" &&
+		modemNetworkInterface(now.modemInfo) === getModem(id)?.ifname &&
 		now.modemInfo["modem.generic.device-identifier"] ===
 			sim.modemInfo["modem.generic.device-identifier"] &&
 		now.modemInfo["modem.generic.sim"] === sim.modemInfo["modem.generic.sim"] &&
@@ -791,15 +798,7 @@ async function registerModem(id: number) {
 		}
 	}
 
-	// Find the network interface name
-	let ifname: string | undefined;
-	for (const port of modemInfo["modem.generic.ports"]) {
-		const pattern = / \(net\)$/;
-		if (port.match(pattern)) {
-			ifname = port.replace(pattern, "");
-			break;
-		}
-	}
+	const ifname = modemNetworkInterface(modemInfo);
 	if (!ifname) {
 		logger.error(`Failed to find the network interface for modem ${id}`);
 		return;
@@ -938,6 +937,7 @@ export async function refreshModemStatus(id: ModemId): Promise<void> {
 		};
 	}
 	const updated = mergeRefreshedModem(current, modemInfo);
+	updated.ifname = modemNetworkInterface(modemInfo) ?? current.ifname;
 	updated.device_identifier = device;
 	if (isSimObjectPath(path) || replaced) updated.sim_object = path;
 	recordRadioRegistration(updated, {
