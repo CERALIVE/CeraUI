@@ -156,9 +156,9 @@ function hold(page: Page, roster: unknown): Promise<void> {
 
 /** Unfold the demoted capability strip. Idempotent; a no-op where there is none. */
 async function openStrip(page: Page): Promise<void> {
-	const toggle = page.getByTestId("wifi-capabilities-toggle").first();
+	const strip = page.getByTestId("wifi-interface-details").filter({ has: page.getByTestId("wifi-capabilities") }).first();
+	const toggle = strip.getByTestId("wifi-details-toggle");
 	if ((await toggle.count()) === 0) return;
-	const strip = page.getByTestId("wifi-capabilities").first();
 	if (await strip.evaluate((el) => (el as HTMLDetailsElement).open)) return;
 	await toggle.click();
 	await expect(strip).toHaveJSProperty("open", true);
@@ -191,11 +191,12 @@ test.describe("@visual per-adapter Wi-Fi capability strip", () => {
 		async ({ page }) => {
 			await hold(page, { 0: radio(ROCK_RTL8852BE) });
 
-			const strip = page.getByTestId("wifi-capabilities");
+			const strip = page.getByTestId("wifi-interface-details").filter({ has: page.getByTestId("wifi-capabilities") });
 			await expect(strip).toBeVisible();
 			// Demoted, not dropped: closed at rest, and its chips still on the wire.
 			await expect(strip).toHaveJSProperty("open", false);
 			await openStrip(page);
+			await expect(page.getByTestId("wifi-capabilities")).toBeVisible();
 			await expect(page.getByTestId("wifi-generation-badge")).toHaveText("Wi-Fi 6");
 			await expect(page.getByTestId("wifi-band-option")).toHaveCount(2);
 			// The radio positively lacks Band 4, so 6 GHz contributes nothing —

@@ -211,7 +211,7 @@ test.describe("@visual NetworkView density — disclosures", () => {
 		"the capability strip and the sharing diagnostics are both closed on load",
 		{ tag: "@visual" },
 		async ({ page }) => {
-			const capability = await openStates(page, "wifi-capabilities");
+			const capability = await openStates(page, "wifi-interface-details");
 			const diagnostics = await openStates(page, "sharing-diagnostics");
 
 			// Non-vacuity: an empty list would satisfy `every` without measuring.
@@ -236,10 +236,10 @@ test.describe("@visual NetworkView density — disclosures", () => {
 		{ tag: "@visual" },
 		async ({ page }) => {
 			const firstRadio = page.locator(
-				'[data-testid="wifi-capabilities-toggle"][data-device="0"]',
+				'[data-testid="wifi-details-toggle"][data-device="0"]',
 			);
 			await firstRadio.click();
-			expect(await openStates(page, "wifi-capabilities")).toEqual(
+			expect(await openStates(page, "wifi-interface-details")).toEqual(
 				expect.arrayContaining([true]),
 			);
 			await expect(page.getByTestId("wifi-generation-badge").first()).toBeVisible();
