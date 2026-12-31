@@ -69,10 +69,14 @@ export function capturePendingPackageNotices() {
 	});
 	return (current: readonly string[]) => {
 		const rows = new Set(current);
-		return pending.some(
-			({ name, notice, rows: previous }) =>
-				notificationExists(name) === notice &&
-				previous.every((row) => rows.has(row)),
+		// An older subset must not mask a version change in another live offer.
+		return (
+			pending.length > 0 &&
+			pending.every(
+				({ name, notice, rows: previous }) =>
+					notificationExists(name) === notice &&
+					previous.every((row) => rows.has(row)),
+			)
 		);
 	};
 }

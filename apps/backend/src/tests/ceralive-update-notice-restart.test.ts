@@ -737,6 +737,34 @@ const detachedRefresh = REFRESH.replace(
 );
 const offerOnly: AptScript = { upgradable: [srtlaOffer] };
 test(
+	"an unchanged subset cannot hide a changed version after a hold",
+	async () => {
+		const combined = { upgradable: [srtlaOffer, cerastream("1", "2")] };
+		const sequence = await playScheduled(
+			true,
+			[
+				{ apt: offerOnly },
+				{ apt: combined },
+				{ apt: { ...combined, holds: ["cerastream"] } },
+				{ apt: { upgradable: [srtlaOffer, cerastream("1", "3")] } },
+			],
+			"head",
+		);
+		const first = `${noticePrefix}srtla=1:1.0+build2`;
+		const second = `${noticePrefix}cerastream=2,srtla=1:1.0+build2`;
+		const changed = `${noticePrefix}cerastream=3,srtla=1:1.0+build2`;
+		expect(sequence[2]?.names).toEqual([
+			[first, second],
+			[first, second],
+		]);
+		expect(sequence[3]?.names).toEqual([
+			[first, second, changed],
+			[first, second, changed],
+		]);
+	},
+	budget(1),
+);
+test(
 	"a policy refusal does not hide a replacement offer from either client",
 	async () => {
 		const sequence = await playScheduled(
