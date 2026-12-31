@@ -246,7 +246,7 @@ BUILD_ARCH=amd64 ./scripts/build/build-debian-package.sh
 Release assets are published through `publish-release.yml`; see
 [`docs/BUILD_PIPELINE.md`](docs/BUILD_PIPELINE.md) for the stable APT handoff.
 
-**Release preparation [PARTIAL].** Root `package.json` declares `2026.12.2`. This is not evidence of publication. Re-predict immediately before dispatch.
+**Release preparation [PARTIAL].** Root `package.json` declares `2027.1.0`. This is not evidence of publication. Re-predict immediately before dispatch.
 If the calculated version changes, update the manifest before dispatch.
 The release page shows Debian filename patterns because each build adds its
 UTC timestamp and short commit ID.
