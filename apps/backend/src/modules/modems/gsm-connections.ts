@@ -45,8 +45,8 @@ export type GsmConnections = {
 	byDevice: Record<string, Record<string, GsmConnection>>;
 	byOperator: Record<string, GsmConnection>;
 	byUuid: Record<string, GsmConnection>;
-	/** Repeated IDs, extra columns or shifted values: a profile found here is
-	 * usable, but one missing from it is not proof that none exists. */
+	/** Conflicting types for one UUID or malformed rows cannot prove absence.
+	 * Same-type activations share one entry at the strongest observed state. */
 	contradictory?: true;
 };
 

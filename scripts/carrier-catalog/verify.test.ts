@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from 'bun:test';
-import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
 	chmodSync,
@@ -14,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import * as Bun from 'bun';
+import { checkWatchWorkflow } from './check-watch-workflow.ts';
 import { verify } from './verify.ts';
 
 const repo = resolve(import.meta.dir, '../..');
@@ -55,24 +54,10 @@ test('the reviewed set verifies without a cache or installed device files', asyn
 	await expect(verify(fixture())).resolves.toBeUndefined();
 });
 
-test('the monthly carrier watch runs only on schedule with at most contents read access', () => {
-	const path = join(repo, '.github/workflows/carrier-catalog-watch.yml');
-	const workflow = Bun.YAML.parse(readFileSync(path, 'utf8'));
-	assert(workflow && typeof workflow === 'object' && 'on' in workflow);
-	expect(workflow.on).toStrictEqual({ schedule: [{ cron: '17 6 1 * *' }] });
-	assert('permissions' in workflow && 'jobs' in workflow);
-	expect(workflow.permissions).toStrictEqual({ contents: 'read' });
-	const { jobs } = workflow;
-	assert(jobs && typeof jobs === 'object' && !Array.isArray(jobs));
-	expect(Object.keys(jobs)).toContain('compare');
-	const allowed: readonly unknown[] = [{}, { contents: 'none' }, { contents: 'read' }];
-	const definitions: unknown[] = Object.values(jobs);
-	for (const job of definitions) {
-		assert(job && typeof job === 'object' && !Array.isArray(job));
-		const effective = 'permissions' in job ? job.permissions : workflow.permissions;
-		expect(allowed).toContainEqual(effective);
-	}
-});
+test(
+	'the monthly carrier watch runs only on schedule with at most contents read access',
+	checkWatchWorkflow,
+);
 
 for (const name of [
 	'generate.py',
@@ -133,6 +118,7 @@ for (const field of ['sha256', 'xmlSha256', 'copyrightSha256']) {
 }
 
 for (const [label, candidate] of [
+	['catalog', { version: 1, entries: { '26221': ['other', '', '', 'prepaid'] } }],
 	['manifest', { catalogSha256: 'candidate', decisionsSha256: 'new' }],
 	['lock', { generatorFormat: 1, noticesSha256: 'candidate', sources: {} }],
 	['decision', { '26221': { state: 'held', votes: [], fingerprints: [], reasons: [] } }],
@@ -143,6 +129,22 @@ for (const [label, candidate] of [
 		mkdirSync(dir);
 		writeFileSync(join(dir, 'asset'), JSON.stringify(candidate));
 		await expect(verify(repo, undefined, dir)).rejects.toThrow('Carrier material in frontend');
+	});
+	test(`rejects renamed gzip candidate ${label} data`, async () => {
+		const dir = join(fixture(), 'public');
+		mkdirSync(dir);
+		writeFileSync(join(dir, 'asset.bin'), gzipSync(JSON.stringify(candidate)));
+		await expect(verify(repo, undefined, dir)).rejects.toThrow('Carrier material in frontend');
+	});
+}
+
+for (const text of ['{"books":[]} is an example.', '{"a":1,"a":2}']) {
+	test(`unrelated public assets are not carrier authority: ${text}`, async () => {
+		const dir = join(fixture(), 'public');
+		mkdirSync(dir);
+		writeFileSync(join(dir, 'example.txt'), text);
+		writeFileSync(join(dir, 'compressed'), gzipSync(text));
+		await expect(verify(repo, undefined, dir)).resolves.toBeUndefined();
 	});
 }
 

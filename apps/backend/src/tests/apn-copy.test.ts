@@ -635,6 +635,14 @@ for (const [name, previous, proof, username, flags, copy] of [
 		);
 	});
 
+function expectNoCopyFields(value: unknown): void {
+	if (!value || typeof value !== "object") return;
+	for (const [key, child] of Object.entries(value)) {
+		expect(key).not.toMatch(/apn_?copy|copied/i);
+		expectNoCopyFields(child);
+	}
+}
+
 test("an agreed login is copied whole and marked for exactly this row", async () => {
 	profiles[uuid(2)] = saved({ "gsm.sim-id": "card-7" });
 	await discoverModems();
@@ -657,18 +665,17 @@ test("an agreed login is copied whole and marked for exactly this row", async ()
 	expect(getCommittedModemsWireMessage()[0]?.config?.apn_copied).toBe(true);
 	expect(Object.keys(row?.config ?? {})).not.toContain("apnCopied");
 	expect(row?.config).not.toHaveProperty("apnCopy");
-	const receipt = await save({ apn: "typed" });
+	const receipt = await save({ apn: "copied.net" });
 	expect(receipt.success).toBe(true);
+	expect(receipt.applied?.apn).toBe("copied.net");
+	expect(profiles[uuid(50)]?.["gsm.apn"]).toBe("copied.net");
 	expect(getModem(0)?.apnCopy).toBeUndefined();
 	expect(receipt.applied).not.toHaveProperty("apn_copied");
-	expect(journal.join("\n")).not.toContain('"apn_copied"');
-	expect(JSON.stringify(profiles)).not.toContain('"apn_copied"');
 	expect(journal).not.toHaveLength(0);
-	expect(JSON.stringify(receipt)).not.toContain('"apnCopy"');
-	expect(journal.join("\n")).not.toContain('"apnCopy"');
-	expect(JSON.stringify(profiles)).not.toContain('"apnCopy"');
+	expectNoCopyFields(receipt);
+	for (const entry of journal) expectNoCopyFields(JSON.parse(entry));
+	expectNoCopyFields(profiles);
 	expect(getModem(0)?.config).not.toHaveProperty("apnCopy");
-	expect(JSON.stringify([receipt, journal, profiles])).not.toContain("opied");
 	cards[0] = { iccid: "card-3", code: "00101", path: 5 };
 	await runModemStatusPoll();
 	expect(getModem(0)?.iccid).toBe("card-3");

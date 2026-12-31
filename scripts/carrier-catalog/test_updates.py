@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -448,12 +449,6 @@ class Monthly(unittest.TestCase):
             compare.assert_not_called()
 
     def test_schedule_is_read_only_and_not_a_release(self):
-        workflow = Path(".github/workflows/carrier-catalog-watch.yml").read_text()
-        self.assertIn('on:\n  schedule:\n    - cron: "17 6 1 * *"\n\npermissions:', workflow)
-        self.assertIn("permissions:\n  contents: read\n\nconcurrency:", workflow)
-        self.assertIn("persist-credentials: false", workflow)
-        self.assertIn("cancel-in-progress: true", workflow)
-        self.assertIn("retention-days: 35", workflow)
-        self.assertNotRegex(
-            workflow, r"(: write|workflow_dispatch|secrets\.|git push|gh pr|gh issue)"
+        subprocess.run(
+            ["bun", str(generate.FOLDER / "check-watch-workflow.ts")], check=True, timeout=15
         )

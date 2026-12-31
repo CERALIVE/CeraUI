@@ -163,7 +163,9 @@ function getModemConfig(
 	if (list.contradictory) return undefined;
 
 	if (operatorId && list.byOperator[operatorId]) {
-		// Copy the settings from an existing config for the same operator
+		// Late setup journals the proposal's APN and username, not its password.
+		// chooseNewProfile reads logins afresh and uses only the proposal's
+		// roaming and network lock as fallbacks for creation.
 		const ci = list.byOperator[operatorId];
 		return {
 			autoconfig: ci.autoconfig === true,

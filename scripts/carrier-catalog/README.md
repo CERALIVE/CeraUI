@@ -12,7 +12,10 @@ attribution, modification notes and license text in `THIRD_PARTY_NOTICES.txt`.
 Review license, schema and tool changes before updating pins.
 
 `selection.py` groups by exact home network code, including leading zeros.
-One unambiguous data login can qualify. Conflicting tuples, restricted
+One unambiguous data login can qualify. The generator and device allow up
+to 128 Unicode code points each for the username and password. They reject
+control characters, lone surrogates and line or paragraph separators.
+Conflicting tuples, restricted
 services, unsupported authentication or protocol requirements and missing
 data produce no example. `decisions.json` keeps omissions and withdrawals.
 A held code needs clear current data and explicit reviewed reinstatement
@@ -47,6 +50,11 @@ of the month. Check the last successful comparison in Actions. A missing,
 failed or held report does not establish freshness. The review artifact
 neither changes pins nor updates devices. Source revision dates do not date
 individual APN changes.
+
+Both `test_updates.py` and `verify.test.ts` use the repository's Bun
+runtime to check the parsed workflow in `check-watch-workflow.ts`. Put
+`bun` on the test runner's PATH. The scheduled comparison itself stays
+Python-only.
 
 For an update, reproduce proposed inputs separately against the last
 accepted snapshot. Review the differences and notices before adopting the

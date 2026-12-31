@@ -91,7 +91,16 @@ function checkPublic(dir: string, forbidden: ReadonlySet<string>, root = realpat
 		assert(!forbidden.has(digest(body)), error);
 		const text = body.toString().trimStart();
 		if (!/^\{\s*"/.test(text)) continue;
-		assert(!carrierDocument(record(parseAuthorityJson(text))), error);
+		// Public files can be prose starting with a JSON example. Only sniff
+		// complete objects here. The reviewed inputs below still parse strictly.
+		let value: unknown;
+		try {
+			value = JSON.parse(text);
+		} catch (cause) {
+			if (cause instanceof SyntaxError) continue;
+			throw cause;
+		}
+		assert(!carrierDocument(record(value)), error);
 	}
 }
 

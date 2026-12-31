@@ -73,8 +73,8 @@ class Row:
             if not any(c.isalnum() for c in apn) or apn.lower() in {"null", "none", "n/a", "default"}:
                 reasons.add("opaque-apn")
             for value in (user, password):
-                if len(value.encode("utf-16-le")) > 256 or re.search(
-                    r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value
+                if len(value) > 128 or re.search(
+                    r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]", value
                 ):
                     reasons.add("invalid-login")
             if self.purpose == "unknown":
