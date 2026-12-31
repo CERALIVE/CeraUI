@@ -16,6 +16,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { fireEvent, screen } from "@testing-library/svelte";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ALL_LOCALES, readRenderedOracle } from "../../../../packages/i18n/tests/helpers/catalog";
 
@@ -269,6 +270,38 @@ describe("federation additive options — the BUILT audio bundle", () => {
 });
 
 describe("federation encoder bundle — the host's saved format settings", () => {
+	it("keeps hosted edits settings-only even when live program output is advertised", async () => {
+		const module = await loadEntry("encoder");
+		const writes: unknown[] = [];
+		const { handle } = await mountInto(module, {
+			locale: "en",
+			config: { resolution: "1080p", framerate: 30, balancer: "adaptive" },
+			capabilities: { ...BASE_CAPABILITIES, features: ["live-program-output"] },
+			host: hostAdapter({
+				setConfig: async (input) => {
+					writes.push(input);
+					return { success: true };
+				},
+			}),
+		});
+		try {
+			const resolution = screen.getByRole("combobox", { name: /resolution/i });
+			await fireEvent.keyDown(resolution, { key: "ArrowDown" });
+			const lower = await screen.findByRole("option", { name: /720p/ });
+			await fireEvent.pointerUp(lower);
+			await fireEvent.click(lower);
+			expect(resolution.textContent).toContain("720p");
+			expect(screen.queryByTestId("encoder-apply-choice")).toBeNull();
+
+			// Without a pipeline override grant the host gets only the changed setting.
+			await fireEvent.click(screen.getByTestId("encoder-adaptive"));
+			await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+			expect(writes).toEqual([{ balancer: "fixed" }]);
+		} finally {
+			await handle.destroy();
+		}
+	});
+
 	it("sends only the completed bitrate to the host on Save", async () => {
 		const module = await loadEntry("encoder");
 		const writes: unknown[] = [];

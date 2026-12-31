@@ -411,6 +411,11 @@ interface SaveAttempt {
 	/** The form as sent, then as the device stored it. */
 	form: ModemForm;
 	accepted: boolean;
+	/**
+	 * The device already reported these settings when they were sent, or an earlier
+	 * save is still open. A report then says nothing about this save.
+	 */
+	readonly needsAnswer: boolean;
 }
 let saveAttempt: SaveAttempt | undefined;
 
@@ -456,6 +461,12 @@ const savePending = $derived(isOperationPending(configKey));
 // operator who expanded it once to read a cell metric is not asking to reopen
 // every future modem on the diagnostics panel.
 let advancedOpen = $state(false);
+
+// Held here so that turning a phone, which rebuilds the dialog, leaves it open.
+let apnHelpOpen = $state(false);
+$effect(() => {
+	if (!open || !offersApnHelp(modem)) apnHelpOpen = false;
+});
 
 function currentIdentity(): ModemIdentity {
 	return readModemIdentity(deviceId, modem);
@@ -651,9 +662,9 @@ $effect(() => {
 	}
 });
 
-// The device ACCEPTED the write but never echoed it back inside the async-op
-// TTL. Distinct from `saveRefusal` in both directions: nothing was refused, so
-// calling it an error would be a lie, and nothing was confirmed, so closing on
+// Nothing confirmed the write inside the async-op TTL: no answer came, the
+// dispatch failed, or it was accepted and never echoed back. Distinct from
+// `saveRefusal` in both directions: nothing was refused, so calling it an error would be a lie, and nothing was confirmed, so closing on
 // success would be the other one. It is the honest third answer, and rendering
 // it is what bounds the spinner — the TTL always fires, but the phase it lands
 // in used to render NOTHING, so the operator watched the spinner stop and had
@@ -676,10 +687,20 @@ let unconfirmedExpectation = $state<ModemConfigSent | undefined>(undefined);
 // would tell an operator their check failed before they made one.
 let reconcileUnresolved = $state(false);
 
-// Confirm a configure once a broadcast `modem` echo proves the device stored
-// what we sent (configure-echo predicate). A `connecting → connected` cycle on
-// any re-attach must NOT confirm — only a matching stored config does. Closes
-// the dialog on confirm; releases the snapshot on any terminal phase.
+function deviceReports(expected: ModemConfigSent): boolean {
+	return modemConfigEchoMatches(expected, {
+		networkTypeActive: modem.network_type?.active ?? null,
+		config: modem.config,
+		usagePolicy: modem.data_usage_policy,
+	});
+}
+
+// Confirm a configure once the device has accepted THIS save and a broadcast `modem`
+// echo proves it stored what we sent (configure-echo predicate). An echo alone is
+// not enough: it can come before a refusal, or from an earlier save. A
+// `connecting → connected` cycle on any re-attach must NOT confirm — only a
+// matching stored config does. Closes the dialog on confirm; releases the
+// snapshot on any terminal phase.
 $effect(() => {
 	const expected = saveExpected;
 	if (!expected) return;
@@ -703,13 +724,7 @@ $effect(() => {
 		saveUnconfirmed = true;
 		return;
 	}
-	if (
-		phase === 'pending' &&
-		modemConfigEchoMatches(expected, {
-			networkTypeActive: modem.network_type?.active ?? null,
-			config: modem.config,
-		})
-	) {
+	if (phase === 'pending' && saveAttempt?.accepted && deviceReports(expected)) {
 		confirmOperation(configKey);
 	}
 });
@@ -727,12 +742,9 @@ $effect(() => {
 function reconcileSave() {
 	const expected = unconfirmedExpectation;
 	if (!expected) return;
-	if (
-		modemConfigEchoMatches(expected, {
-			networkTypeActive: modem.network_type?.active ?? null,
-			config: modem.config,
-		})
-	) {
+	// Without an answer, a report has to be news to say anything about this save.
+	const provable = saveAttempt?.accepted || saveAttempt?.needsAnswer === false;
+	if (provable && deviceReports(expected)) {
 		saveUnconfirmed = false;
 		unconfirmedExpectation = undefined;
 		reconcileUnresolved = false;
@@ -756,6 +768,7 @@ function learnPolicyAnswer(attempt: SaveAttempt, stored?: UsagePolicyForm): void
 async function handleSave() {
 	// A confirmed save closes the dialog, but its button takes clicks until it has gone.
 	if (!open || primaryDisabled || isOperationPending(configKey)) return;
+	const earlierSaveOpen = saveUnconfirmed;
 	saveRefusal = undefined;
 	saveUnconfirmed = false;
 	unconfirmedExpectation = undefined;
@@ -763,14 +776,6 @@ async function handleSave() {
 	const policyChange = usagePolicyWritable
 		? (diffUsagePolicyWireFields(storedBounds(policyKnown), formData) ?? {})
 		: {};
-	const attempt: SaveAttempt = {
-		order: ++saveCount,
-		key: configKey,
-		form: { ...formData },
-		accepted: false,
-	};
-	saveAttempt = attempt;
-	policyKnown = knownAfterSend(policyKnown, policyChange, attempt.order);
 	const input = {
 		device: String(deviceId),
 		network_type: formData.selectedNetwork,
@@ -784,7 +789,7 @@ async function handleSave() {
 	};
 	// Capture the dispatched config as the echo baseline BEFORE the broadcast can
 	// land, so the confirm compares against what we sent — never a later edit.
-	saveExpected = {
+	const sent: ModemConfigSent = {
 		network_type: input.network_type,
 		roaming: input.roaming,
 		network: input.network,
@@ -792,7 +797,18 @@ async function handleSave() {
 		apn: input.apn,
 		username: input.username,
 		password: input.password,
+		...policyChange,
 	};
+	const attempt: SaveAttempt = $state({
+		order: ++saveCount,
+		key: configKey,
+		form: { ...formData },
+		accepted: false,
+		needsAnswer: earlierSaveOpen || deviceReports(sent),
+	});
+	saveAttempt = attempt;
+	saveExpected = sent;
+	policyKnown = knownAfterSend(policyKnown, policyChange, attempt.order);
 	const result = await osCommand({
 		key: attempt.key,
 		rpc: () => rpc.modems.configure(input),
@@ -842,6 +858,15 @@ async function handleSave() {
 			apn: applied.apn,
 			username: applied.username,
 			password: applied.password,
+			// A bound this save did not send is not its to wait for.
+			data_usage_cycle_day:
+				policyChange.data_usage_cycle_day === undefined
+					? undefined
+					: (applied.data_usage_cycle_day ?? null),
+			data_usage_threshold_bytes:
+				policyChange.data_usage_threshold_bytes === undefined
+					? undefined
+					: (applied.data_usage_threshold_bytes ?? null),
 		};
 		// The echo may have settled this save already, or its limit may have passed.
 		if (saveExpected) saveExpected = stored;
@@ -1603,7 +1628,15 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 			>
 				<ShieldAlert class="text-status-error mt-0.5 size-5 shrink-0" aria-hidden="true" />
 				<div class="min-w-0">
-					<p class="text-sm font-semibold">{m["network.modem.saveRefusedTitle"]()}</p>
+					<p class="text-sm font-semibold">
+						{#if saveRefusal === 'usage_policy_write_failed'}
+							{m["network.modem.saveRefusedUsageTitle"]()}
+						{:else if saveRefusal === 'write_failed'}
+							{m["network.modem.saveRefusedPartialTitle"]()}
+						{:else}
+							{m["network.modem.saveRefusedTitle"]()}
+						{/if}
+					</p>
 					<p
 						class="text-muted-foreground mt-0.5 text-xs leading-relaxed"
 						data-testid="modem-save-refused-reason"
@@ -1616,10 +1649,9 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 		{/if}
 
 		{#if showSaveUnconfirmed}
-			<!-- Neither "saved" nor "refused" — the device took the settings and
-			     never echoed them back in time, so the only honest thing to
-			     report is that we do not know. Amber, never the destructive
-			     register: nothing is known to have failed. It also outlives the
+			<!-- Neither "saved" nor "refused" — nothing confirmed the settings in
+			     time, so the only honest thing to report is that we do not know.
+			     Amber, never the destructive register: nothing is known to have failed. It also outlives the
 			     spinner deliberately, because the spinner stopping is exactly
 			     what used to leave the operator with no answer at all. -->
 			<div
@@ -1965,9 +1997,9 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 				<ModemApnHelpSection
 					automaticApn={formData.autoconfig && !autoApnUnsupported}
 					{deviceId}
-					dialogOpen={open}
 					{modem}
 					sameModem={!draftRetired}
+					bind:open={apnHelpOpen}
 				/>
 			{/if}
 		</fieldset>

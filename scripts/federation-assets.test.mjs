@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { spawn } from 'bun';
 
+import { liveEncoderMarkers } from './ci/encoder-live-markers.mjs';
 import {
 	assertFederationAssetSet,
 	discoverFederationAssets,
@@ -59,6 +60,20 @@ describe('federation asset contract', () => {
 				expect(assets.some((candidate) => candidate.filename === dependency)).toBe(true);
 			}
 		}
+	});
+
+	it('keeps live program validation and Apply controls out of every hosted chunk', () => {
+		const assets = discoverFederationAssets(OUTPUT);
+		assertFederationAssetSet(assets);
+		const leaks = [];
+		for (const { filename, kind } of assets) {
+			if (kind === 'style') continue;
+			const code = readFileSync(join(OUTPUT, filename), 'utf8');
+			for (const marker of liveEncoderMarkers) {
+				if (marker.test(code)) leaks.push(`${filename}: ${marker}`);
+			}
+		}
+		expect(leaks).toEqual([]);
 	});
 
 	it('ships the Encoder dialog utility without device Live bar, bonded link or development tab layouts', () => {
