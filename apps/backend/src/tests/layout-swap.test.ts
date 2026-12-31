@@ -539,6 +539,33 @@ describe("the camera on air", () => {
 		expect(nextStart()).toBe("B/A");
 	});
 
+	// For the rest of a stream the engine calls a camera by the number it had first. When it
+	// comes back under another one, only its path has that.
+	const backOnNumberOfA = (kernelNumber: string) => {
+		plug({ B: "video2" });
+		onAir = "B";
+		sockets.plug([path("B")], [[path("B"), kernelNumber]]);
+		applyObservedEngineDevices(
+			rowsOf(plugged).map((row) => ({ ...row, device_path: "/dev/video1" })),
+		);
+		broadcastSources();
+	};
+
+	test("swaps with A when it came back on the number of A before A was lost", async () => {
+		backOnNumberOfA("video1");
+		expect(offer()).toBe(true);
+		expect(await pressSoundly("B")).toBe(true);
+		expect(await records()).toEqual(["B/A", "B/A", "B/A"]);
+		expect(nextStart()).toBe("B/A");
+	});
+
+	test("has no Switch when it has another number again since the list", async () => {
+		backOnNumberOfA("video4");
+		expect(offer()).toBeUndefined();
+		expect(await pressSoundly("B")).toBe(false);
+		expect(sent).toEqual([]);
+	});
+
 	test("is not taken for A because the list still has A on its number", async () => {
 		plug({ C: "video3", B: "video1" }, ["B"]);
 		onAir = "B";

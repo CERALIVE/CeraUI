@@ -1028,16 +1028,21 @@ export function isNumberTaken(stableId: string): boolean {
 	return engineRows(stableId).some((row) => takerOfNumber(row) !== undefined);
 }
 
-/** Whether a camera has another number by now than in the engine's list. */
+/**
+ * Whether a camera has another number by now than in the engine's list. During a stream its
+ * ID there is the number it had first, and only its path has the one it came back under.
+ * Once the stream has ended that ID opens nothing, so it counts until a new list has it.
+ */
 export function hasNewNumber(stableId: string): boolean {
 	const listed = engineDeviceCache.filter(listedByEngine);
-	return engineRows(stableId).some(({ input_id, physical_group_id: port }) =>
+	const key = isComingBack(stableId) ? "input_id" : "device_path";
+	return engineRows(stableId).some(({ [key]: id, physical_group_id: port }) =>
 		hasOtherNumber(
-			input_id,
+			id,
 			port,
 			listed
 				.filter((other) => other.physical_group_id === port)
-				.map((other) => other.input_id),
+				.map((other) => other[key]),
 		),
 	);
 }
