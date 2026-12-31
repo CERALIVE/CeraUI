@@ -26,7 +26,7 @@
  * Three RPC paths carry all of them, and each is the path that genuinely
  * answers those tokens:
  *
- *   `modems.configure`       — the config-write vocabulary (nine classes)
+ *   `modems.configure`       — the config-write vocabulary (ten classes)
  *   `modems.scan`            — the operator-scan vocabulary (two classes)
  *   `modems.setCredentials`  — the dongle-credential vocabulary (seven classes)
  */
@@ -202,6 +202,7 @@ const CONFIG_CASES: readonly Case[] = (
 		["hardware-gone", "unknown_modem"],
 		["invalid-request", "invalid_config"],
 		["write-failed", "write_failed"],
+		["usage-write-failed", "usage_policy_write_failed"],
 	] as const
 ).map(([refusalClass, token]) => ({
 	refusalClass,
@@ -285,7 +286,7 @@ describe("each refusal class renders its own sentence, through its own RPC", () 
 });
 
 describe("the classes really are distinct ON SCREEN", () => {
-	it("eighteen classes render eighteen different sentences", () => {
+	it("nineteen classes render nineteen different sentences", () => {
 		const rendered = new Set(
 			ALL_CASES.map((entry) => expectedSentence(entry.token)),
 		);

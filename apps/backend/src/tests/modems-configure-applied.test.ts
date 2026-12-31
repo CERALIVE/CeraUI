@@ -1,15 +1,23 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { modemConfigOutputSchema } from "@ceraui/rpc/schemas";
 import { call } from "@orpc/server";
 
-import { initMockService, stopMockService } from "../mocks/mock-service.ts";
+import {
+	getMockState,
+	initMockService,
+	stopMockService,
+} from "../mocks/mock-service.ts";
 import {
 	refreshModemIdPaths,
 	resetModemWireProducer,
 } from "../modules/modems/modem-wire-producer.ts";
 import { getModemIds, removeModem } from "../modules/modems/modems-state.ts";
 import { setModemsState } from "../modules/modems/state/modems-state-cache.ts";
+import { resetUsagePolicyState } from "../modules/modems/usage-policy.ts";
 import { configureModemProcedure } from "../rpc/procedures/modems.procedure.ts";
 import type { AppWebSocket, RPCContext } from "../rpc/types.ts";
 
@@ -117,5 +125,50 @@ describe("modems.configure — applied echo", () => {
 			username: "",
 			password: "",
 		});
+	});
+
+	// The dialog tells the operator that this refusal left them stored.
+	test("a refused usage policy leaves the connection settings stored", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "ceraui-usage-refused-"));
+		const priorPath = process.env.CERALIVE_MODEM_USAGE_POLICY_PATH;
+		// A file where the policy's directory belongs, so the real write fails.
+		await writeFile(join(dir, "blocked"), "");
+		process.env.CERALIVE_MODEM_USAGE_POLICY_PATH = join(
+			dir,
+			"blocked",
+			"policy.json",
+		);
+		resetUsagePolicyState();
+		try {
+			const result = await call(
+				configureModemProcedure,
+				{
+					device: "0",
+					network_type: "4g",
+					autoconfig: false,
+					apn: "stored.before.the.refusal",
+					username: "",
+					password: "",
+					data_usage_threshold_bytes: 20,
+				},
+				{ context: makeContext() },
+			);
+
+			expect(result).toEqual({
+				success: false,
+				error: "usage_policy_write_failed",
+			});
+			expect(getMockState().modemConfigs.get("0")?.apn).toBe(
+				"stored.before.the.refusal",
+			);
+		} finally {
+			if (priorPath === undefined) {
+				delete process.env.CERALIVE_MODEM_USAGE_POLICY_PATH;
+			} else {
+				process.env.CERALIVE_MODEM_USAGE_POLICY_PATH = priorPath;
+			}
+			resetUsagePolicyState();
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });

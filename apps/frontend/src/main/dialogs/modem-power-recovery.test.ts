@@ -36,7 +36,7 @@ import {
  * Every dotted key a refused modem-config save can resolve to.
  *
  * Derived through the SHARED refusal taxonomy rather than by interpolating a
- * namespace: sixteen tokens now resolve onto nine classes, because two tokens
+ * namespace: sixteen tokens now resolve onto ten classes, because two tokens
  * share a sentence exactly when they share a remedy.
  */
 const REQUIRED_REFUSAL_KEYS: readonly string[] = [
@@ -218,10 +218,10 @@ describe("every refusal and every power string has copy, in all ten locales", ()
 	const ALL = [...REQUIRED_REFUSAL_KEYS, ...REQUIRED_POWER_KEYS];
 
 	it("the derived list is non-trivial", () => {
-		// Sixteen refusals folded onto nine classes, plus the card's own strings.
+		// Sixteen refusals folded onto ten classes, plus the card's own strings.
 		// The SET is what matters, not the sum.
 		expect(modemConfigRefusalSchema.options.length).toBe(16);
-		expect(REQUIRED_REFUSAL_KEYS).toHaveLength(9);
+		expect(REQUIRED_REFUSAL_KEYS).toHaveLength(10);
 		expect(REQUIRED_REFUSAL_KEYS).toContain(
 			modemRefusalCopyKey("streaming_active"),
 		);
