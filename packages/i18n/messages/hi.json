@@ -1,4 +1,7 @@
 {
+	"settings.updates.packageHeld": "CeraLive का एक पैकेज मौजूदा वर्शन पर लॉक है। पैकेज अपडेट रोक दिए गए हैं।",
+	"settings.updates.removalRequired": "इस अपडेट से इंस्टॉल किए गए पैकेज हट जाते। CeraLive ने इसे रोक दिया है।",
+	"settings.updates.signatureInvalid": "डिवाइस सिस्टम अपडेट की जानकारी के हस्ताक्षर की पुष्टि नहीं कर सका, इसलिए उसने अपडेट अस्वीकार कर दिया।",
 	"live.startFailure.relayFamily": "कोई भी सक्रिय लिंक IPv4 या IPv6 से इस रिले तक नहीं पहुँच सकता। अपने नेटवर्क कनेक्शन जाँचें।",
 	"live.startFailure.relayPrepare": "रिले के पते की पुष्टि नहीं हो सकी। अपना गंतव्य जाँचें।",
 	"live.inputPicker.groups.raw_video": "अनकंप्रेस्ड वीडियो",

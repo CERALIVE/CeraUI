@@ -54,6 +54,7 @@ import {
 	recoverSoftwareUpdateIfRunning,
 	runSoftwareUpdateCheck,
 	type SoftwareUpdateError,
+	setOrchestratorScheduleOwner,
 	startSoftwareUpdate,
 	type UpdateStartOutcome,
 } from "../software-updates.ts";
@@ -734,6 +735,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	if (tickTimer) clearTimeout(tickTimer);
 	tickTimer = undefined;
 	started = false;
+	setOrchestratorScheduleOwner(false);
 	setSavedUpdateStateRead(false);
 	startupReadiness.setReady(false);
 	startupFlight.resetForTest();
@@ -3376,6 +3378,7 @@ export function startUpdateOrchestrator(
 	runtimeDeps: OrchestratorRuntimeDeps = defaultOrchestratorRuntimeDeps,
 ): Promise<void> {
 	if (started) return Promise.resolve();
+	setOrchestratorScheduleOwner(true);
 	observeCredentialsSafely(runtimeDeps, true);
 	return startupFlight.run(async () => {
 		await awaitUpdatePhysicalReconciliation();

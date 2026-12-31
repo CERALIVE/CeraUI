@@ -1,4 +1,7 @@
 {
+	"settings.updates.packageHeld": "有一个 CeraLive 软件包被锁定在当前版本，软件包更新已暂停。",
+	"settings.updates.removalRequired": "此次更新会移除已安装的软件包，CeraLive 已阻止更新。",
+	"settings.updates.signatureInvalid": "设备无法验证系统更新信息的签名，已拒绝更新。",
 	"live.startFailure.relayFamily": "已启用的链路均无法通过 IPv4 或 IPv6 连接此中继。请检查网络连接。",
 	"live.startFailure.relayPrepare": "无法确认中继地址。请检查推流目标。",
 	"live.inputPicker.groups.raw_video": "原始视频",

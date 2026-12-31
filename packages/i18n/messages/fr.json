@@ -1,4 +1,7 @@
 {
+	"settings.updates.packageHeld": "Un paquet CeraLive est verrouillé à sa version actuelle. Les mises à jour des paquets sont suspendues.",
+	"settings.updates.removalRequired": "Cette mise à jour supprimerait des paquets installés. CeraLive l’a bloquée.",
+	"settings.updates.signatureInvalid": "L’appareil n’a pas pu vérifier la signature des informations de mise à jour du système et a refusé la mise à jour.",
 	"live.startFailure.relayFamily": "Aucune liaison activée ne peut joindre ce relais en IPv4 ou IPv6. Vérifiez vos connexions réseau.",
 	"live.startFailure.relayPrepare": "Impossible de confirmer l’adresse du relais. Vérifiez votre destination.",
 	"live.inputPicker.groups.raw_video": "Vidéo brute",

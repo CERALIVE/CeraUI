@@ -608,11 +608,14 @@ describe("apt-all-packages admission", () => {
 			resetSoftwareUpdateState();
 			simulated = simulation;
 			holds = "ceralive-apt-credentials\n";
-			await runUpdateDiscoveryAndReport();
+			expect(await runUpdateDiscoveryAndReport()).toBe("first_party_held_back");
 			expect(getUpdateState()).toMatchObject({
 				kind: "failed",
 				reason: "first_party_held_back",
 			});
+			holds = "";
+			expect(await runUpdateDiscoveryAndReport()).toBeNull();
+			expect(getUpdateState().kind).toBe("available");
 		} finally {
 			setUpdateCapabilityPathForTest(null);
 			setCeraliveSourcesFileForTest(null);

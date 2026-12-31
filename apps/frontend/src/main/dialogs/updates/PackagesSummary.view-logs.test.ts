@@ -28,6 +28,14 @@ function action(inside: string): HTMLElement | null {
 }
 
 describe("PackagesSummary: View logs beside a log-pointing outcome", () => {
+	it("explains a held package without reporting a failed install", () => {
+		show({ kind: "failed", reason: "first_party_held_back" });
+		expect(screen.getByTestId("update-failed-reason").textContent).toContain(
+			"locked to its current version",
+		);
+		expect(screen.queryByText("Update failed")).toBeNull();
+		expect(action("update-failed")).toBeNull();
+	});
 	it("offers it under a preflight refusal that points to the logs", () => {
 		show({
 			kind: "update_preflight_failed",

@@ -2,6 +2,13 @@
 
 ## SOFTWARE-UPDATE CHECK CONTRACT [EXISTS]
 
+Once orchestrator startup begins, only its persisted schedule starts automatic
+package checks. Legacy boot, recovery and stream-stop wakes cannot start a second
+timer. Manual checks remain explicit. An APT hold or required removal blocks
+the whole plan. The check clock keeps only the recognized policy reason, not
+command output. The system image clock separately remembers signature rejection.
+Each new attempt drops its own explanation without clearing the other clock.
+
 Install post-acceptance limits: D8 Known gaps (c). Check wire reference:
 `docs/DEVICE-UPDATES.md`.
 

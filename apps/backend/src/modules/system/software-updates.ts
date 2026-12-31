@@ -669,6 +669,8 @@ async function getCapableUpdateSize(
 			sourcePolicy.stdout,
 		);
 		pendingPackageSuccess.assertEffectsAllowed();
+		if (aptAllRefusal && lastUpdateFailure?.reason === aptAllRefusal.reason)
+			lastUpdateFailure = null;
 		aptAllRefusal = null;
 		actionableAllPackages = result.actionable;
 		discoveredPackages = result.packages;
@@ -714,7 +716,7 @@ async function getCapableUpdateSize(
 			available_updates: availableUpdates,
 			update_state: getUpdateState(),
 		});
-		return "discovery_failed";
+		return error.reason;
 	}
 }
 
@@ -1073,9 +1075,9 @@ type ExecException = Error & {
 
 export type SoftwareUpdateError =
 	| ExecException
+	| AptAllRefusalError["reason"]
 	| "busy"
 	| "repos_unreachable"
-	| "discovery_failed"
 	| "captive_portal"
 	| true
 	| null;
@@ -1362,8 +1364,20 @@ export async function runUpdateDiscoveryAndReport(
 
 let nextCheckForSoftwareUpdates = getms();
 let nextCheckForSoftwareUpdatesTimer: ReturnType<typeof setTimeout> | undefined;
+let orchestratorOwnsSchedule = false;
+
+// Recovery and stream shutdown can also wake the legacy scheduler.
+export function setOrchestratorScheduleOwner(active: boolean): void {
+	orchestratorOwnsSchedule = active;
+	if (!active) nextCheckForSoftwareUpdates = getms();
+	if (active && nextCheckForSoftwareUpdatesTimer) {
+		clearTimeout(nextCheckForSoftwareUpdatesTimer);
+		nextCheckForSoftwareUpdatesTimer = undefined;
+	}
+}
 
 function scheduleNextSoftwareUpdateCheck(delay: number): void {
+	if (orchestratorOwnsSchedule) return;
 	nextCheckForSoftwareUpdates = getms() + delay;
 	nextCheckForSoftwareUpdatesTimer = setTimeout(
 		periodicCheckForSoftwareUpdates,
@@ -1372,6 +1386,7 @@ function scheduleNextSoftwareUpdateCheck(delay: number): void {
 }
 
 export function periodicCheckForSoftwareUpdates() {
+	if (orchestratorOwnsSchedule) return;
 	if (pendingPackageSuccess.pending) {
 		if (nextCheckForSoftwareUpdatesTimer)
 			clearTimeout(nextCheckForSoftwareUpdatesTimer);
