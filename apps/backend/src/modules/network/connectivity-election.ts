@@ -304,8 +304,21 @@ export function describeBinding(candidate: ProbeCandidate): string {
 		: `from ${candidate.binding.ip}`;
 }
 
+let lastObservations = new Map<string, string>();
+
 export function logConnectivityElection(election: ConnectivityElection): void {
+	const observations = new Map<string, string>();
 	for (const { candidate, reachable, repository } of election.results) {
+		const observation = JSON.stringify([
+			candidate.ip,
+			describeBinding(candidate),
+			reachable,
+			repository.verdict,
+			repository.ipv4,
+			repository.ipv6,
+		]);
+		observations.set(candidate.name, observation);
+		if (lastObservations.get(candidate.name) === observation) continue;
 		logger.info(
 			`Internet ${reachable ? "reachable" : "unreachable"} via ${candidate.name} (${describeBinding(candidate)})`,
 			{
@@ -315,4 +328,5 @@ export function logConnectivityElection(election: ConnectivityElection): void {
 			},
 		);
 	}
+	lastObservations = observations;
 }
