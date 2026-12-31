@@ -736,6 +736,27 @@ const detachedRefresh = REFRESH.replace(
 	"Ign:1 https://deb.debian.org/debian-security trixie-security InRelease\nHit:3 https://deb.debian.org/debian-security trixie-security Release",
 );
 const offerOnly: AptScript = { upgradable: [srtlaOffer] };
+test(
+	"a policy refusal does not hide a replacement offer from either client",
+	async () => {
+		const sequence = await playScheduled(
+			true,
+			[
+				{ apt: offerOnly },
+				{ apt: { ...offerOnly, holds: ["cerastream"] } },
+				{ apt: { upgradable: [srtlaOffer, tzdata] } },
+				{ apt: { upgradable: [cerastream("1", "2")] } },
+			],
+			"head",
+		);
+		const original = `${noticePrefix}srtla=1:1.0+build2`;
+		expect(sequence[2]?.names).toEqual([[original], [original]]);
+		for (const names of sequence[3]?.names ?? [])
+			expect(names).toContain(`${noticePrefix}cerastream=2`);
+		expect(sequence[3]?.names).toHaveLength(2);
+	},
+	budget(1),
+);
 const unreadableCandidate: AptScript = {
 	...offerOnly,
 	fail: { "package-policy": "silent-exit-1" },
