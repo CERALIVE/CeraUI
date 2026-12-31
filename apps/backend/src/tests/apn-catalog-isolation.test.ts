@@ -1,6 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PROVIDER_CATALOG_SHA256 } from "../modules/modems/provider-catalog-digest.ts";
 import * as storage from "../modules/system/update-orchestrator/stored-state-file.ts";
 import * as json from "../modules/system/update-orchestrator/strict-authority-json.ts";
@@ -183,4 +185,42 @@ test("a corrupt or mismatched cold catalog never reaches the modem or poisons a 
 	expect(device.activations).toEqual([]);
 	await runModemStatusPoll();
 	expect(device.activations).toEqual([createdProfile]);
+});
+
+test("a later modem can reuse the ID and read its own usage policy", async () => {
+	const { apnHelpDevice } = await import("./helpers/apn-help-device.ts");
+	const { discoverModems, runModemStatusPoll } = await import(
+		"../modules/modems/modem-update-loop.ts"
+	);
+	const { radioNeedsReset } = await import(
+		"../modules/modems/radio-health-runtime.ts"
+	);
+	const policy = await import("../modules/modems/usage-policy.ts");
+	const original = process.env.CERALIVE_MODEM_USAGE_POLICY_PATH;
+	const dir = await mkdtemp(join(tmpdir(), "apn-policy-"));
+	const other = join(dir, "other.json");
+	const key = "modem:0";
+	try {
+		process.env.CERALIVE_MODEM_USAGE_POLICY_PATH = other;
+		policy.resetUsagePolicyState();
+		expect((await policy.writeUsagePolicy(key, { cycleDay: 7 })).ok).toBe(true);
+		process.env.CERALIVE_MODEM_USAGE_POLICY_PATH = join(dir, "device.json");
+		{
+			using device = apnHelpDevice();
+			await device.init();
+			expect(policy.getCachedUsagePolicy(key)).toBeUndefined();
+			await discoverModems();
+			await runModemStatusPoll();
+		}
+		expect(radioNeedsReset("0", {})).toBe(false);
+		process.env.CERALIVE_MODEM_USAGE_POLICY_PATH = other;
+		await policy.refreshUsagePolicies();
+		expect(policy.getCachedUsagePolicy(key)).toEqual({ cycleDay: 7 });
+	} finally {
+		policy.resetUsagePolicyState();
+		if (original === undefined)
+			delete process.env.CERALIVE_MODEM_USAGE_POLICY_PATH;
+		else process.env.CERALIVE_MODEM_USAGE_POLICY_PATH = original;
+		await rm(dir, { recursive: true, force: true });
+	}
 });

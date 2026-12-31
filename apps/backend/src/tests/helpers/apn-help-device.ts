@@ -1,8 +1,10 @@
 import { mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import * as exec from "../../helpers/exec.ts";
+import { clearRecentLogLines } from "../../helpers/logger.ts";
 import * as mockService from "../../mocks/mock-service.ts";
 import * as mocks from "../../mocks/providers/modems.ts";
+import { resetBandCapabilityCache } from "../../modules/modems/band-capability.ts";
 import {
 	resetFccUnlockDeps,
 	setFccUnlockDeps,
@@ -20,7 +22,10 @@ import {
 	setModemIdPathReader,
 } from "../../modules/modems/modem-wire-producer.ts";
 import { getModemIds, removeModem } from "../../modules/modems/modems-state.ts";
+import { resetRadioHealthForTest } from "../../modules/modems/radio-health-runtime.ts";
+import { resetRoamingAdvisoryState } from "../../modules/modems/roaming-advisory.ts";
 import { setModemsState } from "../../modules/modems/state/modems-state-cache.ts";
+import { resetUsagePolicyState } from "../../modules/modems/usage-policy.ts";
 import * as detection from "../../modules/system/device-detection.ts";
 import { handleORPCMessage } from "../../rpc/adapter.ts";
 import { statusClient } from "./status-client.ts";
@@ -71,7 +76,26 @@ modem.generic.unlock-required : none`;
 	throw new Error(`Unexpected ${binary} command`);
 }
 
+function resetDeviceState() {
+	// Publish removal before unsubscribing. An empty roster alone leaves the
+	// previous radio sample and the lazily opened policy store alive.
+	for (const modem of getModemIds()) removeModem(modem);
+	setModemsState({});
+	stopModemUpdateLoop();
+	setModemReadyActivationDepsForTest(null);
+	resetFccUnlockDeps();
+	resetModemWireProducer();
+	resetGsmConnections();
+	resetGsmAutoconfigProbe();
+	resetBandCapabilityCache();
+	resetRoamingAdvisoryState();
+	resetRadioHealthForTest();
+	resetUsagePolicyState();
+	clearRecentLogLines();
+}
+
 export function apnHelpDevice() {
+	resetDeviceState();
 	const idle = () => undefined;
 	const commands: string[] = [];
 	const activations: string[] = [];
@@ -98,8 +122,6 @@ export function apnHelpDevice() {
 		return { stdout: reply(binary, args), stderr: "" };
 	});
 	setFccUnlockDeps({ loadPolicy: async () => ({}) });
-	resetGsmConnections();
-	resetGsmAutoconfigProbe();
 	setModemIdPathReader(async () => new Map([["wwan0", "platform-usb-1:2"]]));
 	setModemReadyActivationDepsForTest({
 		now: () => now,
@@ -140,14 +162,7 @@ export function apnHelpDevice() {
 			return frame.result;
 		},
 		[Symbol.dispose]() {
-			for (const modem of getModemIds()) removeModem(modem);
-			setModemsState({});
-			stopModemUpdateLoop();
-			setModemReadyActivationDepsForTest(null);
-			resetFccUnlockDeps();
-			resetModemWireProducer();
-			resetGsmConnections();
-			resetGsmAutoconfigProbe();
+			resetDeviceState();
 			mock.restore();
 		},
 	};
