@@ -7,10 +7,15 @@ import {
 } from "./modem-nm-device.ts";
 import {
 	type ModemId,
+	modemNetworkInterface,
 	readModemRegistrationState,
 	readReadyModemSim,
 	resolveLateModemConfig,
 } from "./modem-registration.ts";
+import {
+	readCurrentModemKey,
+	refreshModemIdPaths,
+} from "./modem-wire-producer.ts";
 import { getModem, getModemIds, setModem } from "./modems-state.ts";
 import { modemStableKeyForId } from "./mutation-identity.ts";
 import { withModemMutation } from "./mutation-lease.ts";
@@ -123,21 +128,29 @@ async function resolveMissingConfig(
 		if (!intent.simReadable) intent.lateConfigPending = true;
 		intent.simReadable = true;
 		if (!intent.lateConfigPending) return false;
-		const key = deps.stableKey(id);
+		if (modemNetworkInterface(sim.modemInfo) !== modem.ifname) return false;
 		const owed =
 			sim.simInfo["sim.properties.iccid"] === intent.owedCard &&
 			sim.modemInfo["modem.generic.sim"] === modem.sim_object &&
 			sim.modemInfo["modem.generic.device-identifier"] ===
 				modem.device_identifier;
+		// A replacement can keep the modem number but move to another port.
+		// Never let a retained path choose its lease after a failed refresh.
+		const key = owed
+			? deps.stableKey(id)
+			: await readCurrentModemKey(modem.ifname);
 		if (!key && !owed) return false;
+		if (key !== deps.stableKey(id)) await refreshModemIdPaths();
 		const current = (): boolean =>
 			isPending(id, intent) &&
 			deps.stableKey(id) === key &&
+			getModem(id)?.ifname === modem.ifname &&
 			getModem(id)?.sim_object === modem.sim_object &&
 			getModem(id)?.device_identifier === modem.device_identifier &&
 			getModem(id)?.config === undefined &&
 			getModem(id)?.inhibit !== true &&
 			getModem(id)?.is_scanning !== true;
+		if (!current()) return false;
 		const result = await deps.resolveConfig(id, key, sim, current, owed);
 		if (!isPending(id, intent)) return false;
 		intent.lateConfigPending = result === "pending";

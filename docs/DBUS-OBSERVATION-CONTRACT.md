@@ -335,13 +335,17 @@ mmcli supplies the wire ICCID. A joined ICCID cannot prove its own origin.
   raw ICCID is absent. After an observed owner change only the same raw
   ICCID can establish the new service's authority for this copy. A bus error
   may fall back to mmcli only for a service that made or proved the copy.
-  With the bus backend inactive, mmcli uses the matching local row.
+  A client error alone does not erase the origin of a new copy. If the
+  error interrupts a restarted service before its roster settles, a new
+  copy needs the card number as proof. With the bus backend inactive,
+  mmcli uses the matching local row.
 
 The notice can therefore return after uncertainty. It can also stay missing
 when the bus never supplies an ICCID after restart or reports an old slot
 during creation. A restart missed entirely cannot be distinguished from
-continuous service. Reused paths can leave old settings on the row until
-discovery catches up. These rules govern the notice, not Save admission.
+continuous service. Refresh reads the card number again even on a reused
+path. A confirmed change clears the old profile and notice. Save checks
+the card independently before writing.
 
 ## SMS ports follow the observer epoch
 

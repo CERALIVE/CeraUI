@@ -423,6 +423,12 @@ export interface ReadyModemSim {
 	readonly since?: BusReading;
 }
 
+export function modemNetworkInterface(info: ModemInfo) {
+	return info["modem.generic.ports"]
+		.find((port) => port.endsWith(" (net)"))
+		?.replace(/ \(net\)$/, "");
+}
+
 /** A SIM object alone does not prove its ICCID is readable (e.g. PIN locked). */
 export async function readReadyModemSim(
 	id: ModemId,
@@ -473,6 +479,7 @@ export async function resolveLateModemConfig(
 	): now is ReadyModemSim =>
 		now !== undefined &&
 		now !== "unreadable" &&
+		modemNetworkInterface(now.modemInfo) === getModem(id)?.ifname &&
 		now.modemInfo["modem.generic.device-identifier"] ===
 			sim.modemInfo["modem.generic.device-identifier"] &&
 		now.modemInfo["modem.generic.sim"] === sim.modemInfo["modem.generic.sim"] &&
@@ -791,15 +798,7 @@ async function registerModem(id: number) {
 		}
 	}
 
-	// Find the network interface name
-	let ifname: string | undefined;
-	for (const port of modemInfo["modem.generic.ports"]) {
-		const pattern = / \(net\)$/;
-		if (port.match(pattern)) {
-			ifname = port.replace(pattern, "");
-			break;
-		}
-	}
+	const ifname = modemNetworkInterface(modemInfo);
 	if (!ifname) {
 		logger.error(`Failed to find the network interface for modem ${id}`);
 		return;
@@ -891,7 +890,10 @@ export async function registerModemSafe(id: ModemId): Promise<void> {
  * make the cached previous snapshot point at the same (now-updated) object and
  * the diff would be empty.
  */
-export async function refreshModemStatus(id: ModemId): Promise<void> {
+export async function refreshModemStatus(
+	id: ModemId,
+	renames?: Map<ModemId, string>,
+): Promise<void> {
 	if (!getModem(id)) {
 		return;
 	}
@@ -913,12 +915,16 @@ export async function refreshModemStatus(id: ModemId): Promise<void> {
 			path !== modem.sim_object &&
 			isSimObjectPath(path)) ||
 		deriveSimPresence(modemInfo) === "absent";
-	let current = modem;
-	if (replaced) {
-		const sim = isSimObjectPath(path)
-			? await mmGetSim(Number(path.slice(path.lastIndexOf("/") + 1)))
+	// ModemManager can reuse both object numbers after a missed restart.
+	// A missing reading is not evidence of a different card.
+	const sim =
+		isSimObjectPath(path) && (replaced || (modem.sim_object && modem.iccid))
+			? await mmGetSim(Number(path.slice(path.lastIndexOf("/") + 1)), "private")
 			: undefined;
-		if (getModem(id) !== modem) return;
+	if (getModem(id) !== modem) return;
+	const iccid = sim?.["sim.properties.iccid"]?.trim();
+	let current = modem;
+	if (replaced || (iccid && iccid !== modem.iccid)) {
 		const {
 			iccid: _old,
 			home_network: _home,
@@ -926,7 +932,6 @@ export async function refreshModemStatus(id: ModemId): Promise<void> {
 			apnCopy: _copy,
 			...retained
 		} = modem;
-		const iccid = sim?.["sim.properties.iccid"].trim();
 		current = {
 			...retained,
 			sim_network: sim?.["sim.properties.operator-name"] ?? "",
@@ -935,6 +940,10 @@ export async function refreshModemStatus(id: ModemId): Promise<void> {
 		};
 	}
 	const updated = mergeRefreshedModem(current, modemInfo);
+	// Ask again on the next poll if udev had no path for this name.
+	const ifname = modemNetworkInterface(modemInfo);
+	if (ifname && (ifname !== current.ifname || !modemStableKeyForId(id)))
+		renames?.set(id, ifname);
 	updated.device_identifier = device;
 	if (isSimObjectPath(path) || replaced) updated.sim_object = path;
 	recordRadioRegistration(updated, {

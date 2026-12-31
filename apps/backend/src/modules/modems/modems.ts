@@ -52,6 +52,7 @@ import { modemNetworkScan } from "./modem-network-scan.ts";
 import { sanitizeModemConfigForNetworkManager } from "./modem-nm-config.ts";
 import { broadcastModems } from "./modem-status.ts";
 import { getModem, type ModemConfig } from "./modems-state.ts";
+import { matchesRegisteredModem } from "./mutation-identity.ts";
 
 type ModemConfigMessage = {
 	config: {
@@ -152,7 +153,7 @@ export type ModemApplyDeps = {
 		connectionUuid: ConnectionUUID,
 		config: ModemConfig,
 	) => Promise<number>;
-	readonly disconnect: (connectionUuid: ConnectionUUID) => Promise<unknown>;
+	readonly disconnect: (connectionUuid: ConnectionUUID) => Promise<boolean>;
 	readonly setNetworkTypes: (
 		id: number,
 		allowed: string,
@@ -288,6 +289,7 @@ export async function applyModemConfig(
 	);
 	const { config } = modem;
 	const written = await withGsmProfiles(async () => {
+		if (!(await matchesRegisteredModem(msg.device, modem))) return undefined;
 		const saved = await deps.writeConnection(connUuid, updatedConfig);
 		if (!saved) return false;
 		noteSavedGsmProfile(connUuid, updatedConfig);
@@ -297,13 +299,12 @@ export async function applyModemConfig(
 			if (current?.apnCopy === modem.apnCopy) delete current.apnCopy;
 			delete modem.apnCopy;
 		}
-		// This preserves the 'conn' UUID value
-		Object.assign(config, updatedConfig);
 		// Ahead of any reconnect below, so the profile NetworkManager brings back
 		// up already agrees with the operator whichever one it picks.
 		await deps.enforceAcrossProfiles(connUuid, updatedConfig);
 		return true;
 	});
+	if (written === undefined) return { ok: false, reason: "unknown_modem" };
 	if (!written) {
 		logger.error(
 			`Failed to update NM connection ${connUuid} for modem ${msg.device}`,
@@ -328,12 +329,22 @@ export async function applyModemConfig(
 		: ({ reactivate: false, reason: "unchanged" } as const);
 
 	modem.inhibit = true;
+	let reconnected = false;
 	if (decision.reactivate) {
 		logger.info(
 			`Reconnecting modem ${msg.device} to apply ${decision.changed.join(", ")}`,
 		);
-		await deps.disconnect(connUuid);
+		reconnected = await deps.disconnect(connUuid);
+		// The link can drop on its own between the hold read and Down.
+		if (!reconnected && (await deps.readConnectionHold(connUuid)) !== "idle") {
+			delete modem.inhibit;
+			broadcastModems({ [msg.device]: true });
+			return { ok: false, reason: "write_failed" };
+		}
 	}
+	// NM has the saved fields, but a refused disconnect leaves the live
+	// connection unchanged. Keep that baseline for the next explicit Save.
+	if (written) Object.assign(config, updatedConfig);
 
 	// A refused radio-mode write is a FAILED save, not a footnote. This used to
 	// be swallowed on the theory that the configure-echo reported it — but the
@@ -363,7 +374,7 @@ export async function applyModemConfig(
 	if (!written || !networkTypeWritten) {
 		return { ok: false, reason: "write_failed" };
 	}
-	return { ok: true, reconnected: decision.reactivate };
+	return { ok: true, reconnected };
 }
 
 async function handleModemScan(

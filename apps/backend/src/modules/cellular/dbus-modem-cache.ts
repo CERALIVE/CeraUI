@@ -161,6 +161,7 @@ export class DbusModemCache {
 		published: [],
 	};
 	#service: object = {};
+	#awaitingRestartRoster = false;
 	#latest: BusReading = { service: this.#service, views: [], complete: false };
 	#coalesceTimer: ReturnType<typeof setTimeout> | undefined;
 	#now: () => number = () => Date.now();
@@ -269,6 +270,7 @@ export class DbusModemCache {
 		this.#cancelCoalesce();
 		this.#listeners.clear();
 		this.#service = {};
+		this.#awaitingRestartRoster = false;
 		this.#latest = { service: this.#service, views: [], complete: false };
 		this.#state = {
 			authority: "initializing",
@@ -283,6 +285,7 @@ export class DbusModemCache {
 	#beginEpoch(epoch: string): void {
 		const retained = this.#state.views;
 		const isFirstEpoch = this.#state.authority === "initializing";
+		this.#awaitingRestartRoster = !isFirstEpoch && retained.length > 0;
 		this.#state = {
 			authority:
 				isFirstEpoch || retained.length === 0 ? "authoritative" : "settling",
@@ -330,6 +333,7 @@ export class DbusModemCache {
 		views: readonly DbusModemView[],
 		authority: DbusCacheAuthority,
 	): void {
+		if (authority === "authoritative") this.#awaitingRestartRoster = false;
 		this.#state = {
 			...this.#state,
 			authority,
@@ -341,7 +345,12 @@ export class DbusModemCache {
 
 	#publish(views: readonly DbusModemView[]): void {
 		const reading: BusReading = {
-			service: this.#service,
+			// A client error alone does not change the service. Only a restart
+			// with a still incomplete roster leaves the copy's maker uncertain.
+			service:
+				this.#state.authority === "demoted" && this.#awaitingRestartRoster
+					? {}
+					: this.#service,
 			views,
 			complete: this.#state.authority === "authoritative",
 		};

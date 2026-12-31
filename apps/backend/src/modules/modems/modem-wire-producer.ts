@@ -136,6 +136,11 @@ const routerCellularIdentities = new Map<string, PhysicalDeviceRecord>();
  */
 let readIdPaths: ModemIdPathReader = readModemIdPaths;
 
+/** Verify a lease without publishing a new map or falling back to cached paths. */
+export async function readCurrentModemKey(ifname: string) {
+	return deriveModemStableKey((await readIdPaths()).get(ifname));
+}
+
 /** Test seam, mirroring the `set*Runner` convention. */
 export function setModemIdPathReader(reader: ModemIdPathReader | null): void {
 	readIdPaths = reader ?? readModemIdPaths;
@@ -149,10 +154,8 @@ export function getModemIdPath(ifname: string): string | undefined {
 /**
  * Re-read the `ifname → ID_PATH` map.
  *
- * Called on PRESENCE edges only (initial discovery, `modem-added`) — an
- * `ID_PATH` is a property of where a device is physically plugged in, so the
- * 30 s status poll cannot move it and paying a `udevadm` spawn per poll would
- * buy nothing.
+ * Refresh on discovery, presence edges and interface renames. Two modems
+ * can exchange names without either changing physical ports.
  *
  * NEVER THROWS, and a failure RETAINS the previous map rather than clearing it:
  * an unreadable udev database is a statement about the read, not about the
@@ -160,12 +163,35 @@ export function getModemIdPath(ifname: string): string | undefined {
  * each row look like a brand-new device to a frontend correlating across a mode
  * switch.
  */
-export async function refreshModemIdPaths(): Promise<void> {
+export async function refreshModemIdPaths(
+	renames?: ReadonlyMap<number, string>,
+): Promise<void> {
 	try {
 		const copies = new Set(
 			Object.values(getModems()).map((row) => row.apnCopy),
 		);
 		const next = await readIdPaths();
+		// Commit the available paths together. A missing path must not
+		// leave the old owner's key on a newly registered modem.
+		if (renames?.size) {
+			const names = getModemIds().map(
+				(id) => renames.get(id) ?? getModem(id)?.ifname,
+			);
+			if (new Set(names).size !== names.length) {
+				// Neither row may use a name claimed twice in the current roster.
+				const held = getModemIds().map((id) => getModem(id)?.ifname);
+				idPaths = new Map(
+					[...idPaths].filter(
+						([name]) => held.indexOf(name) === held.lastIndexOf(name),
+					),
+				);
+				return;
+			}
+			for (const [id, ifname] of renames) {
+				const modem = getModem(id);
+				if (modem) setModem(id, { ...modem, ifname });
+			}
+		}
 		for (const id of getModemIds()) {
 			const modem = getModem(id);
 			if (!modem?.apnCopy || !copies.has(modem.apnCopy)) continue;

@@ -60,8 +60,8 @@ fields forced it.
   must not start depending on the connect-time diff, or one save would
   re-establish the radio twice.
 
-`modems.configure` reports whether it requested a reconnect (`reconnected`,
-optional on `modemConfigOutputSchema`), not whether the bearer changed.
+`modems.configure` reports `reconnected: true` only when NetworkManager
+accepted the disconnect, not when a new data session is confirmed.
 The effectful surface is injected through `ModemApplyDeps` /
 `defaultModemApplyDeps` so the decision is provable with no nmcli on the host.
 
@@ -269,13 +269,29 @@ Coverage: `apn-copy.test.ts`, `apn-copy-wire.test.ts`, `apn-command-privacy.test
 and `apn-help-rpc.test.ts` exercise host fixtures, not a carrier or a live
 ModemManager restart.
 
-### Two existing Save faults [OPEN]
+### Save and scan targets [EXISTS]
 
-- If NetworkManager refuses the disconnect, Save can report success and
-  `reconnected: true` while the bearer still uses the old login. The saved
-  baseline already changed, so repeating the same Save need not retry it.
-- After a missed ModemManager restart, another SIM can inherit the old modem
-  number, ports and SIM path. The stale row can retain its notice and Save
-  can write the previous SIM's profile instead of the active one. Hiding a
-  notice after an **observed** restart does not fix Save targeting.
+If NetworkManager refuses the disconnect, Save checks the connection once
+more. If the link already dropped, Save succeeds without claiming a reconnect.
+If the profile is still active or unreadable, Save reports `write_failed`.
+The profile on disk has changed, but the row keeps the previous connection
+settings so another explicit Save can request the disconnect again.
+
+ModemManager can reuse both the modem number and the SIM path. Refresh
+checks the card number again and drops the old profile and copy notice on
+a confirmed change. Late setup checks the current network interface and
+USB path before taking the replacement modem's lease. It waits if the port
+is unknown or busy and checks the interface again after waiting.
+When interfaces change names, refresh collects the new names across the
+roster and commits the available USB paths together. A missing path leaves
+only that modem without a key and triggers another path read on the next
+poll. If a rename is still ambiguous, defer it and withhold any cached
+path claimed by two registered rows.
+Save checks the registered modem, interface, physical port and card inside
+the profile queue before writing. Scan checks the same facts even when
+profile creation failed, and checks again after a disconnect. These checks
+cannot prevent a physical swap after the last read.
+
+`tests/modem-save-scan.test.ts` and `tests/modem-interface-rebind.test.ts`
+cover these cases with simulated commands.
 
