@@ -303,6 +303,7 @@ export async function runAptCommand(
 let availableIdentity: UpdateIdentity | null = null;
 let currentUpdateIdentity: UpdateIdentity | null = null;
 let lastUpdateFailure: UpdateFailure | null = null;
+let discoveryFailure: UpdateFailure | null = null;
 let lastUpdateSucceeded = false;
 let lastPreflightFailure: UpdatePreflightReason | null = null;
 let lastCleanupWarning: Extract<
@@ -363,6 +364,7 @@ export function resetSoftwareUpdateState(): void {
 	softUpdateStatus = null;
 	currentUpdateIdentity = null;
 	lastUpdateFailure = null;
+	discoveryFailure = null;
 	lastUpdateSucceeded = false;
 	lastCheckFailure = null;
 	lastPreflightFailure = null;
@@ -426,7 +428,7 @@ export function getUpdateState(): UpdateState {
 			softUpdateStatus && softUpdateStatus.result === undefined
 				? softUpdateStatus
 				: null,
-		failure: lastUpdateFailure,
+		failure: lastUpdateFailure ?? discoveryFailure,
 		succeeded: lastUpdateSucceeded,
 		preflightFailure: lastPreflightFailure,
 		...(lastCleanupWarning === undefined
@@ -669,8 +671,7 @@ async function getCapableUpdateSize(
 			sourcePolicy.stdout,
 		);
 		pendingPackageSuccess.assertEffectsAllowed();
-		if (aptAllRefusal && lastUpdateFailure?.reason === aptAllRefusal.reason)
-			lastUpdateFailure = null;
+		discoveryFailure = null;
 		aptAllRefusal = null;
 		actionableAllPackages = result.actionable;
 		discoveredPackages = result.packages;
@@ -703,7 +704,7 @@ async function getCapableUpdateSize(
 		availableUpdates = null;
 		availableIdentity = null;
 		discoveredPackages = [];
-		lastUpdateFailure = { reason: error.reason };
+		discoveryFailure = { reason: error.reason };
 		notificationBroadcast(
 			"ceralive_update_failed",
 			"error",
@@ -1142,6 +1143,7 @@ function checkForSoftwareUpdates(
 	}
 
 	lastCheckFailure = null;
+	discoveryFailure = null;
 	lastAptReachability = undefined;
 	aptGetUpdating = true;
 	broadcastUpdateState();
@@ -1316,6 +1318,7 @@ export async function runUpdateDiscoveryAndReport(
 	if (pendingPackageSuccess.pending) return "discovery_failed";
 	if (aptDiscoveryRunning) return "busy";
 	aptDiscoveryRunning = true;
+	discoveryFailure = null;
 	lastCheckedAt = Date.now();
 	try {
 		const capabilities = await readPackageCapabilities();

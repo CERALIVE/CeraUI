@@ -613,8 +613,28 @@ describe("apt-all-packages admission", () => {
 				kind: "failed",
 				reason: "first_party_held_back",
 			});
+			setAptReachabilityProbeForTest(async () => ({
+				ipv4: "blocked",
+				ipv6: "no_route",
+				used: "none",
+				verdict: "unreachable",
+				detail: [],
+			}));
+			expect(await runSoftwareUpdateCheck()).toBe("repos_unreachable");
+			expect(getUpdateState()).toMatchObject({
+				kind: "check_failed",
+				reason: "repos_unreachable",
+			});
+			setAptReachabilityProbeForTest(async () => ({
+				ipv4: "ok",
+				ipv6: "ok",
+				used: "any",
+				verdict: "any",
+				detail: [],
+			}));
+			expect(await runUpdateDiscoveryAndReport()).toBe("first_party_held_back");
 			holds = "";
-			expect(await runUpdateDiscoveryAndReport()).toBeNull();
+			expect(await runSoftwareUpdateCheck()).toBeNull();
 			expect(getUpdateState().kind).toBe("available");
 		} finally {
 			setUpdateCapabilityPathForTest(null);
