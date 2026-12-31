@@ -154,10 +154,8 @@ export function getModemIdPath(ifname: string): string | undefined {
 /**
  * Re-read the `ifname → ID_PATH` map.
  *
- * Called on PRESENCE edges only (initial discovery, `modem-added`) — an
- * `ID_PATH` is a property of where a device is physically plugged in, so the
- * 30 s status poll cannot move it and paying a `udevadm` spawn per poll would
- * buy nothing.
+ * Refresh on discovery, presence edges and interface renames. Two modems
+ * can exchange names without either changing physical ports.
  *
  * NEVER THROWS, and a failure RETAINS the previous map rather than clearing it:
  * an unreadable udev database is a statement about the read, not about the
@@ -165,12 +163,27 @@ export function getModemIdPath(ifname: string): string | undefined {
  * each row look like a brand-new device to a frontend correlating across a mode
  * switch.
  */
-export async function refreshModemIdPaths(): Promise<void> {
+export async function refreshModemIdPaths(
+	renames?: ReadonlyMap<number, string>,
+): Promise<void> {
 	try {
 		const copies = new Set(
 			Object.values(getModems()).map((row) => row.apnCopy),
 		);
 		const next = await readIdPaths();
+		// Publish all names and their paths in one synchronous step. If udev
+		// hasn't caught up, the next poll will still see the rename.
+		if (renames?.size) {
+			const names = getModemIds().map(
+				(id) => renames.get(id) ?? getModem(id)?.ifname,
+			);
+			if (new Set(names).size !== names.length) return;
+			for (const name of renames.values()) if (!next.has(name)) return;
+			for (const [id, ifname] of renames) {
+				const modem = getModem(id);
+				if (modem) setModem(id, { ...modem, ifname });
+			}
+		}
 		for (const id of getModemIds()) {
 			const modem = getModem(id);
 			if (!modem?.apnCopy || !copies.has(modem.apnCopy)) continue;

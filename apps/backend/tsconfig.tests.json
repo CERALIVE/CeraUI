@@ -68,6 +68,7 @@
 		"src/tests/modem-committed-snapshot.test.ts",
 		"src/tests/modem-scan-honesty.test.ts",
 		"src/tests/modem-save-scan.test.ts",
+		"src/tests/modem-interface-rebind.test.ts",
 		"src/tests/radio-health*.test.ts",
 		"src/tests/cellular-boot-integration.test.ts",
 		"src/tests/cellular-dbus-fold.test.ts",

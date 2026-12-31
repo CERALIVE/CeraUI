@@ -282,10 +282,15 @@ checks the card number again and drops the old profile and copy notice on
 a confirmed change. Late setup checks the current network interface and
 USB path before taking the replacement modem's lease. It waits if the port
 is unknown or busy and checks the interface again after waiting.
+When interfaces change names, refresh collects the new names across the
+roster and commits them with one fresh USB path map. If two modems still
+report the same name or a new path is missing, the previous names and
+paths stay together until a later refresh.
 Save checks the registered modem, interface, physical port and card inside
 the profile queue before writing. Scan checks the same facts even when
 profile creation failed, and checks again after a disconnect. These checks
 cannot prevent a physical swap after the last read.
 
-`tests/modem-save-scan.test.ts` covers these cases with simulated commands.
+`tests/modem-save-scan.test.ts` and `tests/modem-interface-rebind.test.ts`
+cover these cases with simulated commands.
 

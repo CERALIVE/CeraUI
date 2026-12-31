@@ -890,7 +890,10 @@ export async function registerModemSafe(id: ModemId): Promise<void> {
  * make the cached previous snapshot point at the same (now-updated) object and
  * the diff would be empty.
  */
-export async function refreshModemStatus(id: ModemId): Promise<void> {
+export async function refreshModemStatus(
+	id: ModemId,
+	renames?: Map<ModemId, string>,
+): Promise<void> {
 	if (!getModem(id)) {
 		return;
 	}
@@ -937,7 +940,9 @@ export async function refreshModemStatus(id: ModemId): Promise<void> {
 		};
 	}
 	const updated = mergeRefreshedModem(current, modemInfo);
-	updated.ifname = modemNetworkInterface(modemInfo) ?? current.ifname;
+	// Keep the registered name until the entire interface map is ready.
+	const ifname = modemNetworkInterface(modemInfo);
+	if (ifname && ifname !== current.ifname) renames?.set(id, ifname);
 	updated.device_identifier = device;
 	if (isSimObjectPath(path) || replaced) updated.sim_object = path;
 	recordRadioRegistration(updated, {

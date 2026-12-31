@@ -159,16 +159,29 @@ function findModemIdByIfname(ifname: string): ModemId | undefined {
 // Event-driven drivers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** A renamed interface can be the name another modem just gave up. */
+async function refreshMonitorModem(id: ModemId, added: boolean) {
+	const renames = new Map<ModemId, string>();
+	await refreshRetained(id, refreshModemStatus, renames);
+	if (renames.size) {
+		for (const other of getModemIds()) {
+			if (other !== id)
+				await refreshRetained(other, refreshModemStatus, renames);
+		}
+	}
+	if (added || renames.size) await refreshModemIdPaths(renames);
+}
+
 /** A `modem-added` event: register (or refresh if already known) then publish. */
 async function handleModemAdded(id: ModemId): Promise<void> {
 	await withModemUpdateLock(async () => {
 		if (getModem(id)) {
 			// Already present (e.g. discovered at startup) — refresh, don't re-register.
-			await refreshRetained(id, refreshModemStatus);
+			await refreshMonitorModem(id, true);
 		} else {
 			await registerModemSafe(id);
+			await refreshModemIdPaths();
 		}
-		await refreshModemIdPaths();
 		// Publish: a freshly registered modem reconciles as `added`, which the
 		// onModemsChange handler turns into a gsm reset + full broadcast.
 		publishModemsSnapshot();
@@ -196,7 +209,7 @@ async function handleDeviceState(device: string): Promise<void> {
 		if (id === undefined) {
 			return;
 		}
-		await refreshRetained(id, refreshModemStatus);
+		await refreshMonitorModem(id, false);
 		publishModemsSnapshot();
 	});
 }
@@ -260,11 +273,13 @@ async function reconcileModemPresenceLocked(
 	alwaysRefreshIdPaths: boolean,
 ): Promise<void> {
 	const modemList = await presenceDeps.listModems();
+	const renames = new Map<ModemId, string>();
 
 	if (modemList === undefined) {
 		for (const id of getModemIds()) {
-			await refreshRetained(id, presenceDeps.refreshStatus);
+			await refreshRetained(id, presenceDeps.refreshStatus, renames);
 		}
+		if (renames.size) await presenceDeps.refreshIdPaths(renames);
 		publishModemsSnapshot();
 		return;
 	}
@@ -283,7 +298,7 @@ async function reconcileModemPresenceLocked(
 
 	for (const id of modemList) {
 		if (getModem(id)) {
-			await refreshRetained(id, presenceDeps.refreshStatus);
+			await refreshRetained(id, presenceDeps.refreshStatus, renames);
 		} else {
 			await presenceDeps.registerModem(id);
 			if (getModem(id)) armModemReadyActivation(id);
@@ -291,12 +306,8 @@ async function reconcileModemPresenceLocked(
 		}
 	}
 
-	// An ID_PATH names where a device is PLUGGED IN, so only a presence EDGE can
-	// move it — refreshing on every quiet tick buys a udev read per tick and
-	// nothing else. Discovery refreshes unconditionally because it is also the
-	// boot seed, which has no earlier edge to have populated the map.
-	if (alwaysRefreshIdPaths || presenceChanged) {
-		await presenceDeps.refreshIdPaths();
+	if (alwaysRefreshIdPaths || presenceChanged || renames.size) {
+		await presenceDeps.refreshIdPaths(renames);
 	}
 
 	noteAuthoritativeModemCycle();
@@ -306,9 +317,10 @@ async function reconcileModemPresenceLocked(
 async function refreshRetained(
 	id: ModemId,
 	refresh: typeof refreshModemStatus,
+	renames: Map<ModemId, string>,
 ) {
 	const before = getModem(id);
-	await refresh(id);
+	await refresh(id, renames);
 	const current = getModem(id);
 	if (!before || !current || current.config) return;
 	if (
