@@ -28,6 +28,16 @@ function refusedNotice(reason: string): Notification {
 }
 
 describe("refused-update notices (C-m1)", () => {
+	it.each([
+		["first_party_held_back", en.settings.updates.packageHeld],
+		["removals_required", en.settings.updates.removalRequired],
+		["signature_invalid", en.settings.updates.signatureInvalid],
+		["busy", en.network.os.deviceBusy],
+	])("explains %s in the notification itself", (reason, message) => {
+		expect(resolveNotificationText(refusedNotice(reason), m)).toBe(
+			`Update refused. ${message}`,
+		);
+	});
 	it("reads booted_version_unknown as its localized sentence, never the token", () => {
 		// Given the notice the OS check raises when the running version is unknown.
 		const notice = refusedNotice("booted_version_unknown");

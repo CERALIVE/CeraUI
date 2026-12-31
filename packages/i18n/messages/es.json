@@ -1,4 +1,7 @@
 {
+	"settings.updates.packageHeld": "Un paquete de CeraLive está fijado en su versión actual. Las actualizaciones de paquetes están en pausa.",
+	"settings.updates.removalRequired": "Esta actualización eliminaría paquetes instalados. CeraLive la bloqueó.",
+	"settings.updates.signatureInvalid": "El dispositivo no pudo verificar la firma de la información de actualización del sistema y rechazó la actualización.",
 	"live.startFailure.relayFamily": "Ningún enlace habilitado puede conectarse a este relay por IPv4 o IPv6. Revisa tus conexiones de red.",
 	"live.startFailure.relayPrepare": "No se pudo confirmar la dirección del relay. Revisa el destino.",
 	"live.inputPicker.groups.raw_video": "Video sin comprimir",

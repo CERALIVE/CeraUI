@@ -177,6 +177,9 @@ const installable = $derived(activation === 'os-available' && os?.candidate != n
 		{#each scheduleLines as line (line.key)}
 			<p class="text-muted-foreground text-xs" data-testid="update-system-schedule">
 				{resolveMessageKey(line.key, { time: formatUpdateTime(line.values.time, locale) })}
+				{#if line.key === 'settings.updates.lastAttemptFailed' && details?.checks.os.lastFailureReason === 'signature_invalid'}
+					{m['settings.updates.signatureInvalid']()}
+				{/if}
 			</p>
 		{/each}
 	</div>

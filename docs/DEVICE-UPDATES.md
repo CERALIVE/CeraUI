@@ -1632,6 +1632,11 @@ It holds at most 33 entries so recording the incoming offer cannot evict
 one of the 32 currently announced ids. It is atomically replaced and checked
 for syntax, bounds, and identity binding on read and write. This record is not
 part of Events, log export, the journal, or support bundles.
+After a first-party hold or removal refusal, a successful check refreshes
+the dialog and install decision. It does not stack another generic banner
+while the same visible offer is still fully pending. Dismissal, replacement
+or a changed target ends that reuse. Withdrawal still requires dpkg proof.
+
 The same id keys the notice and its dismissal. Short offers, legacy-image
 offers, and OS notices keep their previous ids. Notice text, timing, and
 notification frame shapes are unchanged. No installation result is saved.

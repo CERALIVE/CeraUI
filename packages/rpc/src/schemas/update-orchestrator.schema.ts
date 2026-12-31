@@ -62,7 +62,14 @@ export const updateOrchestratorProgressSchema = z.object({
 });
 export type UpdateOrchestratorProgress = z.infer<typeof updateOrchestratorProgressSchema>;
 
+export const updateCheckReasonSchema = z.enum([
+	'first_party_held_back',
+	'removals_required',
+	'signature_invalid',
+]);
+
 export const updateOrchestratorScheduleClockSchema = z.object({
+	lastFailureReason: updateCheckReasonSchema.optional(),
 	lastAttemptAt: z.number().nullable(),
 	lastSuccessAt: z.number().nullable(),
 	consecutiveFailures: z.number().int().min(0),

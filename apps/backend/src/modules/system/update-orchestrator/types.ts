@@ -17,6 +17,7 @@ import type {
 	OsStageRecovery,
 	UpdateOrchestratorPersistedState,
 	UpdateOrchestratorPhase,
+	UpdateOrchestratorScheduleClock,
 } from "@ceraui/rpc/schemas";
 import type { OsUnlaunchedStageSettlement } from "./os-unlaunched-state.ts";
 
@@ -41,13 +42,8 @@ export interface OrchestratorProgress {
 	readonly etaSeconds: number;
 }
 
-export interface OrchestratorScheduleClock {
-	readonly lastAttemptAt: number | null;
-	readonly lastSuccessAt: number | null;
-	readonly consecutiveFailures: number;
-	readonly lastFailureWasRateLimited: boolean;
-	readonly nextAttemptAt: number | null;
-}
+export type OrchestratorScheduleClock =
+	Readonly<UpdateOrchestratorScheduleClock>;
 
 export function initialScheduleClock(): OrchestratorScheduleClock {
 	return {

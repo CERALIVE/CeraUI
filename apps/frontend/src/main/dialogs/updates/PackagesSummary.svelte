@@ -109,6 +109,8 @@ const reachabilityMessage = $derived.by(() => {
 // resolves to keyed copy, anything else to ONE honest sentence pointing at the
 // in-app log viewer; the raw value goes to the console and nowhere else.
 const FAILED_REASON_COPY: Record<string, () => string> = {
+	first_party_held_back: () => m['settings.updates.packageHeld'](),
+	removals_required: () => m['settings.updates.removalRequired'](),
 	updates_disabled: () => m["general.updateReasonDisabled"](),
 	streaming: () => m["general.updateReasonStreamingUnconfirmed"](),
 	already_updating: () => m["general.updateReasonAlreadyUpdating"](),
@@ -124,13 +126,12 @@ const failureMoment = $derived<LogMoment>(failureId === undefined
 	? 'unknown'
 	: { event: { family: 'update', code: 'update_failed', id: failureId } });
 
-const failureMessage = $derived(
-	failed === undefined ? undefined : (FAILED_REASON_COPY[failed.reason]?.() ?? m["settings.updates.failedReasonGeneric"]()),
-);
+const knownFailure = $derived(failed && Object.hasOwn(FAILED_REASON_COPY, failed.reason) ? FAILED_REASON_COPY[failed.reason] : undefined);
+const policyReason = $derived(failed?.reason === 'first_party_held_back' || failed?.reason === 'removals_required');
 
 $effect(() => {
 	const reason = failed?.reason;
-	if (reason !== undefined && FAILED_REASON_COPY[reason] === undefined) {
+	if (reason !== undefined && !knownFailure) {
 		console.warn('Unmapped software-update failure reason:', reason);
 	}
 });
@@ -171,13 +172,15 @@ const checkFailureMessage = $derived.by(() => {
 		<div class="flex items-start gap-2" data-testid="update-failed">
 			<AlertTriangle class="text-destructive mt-0.5 size-5 shrink-0" />
 			<div class="min-w-0">
-				<p class="text-destructive text-lg font-semibold">{m["general.updateFailed"]()}</p>
+				{#if !policyReason}
+					<p class="text-destructive text-lg font-semibold">{m["general.updateFailed"]()}</p>
+				{/if}
 				<p class="text-muted-foreground mt-1 text-sm break-words" data-testid="update-failed-reason">
-					{failureMessage}
+					{knownFailure?.() ?? m["settings.updates.failedReasonGeneric"]()}
 				</p>
 				<ViewLogsAction
 					class="mt-2"
-					messageKey={FAILED_REASON_COPY[failed.reason] ? undefined : 'settings.updates.failedReasonGeneric'}
+					messageKey={knownFailure ? undefined : 'settings.updates.failedReasonGeneric'}
 					moment={failureMoment}
 				/>
 			</div>
@@ -267,6 +270,13 @@ const checkFailureMessage = $derived.by(() => {
 	{#each scheduleLines as line (line.key)}
 		<p class="text-muted-foreground mt-1 text-xs" data-testid="update-next-check">
 			{resolveMessageKey(line.key, { time: formatUpdateTime(line.values.time, locale) })}
+			{#if line.key === 'settings.updates.lastAttemptFailed' && !failed && !available && !succeeded}
+				{#if clock?.lastFailureReason === 'first_party_held_back'}
+					{m['settings.updates.packageHeld']()}
+				{:else if clock?.lastFailureReason === 'removals_required'}
+					{m['settings.updates.removalRequired']()}
+				{/if}
+			{/if}
 		</p>
 	{/each}
 

@@ -1,4 +1,7 @@
 {
+	"settings.updates.packageHeld": "A CeraLive package is locked to its current version. Package updates are paused.",
+	"settings.updates.removalRequired": "This update would remove installed packages. CeraLive blocked it.",
+	"settings.updates.signatureInvalid": "The device couldn't verify the signature on the system update information. It rejected the update.",
 	"live.startFailure.relayFamily": "No enabled link can reach this relay over IPv4 or IPv6. Check your network connections.",
 	"live.startFailure.relayPrepare": "The relay address could not be confirmed. Check your destination.",
 	"live.inputPicker.groups.raw_video": "Raw video",

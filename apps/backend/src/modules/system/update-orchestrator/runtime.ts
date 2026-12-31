@@ -54,6 +54,7 @@ import {
 	recoverSoftwareUpdateIfRunning,
 	runSoftwareUpdateCheck,
 	type SoftwareUpdateError,
+	setOrchestratorScheduleOwner,
 	startSoftwareUpdate,
 	type UpdateStartOutcome,
 } from "../software-updates.ts";
@@ -194,6 +195,7 @@ import {
 import { settleOsUnlaunchedWitness } from "./os-unlaunched-adapter.ts";
 import { hasUnlaunchedStageCandidate } from "./os-unlaunched-state.ts";
 import {
+	capturePendingPackageNotices,
 	retireFulfilledPackageNotices,
 	scheduledPackageNoticeIdentity,
 } from "./package-notice-retirement.ts";
@@ -571,6 +573,7 @@ const startupReadiness = new UpdateStartupReadiness(
 let osCandidate: OsChannelManifest | undefined;
 let osChannelUnpublished = false;
 let packageCheckGeneration = 0;
+let retainedNotice: ReturnType<typeof capturePendingPackageNotices> | undefined;
 let packageCheckDeferral: {
 	readonly reason: "metered_only";
 	readonly at: number;
@@ -734,6 +737,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	if (tickTimer) clearTimeout(tickTimer);
 	tickTimer = undefined;
 	started = false;
+	setOrchestratorScheduleOwner(false);
 	setSavedUpdateStateRead(false);
 	startupReadiness.setReady(false);
 	startupFlight.resetForTest();
@@ -745,6 +749,7 @@ export function resetOrchestratorRuntimeForTest(): void {
 	osCandidate = undefined;
 	osChannelUnpublished = false;
 	packageCheckGeneration++;
+	retainedNotice = undefined;
 	packageCheckDeferral = null;
 	activeOsStage?.controller.abort();
 	activeOsStage = undefined;
@@ -1361,16 +1366,23 @@ async function runPackageCheckCycle(): Promise<void> {
 					item.version ? [{ name: item.name, version: item.version }] : [],
 				) ?? [],
 			);
-			if (actionableCount > 0) {
-				const id = packageRows?.sort().join(",") ?? wire.identity.version;
-				notifyUpdate({
-					kind: "updates-available",
-					id:
-						capableDiscovery && packageRows
-							? scheduledPackageNoticeIdentity(id)
-							: id,
-				});
-			}
+		}
+		if (
+			!capableDiscovery ||
+			!actionableCount ||
+			!packageRows ||
+			!retainedNotice?.(packageRows)
+		)
+			retainedNotice = undefined;
+		if (wire.kind === "available" && actionableCount > 0 && !retainedNotice) {
+			const id = packageRows?.sort().join(",") ?? wire.identity.version;
+			notifyUpdate({
+				kind: "updates-available",
+				id:
+					capableDiscovery && packageRows
+						? scheduledPackageNoticeIdentity(id)
+						: id,
+			});
 		}
 		const nextAttemptAt =
 			outcomeNow +
@@ -1404,6 +1416,8 @@ async function runPackageCheckCycle(): Promise<void> {
 			);
 		return;
 	}
+	if (error === "first_party_held_back" || error === "removals_required")
+		retainedNotice = capturePendingPackageNotices();
 	const rateLimited =
 		error === "captive_portal" ? false : isRateLimitedError(error);
 	const consecutiveFailuresAfter = state.packageCheck.consecutiveFailures + 1;
@@ -3376,6 +3390,7 @@ export function startUpdateOrchestrator(
 	runtimeDeps: OrchestratorRuntimeDeps = defaultOrchestratorRuntimeDeps,
 ): Promise<void> {
 	if (started) return Promise.resolve();
+	setOrchestratorScheduleOwner(true);
 	observeCredentialsSafely(runtimeDeps, true);
 	return startupFlight.run(async () => {
 		await awaitUpdatePhysicalReconciliation();

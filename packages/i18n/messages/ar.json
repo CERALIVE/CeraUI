@@ -1,4 +1,7 @@
 {
+	"settings.updates.packageHeld": "إحدى حزم CeraLive مقيدة بإصدارها الحالي. توقفت تحديثات الحزم مؤقتًا.",
+	"settings.updates.removalRequired": "سيؤدي هذا التحديث إلى إزالة حزم مثبتة، لذا منعه CeraLive.",
+	"settings.updates.signatureInvalid": "تعذر على الجهاز التحقق من توقيع معلومات تحديث النظام، فرفض التحديث.",
 	"live.startFailure.relayFamily": "لا يمكن لأي اتصال مفعّل الوصول إلى خادم الترحيل عبر IPv4 أو IPv6. تحقّق من اتصالات الشبكة.",
 	"live.startFailure.relayPrepare": "تعذّر تأكيد عنوان خادم الترحيل. تحقّق من الوجهة.",
 	"live.inputPicker.groups.raw_video": "فيديو غير مضغوط",
