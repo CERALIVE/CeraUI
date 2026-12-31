@@ -9,7 +9,15 @@
  * we lock both the wrong behavior (Bun.file) and the correct one (fs access).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	jest,
+	spyOn,
+} from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,6 +79,40 @@ describe("rtmp ingest — directory-aware existence (post node:fs migration)", (
 
 	it("getRTMPIngestStats returns an object snapshot", () => {
 		expect(typeof getRTMPIngestStats()).toBe("object");
+	});
+
+	it("never polls nginx on MediaMTX and reads the legacy loopback port without stale rates", async () => {
+		mkdirSync(join(tmp, "public"));
+		const config = join(tmp, "mediamtx.yml");
+		await Bun.write(config, "rtmp: yes\n");
+		let bytes = 4096;
+		const fetchStats = spyOn(globalThis, "fetch").mockImplementation(
+			async () =>
+				bytes < 0
+					? new Response(null, { status: 503 })
+					: new Response(
+							`<rtmp><server><application><live><stream><name>live</name><bytes_in>${bytes}</bytes_in></stream></live></application></server></rtmp>`,
+						),
+		);
+		jest.useFakeTimers();
+		try {
+			await initRTMPIngestStats(config);
+			await jest.advanceTimersByTimeAsync(2000);
+			expect(fetchStats).not.toHaveBeenCalled();
+			await initRTMPIngestStats(join(tmp, "absent"));
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(fetchStats.mock.calls[0]?.[0]).toBe("http://localhost:1936/");
+			expect(getRTMPIngestStats()).toEqual({});
+			bytes += 1024;
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(getRTMPIngestStats()).toEqual({ "RTMP ingest - live": "8 Kbps" });
+			bytes = -1;
+			await jest.advanceTimersByTimeAsync(1000);
+			expect(getRTMPIngestStats()).toEqual({});
+		} finally {
+			jest.useRealTimers();
+			fetchStats.mockRestore();
+		}
 	});
 });
 
