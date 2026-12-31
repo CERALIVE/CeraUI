@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { logger } from "../helpers/logger.ts";
 import * as time from "../helpers/time.ts";
 import {
 	type GatewayElectionDeps,
@@ -7,6 +8,7 @@ import {
 } from "../modules/network/gateways.ts";
 import { NETIF_ERR_DUPIPV4 } from "../modules/network/network-interfaces.ts";
 import { deriveVerdict } from "../modules/system/apt-reachability.ts";
+import { DefaultRouteTable } from "./helpers/default-route-table.ts";
 
 afterEach(() => mock.restore());
 
@@ -62,6 +64,45 @@ function fixture() {
 }
 
 describe("host repository policy reaches route application", () => {
+	test("steady failback slows down without hiding a changed route or delaying a forced check", async () => {
+		const clock = spyOn(time, "getms").mockReturnValue(100_000);
+		const info = spyOn(logger, "info");
+		const h = fixture();
+		const table = new DefaultRouteTable(
+			[
+				"default dev uplink-b proto 242 metric 99",
+				"default dev uplink-a proto 16 metric 100",
+			],
+			[],
+			"host",
+		);
+		const deps = {
+			...h.deps,
+			routeRunner: table.runner,
+			releaseRoutes: async () => {},
+			defaultInterface: async () => "uplink-b",
+		};
+		await updateGwWrapper(true, deps);
+		const first = info.mock.calls.length;
+		clock.mockReturnValue(102_000);
+		await updateGwWrapper(false, deps);
+		expect(h.installed).toHaveLength(1);
+		clock.mockReturnValue(104_000);
+		await updateGwWrapper(false, deps);
+		expect(h.installed).toHaveLength(2);
+		expect(info.mock.calls).toHaveLength(first);
+		clock.mockReturnValue(106_000);
+		await updateGwWrapper(true, {
+			...deps,
+			defaultInterface: async () => "uplink-a",
+		});
+		expect(h.installed).toHaveLength(3);
+		expect(
+			info.mock.calls.some(([message]) =>
+				String(message).includes("via uplink-a"),
+			),
+		).toBe(true);
+	});
 	test.each([4, 6] as const)(
 		"the sole TLS-impaired uplink still applies its working IPv%i fallback",
 		async (family) => {
