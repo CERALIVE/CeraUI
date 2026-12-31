@@ -49,7 +49,9 @@ mutation-freedom contract; nothing here goes near it.
   ID_PATH falls back to the legacy id — worse, but still stable within a boot, and
   the alternative is no policy at all.
 - **The write runs OUTSIDE the modem lock and only after the radio config landed**,
-  so a save that failed at the radio never leaves a meter bound half-changed. It is
+  so a save that failed at the radio never leaves a meter bound half-changed. The
+  reverse can happen: `usage_policy_write_failed` means the connection settings are
+  stored, and the dialog tells the operator that. It is
   stamped onto the wire by an injected projector dep, so a status-only partial
   broadcast stays status-only.
 - **The cache exists because the wire build is synchronous**

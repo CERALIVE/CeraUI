@@ -32,12 +32,16 @@ opening Help requests one published example. It needs no internet access.
 The example may not fit the plan. Check with the provider before entering
 anything. Help never edits settings, saves or reconnects. If the request
 fails or times out, the steps remain. Closing Help, losing the connection
-or changing the SIM or modem invalidates an outstanding answer. While the
-connection is down, Help says so instead of reporting a missing example. Turning
-a phone rebuilds the dialog. Help stays open and requests the example again.
+or changing the SIM or modem invalidates an outstanding answer. After a lost
+connection Help says so, also once it is back, until Help is opened again.
+Turning a phone rebuilds the dialog. Help stays open and requests the example
+again.
 
 Save closes the dialog when the device reports every setting that was sent,
-including a changed usage limit or cycle day. A refusal keeps it open.
+including a changed usage limit or cycle day. A refusal keeps it open. The
+device stores the connection settings before the usage limit and cycle day. If
+it refuses only those two, the dialog says that the connection settings are
+saved.
 
 ### How modems appear
 

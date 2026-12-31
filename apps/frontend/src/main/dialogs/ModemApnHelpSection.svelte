@@ -9,7 +9,8 @@
   An answer belongs to one opening, and to the SIM it was asked for. It may be
   asked for, shown or accepted only while `exampleAllowed` holds. Losing that
   withdraws it, and `lookup` keeps a reply already on its way from bringing it
-  back.
+  back. A lost connection stays the reason given until help is opened again,
+  because nobody has asked since.
 
   The dialog owns `open`, because turning a phone rebuilds everything inside it.
   A section rebuilt while open asks again. Closing the dialog closes this too.
@@ -47,6 +48,7 @@ let {
 
 let answer = $state.raw<ModemApnHelpOutput | undefined>(undefined);
 let looking = $state(false);
+let connectionLost = $state(false);
 let lookup = 0;
 
 const simConfirmed = $derived(
@@ -74,7 +76,7 @@ const planText = $derived.by(() => {
 });
 const statusText = $derived.by(() => {
 	if (!open) return '';
-	if (!getIsConnected()) return m['network.modem.apnHelp.connectionLost']();
+	if (connectionLost) return m['network.modem.apnHelp.connectionLost']();
 	if (looking) return m['network.modem.apnHelp.looking']();
 	return example
 		? m['network.modem.apnHelp.exampleTitle']()
@@ -89,6 +91,9 @@ function withdraw(): void {
 
 $effect(() => {
 	if (!exampleAllowed) withdraw();
+});
+$effect(() => {
+	if (!getIsConnected()) connectionLost = true;
 });
 onMount(() => void findExample());
 
@@ -106,6 +111,7 @@ async function findExample(): Promise<void> {
 
 function setOpen(next: boolean): void {
 	open = next;
+	connectionLost = !getIsConnected();
 	if (next) void findExample();
 }
 </script>

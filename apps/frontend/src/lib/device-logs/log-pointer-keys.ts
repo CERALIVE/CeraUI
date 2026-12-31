@@ -15,6 +15,7 @@ export const LOG_POINTER_KEYS: ReadonlySet<string | undefined> = new Set([
 	"live.encoder.applyPhase.reasonUnknown",
 	"live.startFailure.notRetriable",
 	"live.startFailure.retriedThenFailed",
+	"network.modem.refusal.usageWriteFailed",
 	"network.modem.refusal.writeFailed",
 	"network.modem.usbMode.reason.transaction_error",
 	"notifications.streamAutostartNoLinksFailed",

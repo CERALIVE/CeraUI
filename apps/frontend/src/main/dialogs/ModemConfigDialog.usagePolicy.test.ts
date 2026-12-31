@@ -17,12 +17,19 @@
  * unmounts everything under test.
  */
 
+import { resolveMessageKey } from "@ceraui/i18n/svelte";
 import type {
 	Modem,
 	ModemConfigInput,
 	ModemConfigOutput,
 } from "@ceraui/rpc/schemas";
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/svelte";
 import { tick } from "svelte";
 import {
 	afterEach,
@@ -974,6 +981,21 @@ describe("the usage policy across several saves from one open form", () => {
 			"write_failed",
 		);
 		expect([apnInput().value, ...shown()]).toEqual(["first", "20", "17"]);
+	});
+
+	// The device stores the connection settings first, so this answer means they are.
+	it("says that only the limit was refused, not that nothing was saved", async () => {
+		const answer = hold();
+		const view = open([10, 17]);
+		await typeLimit("20");
+		await saveApn("first");
+		await view.broadcast(reporting("first", [10, 17]));
+		await answer({ success: false, error: "usage_policy_write_failed" });
+
+		const band = within(screen.getByTestId("modem-save-refused"));
+		band.getByText(resolveMessageKey("network.modem.saveRefusedUsageTitle"));
+		band.getByText(resolveMessageKey("network.modem.refusal.usageWriteFailed"));
+		band.getByTestId("view-logs-action");
 	});
 
 	it("closes on the limit the device stored, not the one that was typed", async () => {

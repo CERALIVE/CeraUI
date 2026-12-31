@@ -13,11 +13,11 @@ generic "the scan failed" for all three typed answers. A new wire token
 therefore reached an operator as a raw dotted path or as a confident wrong
 sentence.
 
-**EIGHTEEN CLASSES, and a class is "what the operator does next."** Two tokens
+**NINETEEN CLASSES, and a class is "what the operator does next."** Two tokens
 share a class exactly when they share a remedy — `identity_unresolved` reaches
 this table from four different enums, and the catalog proved the per-surface
 duplication was already byte-identical in places. The converse is the rule that
-keeps it honest and is why there are eighteen rather than a tidy handful: two
+keeps it honest and is why there are nineteen rather than a tidy handful: two
 tokens that point somewhere different NEVER share a class. `auth-failed` and
 `unsupported-profile` are the pair the effort forbids collapsing (retype the
 password versus this build cannot perform that login at all);
@@ -43,7 +43,7 @@ unsupported-login-shape / device-lockout, and those tokens reach the taxonomy
 only from the dongle credential path — so `refusalCopyKey` points
 `auth-failed` / `unsupported-profile` / `locked-out` back at
 `network.routerCellular.lock.cause.*` rather than minting a second wording. The
-other fifteen classes live under `network.modem.refusal.*` (10 locales).
+other sixteen classes live under `network.modem.refusal.*` (10 locales).
 
 **SCOPE IS THE FOUR ENUMS THE SURFACE ANSWERS WITH** — the shared
 mutation-safety enum, `modemConfigRefusalSchema`, `modemCredentialsRefusalSchema`
@@ -58,11 +58,15 @@ would trade a proven distinction for a smaller table.
 **EVERY CLASS IS REACHABLE THROUGH A REAL RPC PATH, and that is asserted.**
 `tests/modem-refusal-rendered.test.ts` mocks the real `rpc.modems.*` method,
 mounts the real component, performs the real gesture, and compares the rendered
-text to the catalog string BY VALUE — nine classes through `modems.configure`,
+text to the catalog string BY VALUE — ten classes through `modems.configure`,
 two through `modems.scan`, seven through `modems.setCredentials`. Its last block
 proves the cases name every member of `REFUSAL_CLASSES`, so a class added later
-cannot silently have no rendered proof. The band's fixed heading is why the
+cannot silently have no rendered proof. The band's heading is why the
 save-refused SENTENCE has its own node (`modem-save-refused-reason`).
+
+**A refused usage policy is its own class.** The device writes it after the
+connection settings, so `usage_policy_write_failed` means those are stored.
+Both its heading and its sentence say so. "Nothing was applied" would be false.
 
 Do NOT re-introduce a per-surface refusal map, a `default` arm, a `??` fallback,
 or a key built by interpolating a token into a namespace. Coverage:

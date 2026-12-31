@@ -1614,7 +1614,11 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 			>
 				<ShieldAlert class="text-status-error mt-0.5 size-5 shrink-0" aria-hidden="true" />
 				<div class="min-w-0">
-					<p class="text-sm font-semibold">{m["network.modem.saveRefusedTitle"]()}</p>
+					<p class="text-sm font-semibold">
+						{saveRefusal === 'usage_policy_write_failed'
+							? m["network.modem.saveRefusedUsageTitle"]()
+							: m["network.modem.saveRefusedTitle"]()}
+					</p>
 					<p
 						class="text-muted-foreground mt-0.5 text-xs leading-relaxed"
 						data-testid="modem-save-refused-reason"

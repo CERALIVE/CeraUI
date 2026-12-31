@@ -70,7 +70,7 @@
  * then cannot drift into two.
  *
  * The converse rule is the one that keeps the taxonomy honest, and it is why
- * there are twenty-one classes rather than a tidy handful: **two tokens that
+ * there are nineteen classes rather than a tidy handful: **two tokens that
  * point the operator somewhere different NEVER share a class.** `auth-failed`
  * (retype the password) and `unsupported-profile` (this build cannot perform
  * that login at all, so use the vendor's own page) are the canonical pair — they
@@ -162,6 +162,7 @@ export const REFUSAL_CLASSES = [
 	"invalid-request",
 	"timed-out-unknown-outcome",
 	"write-failed",
+	"usage-write-failed",
 	"read-failed",
 	"emulated-mode",
 ] as const;
@@ -225,6 +226,8 @@ export function refusalCopyKey(refusalClass: RefusalClass): string {
 			return `${REFUSAL_COPY_PREFIX}.timedOutUnknownOutcome`;
 		case "write-failed":
 			return `${REFUSAL_COPY_PREFIX}.writeFailed`;
+		case "usage-write-failed":
+			return `${REFUSAL_COPY_PREFIX}.usageWriteFailed`;
 		case "read-failed":
 			return `${REFUSAL_COPY_PREFIX}.readFailed`;
 		case "emulated-mode":
@@ -311,7 +314,8 @@ export const REFUSAL_CLASS_OF = {
 
 	// ── It ran and the write did not land ───────────────────────────────────
 	write_failed: "write-failed",
-	usage_policy_write_failed: "write-failed",
+	// The usage policy is written last, so the connection settings are stored.
+	usage_policy_write_failed: "usage-write-failed",
 
 	// ── It ran and the read did not land ────────────────────────────────────
 	// Distinct from `write-failed` in the one way that matters to an operator: a

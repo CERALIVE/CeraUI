@@ -725,7 +725,9 @@ describe("help costs one read per opening", () => {
 		reply.resolve(EXAMPLE);
 		await settle();
 		expect(example()).toBeNull();
-		expect(status()).toBe(resolveMessageKey("network.modem.apnHelp.none"));
+		expect(status()).toBe(
+			resolveMessageKey("network.modem.apnHelp.connectionLost"),
+		);
 	});
 
 	it("starts closed and empty when the dialog is cancelled and reopened", async () => {
@@ -777,10 +779,14 @@ describe("help while the device cannot be reached", () => {
 			expect(getApnHelp).toHaveBeenCalledTimes(1);
 
 			setFeedConnected(true);
+			await settle();
+			expect(status()).toBe(lost());
 			await fireEvent.click(helpToggle());
 			await fireEvent.click(helpToggle());
 			await settle();
-			expect(example()).not.toBeNull();
+			expect(status()).toBe(
+				resolveMessageKey("network.modem.apnHelp.exampleTitle"),
+			);
 		},
 	);
 });
