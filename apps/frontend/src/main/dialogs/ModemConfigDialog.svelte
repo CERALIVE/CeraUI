@@ -24,7 +24,8 @@
     PRIMARY — the status strip, any band that is currently true (a refused save,
       an outstanding lock, no SIM), and the settings an operator actually opens
       this dialog to change: roaming, the operator scan that follows from it,
-      Automatic APN, and the manual APN + credentials behind it.
+      Automatic APN, the manual APN + credentials behind it, and the optional
+      mobile-data help under them (`ModemApnHelpSection`).
     SECONDARY — ONE "Advanced" disclosure holding the network-type lock, the
       data-usage meter and its policy, the serving-cell/firmware detail and the
       SIM identity group beside it (presence, ICCID, own number, eSIM), the SMS
@@ -100,6 +101,27 @@
     autoconfig !== false || apn.length > 0
   When Automatic APN is off and the APN is empty, an inline error is shown and
   the primary (Save) action is disabled.
+
+  A draft belongs to one SIM in one modem
+  ---------------------------------------
+  The runtime id this dialog saves to is a SLOT: another SIM, or another modem,
+  can take it while the form is open. `openedIdentity` is what the draft was
+  opened on, and once it no longer holds the draft is RETIRED: the typed text
+  stays on screen, Save is off, and a reply still in flight is not applied. Only
+  reopening clears that, so the first SIM coming back does not. This is the
+  browser's own check; the device does not fence `configure` by SIM.
+
+  An answer belongs to one save
+  -----------------------------
+  A save can outlive its limit and be sent again, so two answers can arrive in
+  either order. `saveAttempt` is the only one the form listens to. Its answer
+  replaces the form only while the form still holds what was sent: text typed
+  since then is a newer draft, and neither the receipt nor the echo discards it.
+  Reopening while it is pending shows what was sent, not a fresh form.
+
+  The usage policy is the exception. Its two bounds are only sent when edited, so
+  the answer to an OLDER save, a receipt or a refusal, still says what the device
+  stores. `policyKnown` holds that apart from the form, one bound at a time.
 -->
 <script lang="ts">
 import { formatBytes, formatRelativeTime } from '@ceraui/i18n/formatters';
@@ -198,6 +220,7 @@ import {
 } from '$lib/modem/signal-detail';
 import { rpc } from '$lib/rpc';
 import {
+	clearOperation,
 	confirmOperation,
 	failOperation,
 	getOperationPhase,
@@ -233,9 +256,16 @@ import {
 	resolveClassBand,
 	resolveRowState,
 } from '../network/cellular-row';
+import ModemApnHelpSection from './ModemApnHelpSection.svelte';
 import ModemFccUnlockSection from './ModemFccUnlockSection.svelte';
 import ModemGpsSection from './ModemGpsSection.svelte';
 import ModemUssdSection from './ModemUssdSection.svelte';
+import {
+	isSameModem,
+	type ModemIdentity,
+	offersApnHelp,
+	readModemIdentity,
+} from './modem-apn-help';
 import {
 	bandSelectionChanged,
 	deriveBandOffer,
@@ -276,8 +306,14 @@ import {
 import {
 	CYCLE_DAY_OPTIONS,
 	diffUsagePolicyWireFields,
+	hasBoundEdit,
 	isThresholdInvalid,
+	type KnownUsagePolicy,
+	knownAfterAnswer,
+	knownAfterSend,
+	knownFromForm,
 	readUsagePolicyForm,
+	storedBounds,
 	type UsagePolicyForm,
 } from './modem-usage-policy';
 
@@ -348,11 +384,6 @@ function readModemConfig() {
 	};
 }
 
-/** The seed baseline the tri-state save diffs against — never a second read. */
-function usagePolicyOf(form: UsagePolicyForm): UsagePolicyForm {
-	return { cycleDay: form.cycleDay, thresholdGb: form.thresholdGb };
-}
-
 // `formData` is a one-shot SNAPSHOT seeded on the open edge — it is NOT live-
 // synced from the `modem` prop, so an incremental `mergeModemList` broadcast can
 // never clobber an in-progress edit (the configure-echo confirm below reads the
@@ -366,10 +397,41 @@ let formData = $state(readModemConfig());
 // `undefined` (leave it alone) rather than as the `null` that clears it — the
 // dialog is seeded once on the open edge, so an empty field routinely means "the
 // policy block had not arrived yet", not "no limit".
-let usagePolicySeed = $state<UsagePolicyForm>(usagePolicyOf(readModemConfig()));
+let policyKnown: KnownUsagePolicy = knownFromForm(readModemConfig(), 1);
+let saveCount = 0;
 // The config we dispatched, captured at save time; drives the echo confirm and
 // is cleared once the op settles. Absent ⇒ no save in flight.
 let saveExpected = $state<ModemConfigSent | undefined>(undefined);
+
+type ModemForm = ReturnType<typeof readModemConfig>;
+/** The one save this form still listens to; a newer save or draft replaces it. */
+interface SaveAttempt {
+	readonly order: number;
+	readonly key: string;
+	/** The form as sent, then as the device stored it. */
+	form: ModemForm;
+	accepted: boolean;
+}
+let saveAttempt: SaveAttempt | undefined;
+
+function connectionHolds(form: ModemForm): boolean {
+	const { cycleDay: _day, thresholdGb: _limit, ...connection } = form;
+	return (Object.keys(connection) as Array<keyof typeof connection>).every(
+		(field) => formData[field] === connection[field],
+	);
+}
+
+/** Nothing was edited since the form held `form`. */
+function formHolds(form: ModemForm): boolean {
+	return (
+		connectionHolds(form) &&
+		(['cycleDay', 'thresholdGb'] as const).every(
+			(bound) =>
+				formData[bound] === form[bound] || !hasBoundEdit(policyKnown, formData, bound),
+		)
+	);
+}
+
 // The latest scan generation visible when this attempt was dispatched. Only a
 // newer lifecycle marker may settle it, even when the operator list is unchanged.
 let scanGenerationBaseline = $state(0);
@@ -395,8 +457,51 @@ const savePending = $derived(isOperationPending(configKey));
 // every future modem on the diagnostics panel.
 let advancedOpen = $state(false);
 
-// Re-seed the form from the live modem each time the dialog opens. Guarded off
-// while a save is in flight so a close/reopen race can't drop the snapshot.
+function currentIdentity(): ModemIdentity {
+	return readModemIdentity(deviceId, modem);
+}
+let openedIdentity = currentIdentity();
+let draftRetired = $state(false);
+
+// Declared before the open edge and the echo confirm below on purpose. A swap can
+// happen while the dialog is closed on a pending save, and the reopen must see it.
+// A new SIM may also already store exactly what was sent for the old one, and that
+// must not read as its receipt.
+$effect(() => {
+	const current = currentIdentity();
+	if (draftRetired) return;
+	if (isSameModem(openedIdentity, current)) {
+		openedIdentity = current;
+		return;
+	}
+	draftRetired = true;
+	// Already answered, so only an echo from the old SIM could have settled it.
+	if (saveAttempt?.accepted) clearOperation(saveAttempt.key);
+	saveAttempt = undefined;
+	saveExpected = undefined;
+	saveUnconfirmed = false;
+	unconfirmedExpectation = undefined;
+});
+
+// Set when the form was read while a save this draft did not send was pending.
+let seededDuringSave: ModemForm | undefined;
+
+function seedDraft(): void {
+	openedIdentity = currentIdentity();
+	draftRetired = false;
+	formData = readModemConfig();
+	seededDuringSave = savePending ? { ...formData } : undefined;
+	policyKnown = knownFromForm(formData, saveCount + 1);
+	saveAttempt = undefined;
+	saveExpected = undefined;
+	saveRefusal = undefined;
+	saveUnconfirmed = false;
+	unconfirmedExpectation = undefined;
+	reconcileUnresolved = false;
+}
+
+// Re-seed the form from the live modem each time the dialog opens. A save of this
+// draft that is still in flight is resumed instead, so its snapshot is not lost.
 let prevOpen = false;
 let dialogLoadGeneration = 0;
 $effect(() => {
@@ -405,18 +510,22 @@ $effect(() => {
 		prevOpen = open;
 		return;
 	}
-	if (prevOpen || savePending) return;
+	if (prevOpen) return;
 	prevOpen = open;
 	const generation = ++dialogLoadGeneration;
-	formData = readModemConfig();
-	usagePolicySeed = usagePolicyOf(formData);
-	saveExpected = undefined;
+	if (savePending && saveAttempt) {
+		const sent = saveAttempt.form;
+		const stored = storedBounds(policyKnown);
+		formData = {
+			...sent,
+			cycleDay: stored.cycleDay ?? sent.cycleDay,
+			thresholdGb: stored.thresholdGb ?? sent.thresholdGb,
+		};
+	} else {
+		seedDraft();
+	}
 	scanGenerationBaseline = modem.network_scan?.generation ?? 0;
 	scanFailure = undefined;
-	saveRefusal = undefined;
-	saveUnconfirmed = false;
-	unconfirmedExpectation = undefined;
-	reconcileUnresolved = false;
 	advancedOpen = false;
 	resetSmsInbox();
 	void loadUsbModeOptions(generation);
@@ -426,6 +535,16 @@ $effect(() => {
 	void loadFccUnlock(generation);
 });
 
+// That save came from an earlier mount of this dialog or from the previous SIM, so
+// nothing here settles it. Read the device again once it ends, unless the operator
+// has started typing.
+$effect(() => {
+	if (savePending || !seededDuringSave) return;
+	const untouched = formHolds(seededDuringSave);
+	seededDuringSave = undefined;
+	if (open && !draftRetired && untouched) seedDraft();
+});
+
 function isCurrentDialogLoad(generation: number | undefined): boolean {
 	return generation === undefined || (open && generation === dialogLoadGeneration);
 }
@@ -433,7 +552,7 @@ function isCurrentDialogLoad(generation: number | undefined): boolean {
 // APN required when Automatic APN is disabled (mirrors backend zod refine).
 const apnError = $derived(!formData.autoconfig && formData.apn.trim().length === 0);
 const thresholdInvalid = $derived(isThresholdInvalid(formData.thresholdGb));
-const primaryDisabled = $derived(noSim || apnError || thresholdInvalid);
+const primaryDisabled = $derived(noSim || apnError || thresholdInvalid || draftRetired);
 
 // Whether the DEVICE can honour Automatic APN at all. It is a tristate and the
 // arms are not interchangeable: `false` is the device saying it cannot, so the
@@ -443,6 +562,26 @@ const primaryDisabled = $derived(noSim || apnError || thresholdInvalid);
 // a backend that predates the field — we were told nothing, so the control
 // stays offered exactly as before.
 const autoApnUnsupported = $derived(modem.config?.autoconfig_supported === false);
+
+// The device's own evidence, and only while the form still holds what it copied:
+// an edited value was not copied from anywhere.
+const apnCopied = $derived(
+	!draftRetired &&
+		!formData.autoconfig &&
+		modem.config?.apn_copied === true &&
+		formData.apn === modem.config.apn &&
+		formData.username === modem.config.username &&
+		formData.password === modem.config.password,
+);
+
+// Said only where the device confirmed it can take over. A board that cannot
+// keeps the manual values, so the promise would be false there.
+const autoApnClearsManual = $derived(
+	!draftRetired &&
+		formData.autoconfig &&
+		modem.config?.autoconfig_supported === true &&
+		!defaultAutoApn(modem.config),
+);
 
 // Which connect-time values the pending edit would change, by the SAME rule the
 // device applies (`@ceraui/rpc`) — a second copy here would let the dialog
@@ -547,7 +686,7 @@ $effect(() => {
 	const phase = getOperationPhase(configKey);
 	if (phase === 'confirmed') {
 		saveExpected = undefined;
-		open = false;
+		if (!saveAttempt || formHolds(saveAttempt.form)) open = false;
 		return;
 	}
 	if (phase === 'timed_out' || phase === 'failed' || phase === 'idle') {
@@ -602,12 +741,36 @@ function reconcileSave() {
 	reconcileUnresolved = true;
 }
 
+/** `stored` is what the device reported, or absent when it refused the save. */
+function learnPolicyAnswer(attempt: SaveAttempt, stored?: UsagePolicyForm): void {
+	if (draftRetired) return;
+	const learned = knownAfterAnswer(policyKnown, formData, {
+		save: attempt.order,
+		sent: attempt.form,
+		stored,
+	});
+	policyKnown = learned.known;
+	formData = { ...formData, ...learned.form };
+}
+
 async function handleSave() {
-	if (primaryDisabled || isOperationPending(configKey)) return;
+	// A confirmed save closes the dialog, but its button takes clicks until it has gone.
+	if (!open || primaryDisabled || isOperationPending(configKey)) return;
 	saveRefusal = undefined;
 	saveUnconfirmed = false;
 	unconfirmedExpectation = undefined;
 	reconcileUnresolved = false;
+	const policyChange = usagePolicyWritable
+		? (diffUsagePolicyWireFields(storedBounds(policyKnown), formData) ?? {})
+		: {};
+	const attempt: SaveAttempt = {
+		order: ++saveCount,
+		key: configKey,
+		form: { ...formData },
+		accepted: false,
+	};
+	saveAttempt = attempt;
+	policyKnown = knownAfterSend(policyKnown, policyChange, attempt.order);
 	const input = {
 		device: String(deviceId),
 		network_type: formData.selectedNetwork,
@@ -617,9 +780,7 @@ async function handleSave() {
 		apn: formData.apn,
 		username: formData.username,
 		password: formData.password,
-		...(usagePolicyWritable
-			? (diffUsagePolicyWireFields(usagePolicySeed, formData) ?? {})
-			: {}),
+		...policyChange,
 	};
 	// Capture the dispatched config as the echo baseline BEFORE the broadcast can
 	// land, so the confirm compares against what we sent — never a later edit.
@@ -633,16 +794,36 @@ async function handleSave() {
 		password: input.password,
 	};
 	const result = await osCommand({
-		key: configKey,
+		key: attempt.key,
 		rpc: () => rpc.modems.configure(input),
 		// A REFUSAL resolves — it never throws — so without this the operation
 		// would settle as a success and the dialog would wait forever for an echo
 		// the device is never going to send.
-		classify: (r) => (r.success ? { ok: true } : { ok: false, reason: 'error' }),
+		// An accepted write whose draft is gone is released here, because nothing
+		// is left waiting for its echo.
+		classify: (r) =>
+			r.success
+				? { ok: true, clear: attempt !== saveAttempt }
+				: { ok: false, reason: 'error' },
+		onResult: (r) => {
+			attempt.accepted = r.success;
+		},
 		silent: true,
 		busyMessage: () => m["network.os.deviceBusy"](),
 		failMessage: () => m["network.os.operationFailed"](),
 	});
+	const applied = result?.applied;
+	const storedPolicy = readUsagePolicyForm({
+		...(applied?.data_usage_cycle_day !== undefined
+			? { cycle_day: applied.data_usage_cycle_day }
+			: {}),
+		...(applied?.data_usage_threshold_bytes !== undefined
+			? { threshold_bytes: applied.data_usage_threshold_bytes }
+			: {}),
+	});
+	if (applied) learnPolicyAnswer(attempt, storedPolicy);
+	else if (result?.success === false) learnPolicyAnswer(attempt);
+	if (attempt !== saveAttempt) return;
 	if (result && result.success === false) {
 		saveExpected = undefined;
 		saveRefusal = result.error ?? 'write_failed';
@@ -652,38 +833,30 @@ async function handleSave() {
 	// Release the echo baseline to the server-APPLIED (post-clamp) config, never
 	// the intended draft, so the configure-echo confirm matches what the device
 	// stored (T9-envelope convention).
-	if (result?.applied) {
-		const a = result.applied;
-		saveExpected = {
-			network_type: a.network_type,
-			roaming: a.roaming,
-			network: a.network,
-			autoconfig: a.autoconfig,
-			apn: a.apn,
-			username: a.username,
-			password: a.password,
+	if (applied) {
+		const stored: ModemConfigSent = {
+			network_type: applied.network_type,
+			roaming: applied.roaming,
+			network: applied.network,
+			autoconfig: applied.autoconfig,
+			apn: applied.apn,
+			username: applied.username,
+			password: applied.password,
 		};
-		formData = {
-			selectedNetwork: a.network_type,
-			roaming: a.roaming,
-			autoconfig: a.autoconfig,
-			apn: a.apn,
-			username: a.username,
-			password: a.password,
-			network: a.network === '' ? '-1' : String(a.network),
-			...readUsagePolicyForm({
-				...(a.data_usage_cycle_day !== undefined
-					? { cycle_day: a.data_usage_cycle_day }
-					: {}),
-				...(a.data_usage_threshold_bytes !== undefined
-					? { threshold_bytes: a.data_usage_threshold_bytes }
-					: {}),
-			}),
+		// The echo may have settled this save already, or its limit may have passed.
+		if (saveExpected) saveExpected = stored;
+		else if (unconfirmedExpectation) unconfirmedExpectation = stored;
+		const storedConnection = {
+			selectedNetwork: applied.network_type,
+			roaming: applied.roaming,
+			autoconfig: applied.autoconfig,
+			apn: applied.apn,
+			username: applied.username,
+			password: applied.password,
+			network: applied.network === '' ? '-1' : String(applied.network),
 		};
-		// The applied echo is the device's own post-write policy, so it becomes the
-		// new baseline: without this, a second save would re-send the first save's
-		// edit as if the operator had just made it.
-		usagePolicySeed = usagePolicyOf(formData);
+		if (connectionHolds(attempt.form)) formData = { ...formData, ...storedConnection };
+		attempt.form = { ...storedConnection, ...storedPolicy };
 	}
 }
 
@@ -1489,6 +1662,22 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 			</div>
 		{/if}
 
+		{#if draftRetired && !noSim}
+			<div
+				class="border-status-warning/60 bg-status-warning/10 flex items-start gap-3 rounded-lg border p-3"
+				data-testid="modem-identity-changed"
+				role="status"
+			>
+				<ShieldAlert class="text-status-warning mt-0.5 size-5 shrink-0" aria-hidden="true" />
+				<div class="min-w-0">
+					<p class="text-sm font-semibold">{m["network.modem.identityChanged.title"]()}</p>
+					<p class="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+						{m["network.modem.identityChanged.body"]()}
+					</p>
+				</div>
+			</div>
+		{/if}
+
 		{#if noSim}
 			<!-- ── No-SIM banner ──────────────────────────────────────────────────
 			     The TAG is the shared pill every cellular surface draws; only the
@@ -1528,7 +1717,7 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 		{/if}
 
 		<!-- All controls below are disabled when no SIM is present. -->
-		<fieldset class="space-y-4 disabled:pointer-events-none" disabled={noSim}>
+		<fieldset class="min-w-0 space-y-4 disabled:pointer-events-none" disabled={noSim}>
 			<!-- ── Network type ────────────────────────────────────────────────────
 			     PRIMARY, and first: it locks which radio technologies the modem may
 			     use, so it is the coarsest of the three decisions this section makes
@@ -1704,6 +1893,11 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 								{m["network.modem.autoApnUnsupported"]()}
 							</p>
 						{/if}
+						{#if autoApnClearsManual}
+							<p class="mt-1 text-xs" data-testid="modem-autoapn-clears-manual">
+								{m["network.modem.autoApnClearsManual"]()}
+							</p>
+						{/if}
 					</div>
 				</div>
 				<LabeledSwitch
@@ -1724,6 +1918,7 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 						</Label>
 						<Input
 							id="modem-apn"
+							aria-describedby={apnCopied ? 'modem-apn-copied' : undefined}
 							aria-invalid={apnError}
 							class={cn('h-10 text-sm', apnError && 'border-status-error focus-visible:ring-status-error')}
 						disabled={noSim}
@@ -1732,6 +1927,14 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 						/>
 						{#if apnError}
 							<p class="text-status-error text-xs">{m["network.modem.apnRequired"]()}</p>
+						{:else if apnCopied}
+							<p
+								class="text-muted-foreground text-xs"
+								data-testid="modem-apn-copied"
+								id="modem-apn-copied"
+							>
+								{m["network.modem.apnCopied"]()}
+							</p>
 						{/if}
 					</div>
 
@@ -1756,6 +1959,16 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 						</div>
 					</div>
 				</div>
+			{/if}
+
+			{#if offersApnHelp(modem)}
+				<ModemApnHelpSection
+					automaticApn={formData.autoconfig && !autoApnUnsupported}
+					{deviceId}
+					dialogOpen={open}
+					{modem}
+					sameModem={!draftRetired}
+				/>
 			{/if}
 		</fieldset>
 

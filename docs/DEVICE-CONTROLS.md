@@ -18,6 +18,22 @@ The status bar stays visible across destinations. It shows stream state (live, i
 - A same-subnet notice never blocks a connection. The policy-route self-check and its warning are retired.
 - PipeWire images never start BlueALSA. A connected Bluetooth microphone appears only if its provider matches the audio backend.
 
+### Mobile data settings
+
+When the device creates a SIM profile, it can reuse a manual APN and login
+from another SIM if all saved profiles for that home network agree. The
+dialog shows the copied notice only while the device reports it and the
+manual fields still match. Editing them hides it. Restoring the saved values
+can show it again. See [profile selection and limits](../apps/backend/docs/agents/a-modem-save-spends-a-reconnect-only-when-it-must.md#new-sim-profiles-exists).
+
+For a managed modem without a blocking SIM lock or an empty slot, open APN
+Help to see the steps. With a confirmed SIM and a connection to the device,
+opening Help requests one published example. It needs no internet access.
+The example may not fit the plan. Check with the provider before entering
+anything. Help never edits settings, saves or reconnects. If the request
+fails or times out, the steps remain. Closing Help, losing the connection
+or changing the SIM or modem invalidates an outstanding answer.
+
 ### How modems appear
 
 Open **Details** and select **Radio health** to see the last readings and

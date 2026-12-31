@@ -15,6 +15,41 @@ export type ChildExitObserver = Pick<
 	"onChildExit" | "preserveChild"
 >;
 
+/** Argv tokens whose *following* token is a secret and must not be logged. */
+const SECRET_FLAG_RE =
+	/pass(word)?|gsm\.username|secret|psk|token|key|pin|puk/i;
+const isSensitiveArg = (arg: string) =>
+	SECRET_FLAG_RE.test(arg) || /^(?:802-11-wireless|wifi)\.ssid$/i.test(arg);
+
+/**
+ * Produce a log-safe rendering of argv. Two shapes are redacted, because the
+ * binaries this backend drives disagree about where a secret goes:
+ *
+ *  - `--pin <secret>` (mmcli/nmcli) — the token AFTER a secret-looking flag.
+ *  - `--uim-verify-pin=PIN2,<secret>` (qmicli) — the secret rides INSIDE the
+ *    token, so the separate-token rule alone would log a live PIN verbatim.
+ *
+ * Best-effort only — callers handling secrets should also prefer runWithStdin().
+ */
+export function redactArgs(args: readonly string[]): string {
+	const out: string[] = [];
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i] ?? "";
+		const prev = i > 0 ? args[i - 1] : undefined;
+		if (prev !== undefined && isSensitiveArg(prev)) {
+			out.push("***");
+			continue;
+		}
+		const eq = arg.indexOf("=");
+		if (eq > 0 && isSensitiveArg(arg.slice(0, eq))) {
+			out.push(`${arg.slice(0, eq)}=***`);
+			continue;
+		}
+		out.push(arg);
+	}
+	return out.join(" ");
+}
+
 // util.promisify(exec) replacement: runs cmd through Bun's shell (string parsed
 // as written) and REJECTS on non-zero exit (Bun.$ throws ShellError).
 export const execP = async (cmd: string): Promise<ExecResult> => {
@@ -30,6 +65,8 @@ export const execFileP = async (
 	file: string,
 	args: readonly string[] = [],
 	opts?: {
+		/** The runner's safe rendering, never used to launch the child. */
+		readonly commandLabel?: string;
 		maxBuffer?: number;
 		timeout?: number;
 		signal?: AbortSignal;
@@ -39,7 +76,7 @@ export const execFileP = async (
 	const timeout = opts?.timeout ?? DEFAULT_SPAWN_TIMEOUT_MS;
 	const signal = opts?.signal;
 
-	const command = `${file} ${args.join(" ")}`;
+	const command = opts?.commandLabel ?? `${file} ${redactArgs(args)}`.trim();
 	if (signal?.aborted) {
 		throw Object.assign(new SpawnAbortError(command), {
 			stdout: "",

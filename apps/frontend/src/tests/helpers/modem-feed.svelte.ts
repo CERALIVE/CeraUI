@@ -10,6 +10,7 @@
 import type { ModemList } from "@ceraui/rpc/schemas";
 
 let feed = $state<ModemList>({});
+let connected = $state(true);
 
 export function getModemsFeed(): ModemList {
 	return feed;
@@ -21,4 +22,14 @@ export function publishModems(next: ModemList): void {
 
 export function resetModemsFeed(): void {
 	feed = {};
+	connected = true;
+}
+
+/** Stands in for `getIsConnected()` where a test drops the control channel. */
+export function isFeedConnected(): boolean {
+	return connected;
+}
+
+export function setFeedConnected(next: boolean): void {
+	connected = next;
 }

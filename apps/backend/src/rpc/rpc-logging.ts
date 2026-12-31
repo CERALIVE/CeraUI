@@ -10,7 +10,7 @@
  * (development, or an explicit `LOG_LEVEL=debug`) so a shipped device never pays
  * the per-call cost nor floods `debug.log`.
  *
- * Security: auth procedures NEVER have their args logged — not even
+ * Security: sensitive procedures NEVER have their args logged — not even
  * redacted-partial. Args (password/token) are omitted entirely; only the
  * procedure name + outcome + cid are recorded. Every other procedure's args are
  * scrubbed through {@link logRedact} first.
@@ -35,7 +35,7 @@ const SENSITIVE_NAMESPACES: ReadonlySet<string> = new Set(["auth"]);
  *
  * The `modems.*` namespace is overwhelmingly ordinary — an APN, a band list, a
  * device id — so blanking all of it would throw away the diagnostics the rest of
- * the surface exists to give. These three carry a router-WebUI login instead,
+ * the surface exists to give. The credential procedures carry a router-WebUI login,
  * which is the same class of secret as an `auth.*` password: `setCredentials`
  * carries it outright, and the other two name the device it belongs to, which is
  * the one field the credential store keys on.
@@ -44,6 +44,8 @@ const SENSITIVE_PROCEDURES: ReadonlySet<string> = new Set([
 	"modems.setCredentials",
 	"modems.clearCredentials",
 	"modems.verifyCredentials",
+	// Tracing sees the original input even when validation rejects extra SIM fields.
+	"modems.getApnHelp",
 ]);
 
 /** Length of the per-call correlation id (first hex chars of a UUIDv4). */
@@ -85,7 +87,7 @@ export function newCorrelationId(): string {
 	return crypto.randomUUID().slice(0, CORRELATION_ID_LENGTH);
 }
 
-/** True when the procedure carries credentials — by namespace (`auth.*`) or by name. */
+/** True when the procedure's input is private by namespace or by name. */
 export function isSensitiveProcedure(path: readonly string[]): boolean {
 	if (path.length === 0) {
 		return false;
@@ -145,7 +147,7 @@ export const defaultRpcLoggingDeps: RpcLoggingDeps = {
 
 /**
  * Emit one structured debug line for a completed RPC call. No-op when the trace
- * gate is closed (production default). Auth args are dropped entirely; all other
+ * gate is closed (production default). Sensitive args are dropped entirely; all other
  * args are redacted via {@link logRedact} before they ever reach a transport.
  */
 export function logRpcCall(
@@ -169,7 +171,6 @@ export function logRpcCall(
 	if (trace.validation !== undefined) {
 		meta.validation = trace.validation;
 	}
-	// Auth procedures: args omitted entirely. Everything else: redacted.
 	if (!isSensitiveProcedure(trace.path) && trace.input !== undefined) {
 		meta.args = logRedact(trace.input);
 	}

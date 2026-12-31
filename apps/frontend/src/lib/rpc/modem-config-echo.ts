@@ -18,6 +18,11 @@
  * credentials are not user-meaningful — this predicate matches on
  * network-type/roaming/network/autoconfig-intent and deliberately does NOT gate
  * on the (blanked-or-not) credentials. Only the MANUAL path compares them.
+ *
+ * A device that reports `autoconfig_supported: true` leaves no such doubt: only
+ * `autoconfig: true` is its echo. Without that, the manual settings still stored
+ * from BEFORE the save confirmed it at once, and a refusal arrived to a dialog
+ * that had already closed.
  */
 
 /** The config fields we dispatched (post-normalisation: roaming-off → network ""). */
@@ -41,6 +46,7 @@ export interface ModemConfigEcho {
 		roaming: boolean;
 		network: string;
 		autoconfig?: boolean;
+		autoconfig_supported?: boolean;
 	};
 }
 
@@ -67,9 +73,12 @@ export function modemConfigEchoMatches(
 	if (config.network !== sent.network) return false;
 
 	// Auto-APN intent: the echo legitimately reports autoconfig on (creds blanked)
-	// or off (board lacks gsm-autoconfig, creds left as sent). Either is a match —
-	// the credentials are not user-meaningful, so don't gate on them.
-	if (sent.autoconfig) return true;
+	// or off (board lacks gsm-autoconfig, creds left as sent). Either is a match
+	// unless the device said it supports automatic APN — the credentials are not
+	// user-meaningful, so don't gate on them.
+	if (sent.autoconfig) {
+		return config.autoconfig_supported !== true || config.autoconfig === true;
+	}
 
 	// Manual APN: autoconfig must be off and the credentials must echo as sent.
 	if (config.autoconfig === true) return false;

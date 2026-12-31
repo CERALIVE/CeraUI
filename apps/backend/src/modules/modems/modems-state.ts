@@ -15,6 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { copyRow } from "./apn-copy.ts";
 import { getGsmOperatorName } from "./gsm-operators-cache.ts";
 import type {
 	ModemId,
@@ -76,6 +77,9 @@ export type Modem = {
 	is_scanning?: true;
 	inhibit?: true; // don't bring up automatically
 	config?: ModemConfig;
+	/** `uuid` was created here with another SIM's login. In memory only; it
+	 * counts only while this row still has the same card, profile and APN. */
+	apnCopy?: Readonly<{ iccid: string; uuid: string; apn: string }>;
 	status?: ModemStatus;
 	/** The existing ready-activation request returned false; cleared on recovery. */
 	data_connection_failed?: true;
@@ -120,7 +124,9 @@ export function getModem(id: ModemId) {
 }
 
 export function setModem(id: ModemId, modem: Modem) {
-	carryRadioRegistration(modemsState[id], modem);
+	const previous = modemsState[id];
+	if (copyRow(modem, previous) === "changed") delete modem.apnCopy;
+	carryRadioRegistration(previous, modem);
 	modemsState[id] = modem;
 }
 

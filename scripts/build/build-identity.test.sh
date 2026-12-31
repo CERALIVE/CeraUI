@@ -56,9 +56,30 @@ installed_identity() {
 	BUILD_ARCH=amd64 ./scripts/build/build-ceraui-system.sh >"$work/system.log" 2>&1 \
 		|| { tail -40 "$work/system.log" >&2; fail "the system archive build failed"; }
 	mkdir -p "$work/archive" "$work/root-archive"
-	tar -xzf dist/compressed/*.tar.gz -C "$work/archive"
+	# Inspect stored permissions, not the extracting user's umask.
+	tar -xzpf dist/compressed/*.tar.gz -C "$work/archive"
+	grep -Fq 'Backend cache valid for amd64' "$work/system.log" || fail "archive missed backend cache"
+	grep -Fq 'Frontend cache valid' "$work/system.log" || fail "archive missed frontend cache"
+	[[ ! -e "$work/archive/carriers" ]] || fail "archive contains deployment mirror"
+	bun scripts/carrier-catalog/verify.ts --staged "$work/archive" --public "$work/archive/public"
 	( cd "$work/archive" && DESTDIR="$work/root-archive" bash install.sh >"$work/install-archive.log" 2>&1 ) \
 		|| { cat "$work/install-archive.log" >&2; fail "the archive installer failed under DESTDIR"; }
+
+	for name in arm64 amd64 archive; do
+		root="$work/root-$name"
+		bun scripts/carrier-catalog/verify.ts --staged "$root" --public "$root/var/www/ceralive"
+		cmp deployment/carriers/v1.json "$root/usr/share/ceralive/carriers/v1.json"
+		cmp deployment/carriers/THIRD_PARTY_NOTICES.txt "$root/usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt"
+		foreign="$(find "$root" \( -name .cache -o -name carrier-catalog -o -name sources.lock.json -o -name decisions.json -o -name '*.textproto' -o -name serviceproviders.xml \) -print -quit)"
+		[[ -z "$foreign" ]] || fail "$name shipped source material: $foreign"
+	done
+
+	# A correct cache key must not excuse a stale artifact under it.
+	printf 'stale backend\n' > .build-cache/backend/amd64/ceralive
+	if BUILD_ARCH=amd64 ./scripts/build/build-ceraui-system.sh >"$work/stale.log" 2>&1; then
+		fail "archive accepted stale backend"
+	fi
+	grep -Fq 'Backend binary lacks the reviewed carrier digest' "$work/stale.log" || fail "wrong stale-cache failure"
 )
 
 ids="$(
@@ -68,4 +89,23 @@ ids="$(
 )"
 [[ "$(sort -u <<<"$ids" | wc -l)" -eq 1 ]] || fail "one checkout produced different identities: $ids"
 
+(
+	cd "$work/archive"
+	export DESTDIR="$work/root-archive"
+	index="$DESTDIR/usr/share/ceralive/carriers/v1.json"
+	notice="$DESTDIR/usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt"
+	xml="$DESTDIR/usr/share/mobile-broadband-provider-info/serviceproviders.xml"
+	mkdir -p "$(dirname "$xml")"
+	printf 'keep\n' | tee "$xml" "$index.other" "$notice.other" >/dev/null
+	printf 'old\n' > "$index"
+	chmod 0700 "$(dirname "$index")"
+	bash install.sh
+	[[ "$(stat -c %a "$(dirname "$index")")" == 755 ]] || fail "archive retained stale directory mode"
+	cmp "$checkout/deployment/carriers/v1.json" "$index"
+	bash uninstall.sh </dev/null
+	[[ ! -e "$index" && ! -e "$notice" ]] || fail "archive left carrier files"
+	for path in "$xml" "$index.other" "$notice.other"; do
+		grep -Fxq keep "$path" || fail "archive changed unrelated data"
+	done
+)
 printf 'PASS: the arm64 and amd64 packages and the system archive install one build identity in stamp and bundle\n'

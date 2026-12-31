@@ -44,6 +44,40 @@ records the installed/candidate versions, per-port timing, separately observed
 MM details, and unexercised portal-credential cases. These are observations for
 regression tests, not a device-support certification.
 
+### Offline APN Help
+
+From `apps/backend` in a disposable checkout with the pinned Bun:
+
+```sh
+bun test ./src/tests/apn-catalog-isolation.test.ts ./src/tests/apn-help-rpc.test.ts
+bun scripts/measure-apn-catalog.ts --samples 30
+```
+
+The isolation test starts the modem loop with a fake monitor, copies a
+synthetic profile, polls it and starts a simulated stream. It drives the
+ordinary dialog reads through the router. The mounted frontend test
+`ModemConfigDialog.apn-help.test.ts` checks that opening the dialog sends
+no Help request. The backend holds the first read open while two callers
+share it and other control replies complete. No elapsed-time assertion is
+part of the test.
+
+Run the measurement separately on a quiet host. It uses the shipped JSON
+and the Debian `xmlSha256` blob in the [locked source cache](../../../scripts/carrier-catalog/README.md)
+or the identical `/usr/share/mobile-broadband-provider-info/serviceproviders.xml`.
+Both digests must match. The XML index uses the first Internet APN per
+network for comparison only. It does not choose production examples.
+
+Each round starts fresh processes for a no-lookup control, JSON, XML and
+mocked RPCs, in that order. Imports and process startup are outside the
+timer. OS pages can be warm. `tick` is the smallest positive delta in
+300 clock pairs. `gap` is the longest `setImmediate` interval spanning
+the load. Heap and RSS are changes across full collections with the index
+retained. `extra` subtracts that round's control before computing quantiles.
+Warm hit and miss probes follow one priming call each. `rpc.mm` measures
+the mocked modem and SIM reads separately from the authenticated RPC.
+Fewer than 30 samples or a missed target returns a nonzero status. Host
+results do not establish hardware latency or live stream performance.
+
 ## OS staging evidence
 
 OS-stage command receipts live in [`src/tests/fixtures/real-device/`](../src/tests/fixtures/real-device/README.md).

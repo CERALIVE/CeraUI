@@ -22,6 +22,19 @@ grep -E 'Machine:[[:space:]]+AArch64$' <<< "$header"
 sha256sum dist/ceralive dist/public/index.html
 for source in deployment/*; do
   target="dist/${source##*/}"
+  if [[ "$source" == deployment/carriers ]]; then
+    for dir in "$source" "$target"; do
+      [[ -d "$dir" && ! -L "$dir" ]]
+      [[ "$(find "$dir" -mindepth 1 -printf '%P\n' | sort)" == $'THIRD_PARTY_NOTICES.txt\nv1.json' ]]
+    done
+    for name in THIRD_PARTY_NOTICES.txt v1.json; do
+      regular "$source/$name"
+      regular "$target/$name"
+      cmp "$source/$name" "$target/$name"
+      sha256sum "$target/$name"
+    done
+    continue
+  fi
   regular "$source"
   regular "$target"
   cmp "$source" "$target"

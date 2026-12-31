@@ -146,6 +146,21 @@ describe("modemConfigEchoMatches — auto APN", () => {
 		).toBe(true);
 	});
 
+	it("does NOT confirm on the old manual settings when the device supports automatic APN", () => {
+		expect(
+			modemConfigEchoMatches(
+				sentAuto,
+				echoFor(sentAuto, { autoconfig: false, autoconfig_supported: true }),
+			),
+		).toBe(false);
+		expect(
+			modemConfigEchoMatches(
+				sentAuto,
+				echoFor(sentAuto, { autoconfig: true, autoconfig_supported: true }),
+			),
+		).toBe(true);
+	});
+
 	it("still requires the active network type / roaming / network to match", () => {
 		expect(modemConfigEchoMatches(sentAuto, echoFor(sentAuto, {}, "4g"))).toBe(
 			false,

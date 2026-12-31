@@ -74,9 +74,10 @@ import {
 	refreshModemStatus,
 	registerModemSafe,
 } from "./modem-registration.ts";
-import { broadcastModems } from "./modem-status.ts";
+import { broadcastModems, copyNoticeChanged } from "./modem-status.ts";
 import {
 	noteAuthoritativeModemCycle,
+	observeCopyRoster,
 	refreshModemIdPaths,
 } from "./modem-wire-producer.ts";
 import { getModem, getModemIds, removeModem } from "./modems-state.ts";
@@ -117,6 +118,7 @@ function publishModemsSnapshot(): void {
 		}
 	}
 	setModemsState(snapshot);
+	if (copyNoticeChanged()) broadcastModems();
 }
 
 /**
@@ -447,13 +449,19 @@ export async function initModemUpdateLoop(
 	// which the wire producer reads SYNCHRONOUSLY — so a changed observation only
 	// reaches an operator if something broadcasts. The mmcli diff engine above
 	// cannot see it: these rows never enter `modems-state`.
-	unsubDbusViews = getDbusModemCache().subscribe(() => {
-		try {
-			broadcastModems();
-		} catch (error) {
-			logger.warn("dbus modem broadcast failed", { error });
-		}
-	});
+	unsubDbusViews = getDbusModemCache().subscribe(
+		() => {
+			try {
+				broadcastModems();
+			} catch (error) {
+				logger.warn("dbus modem broadcast failed", { error });
+			}
+		},
+		() => {
+			observeCopyRoster();
+			return copyNoticeChanged();
+		},
+	);
 
 	// Same seam, same reason, for the optimistic udev rows (todo 18): the whole
 	// point of an attach-time row is that it beats the 30 s poll, so it has to

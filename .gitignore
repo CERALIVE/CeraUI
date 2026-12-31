@@ -39,6 +39,7 @@ packages/i18n/project.inlang/cache/
 packages/i18n/generated/
 
 # Cache files
+/.cache/carriers/
 **/dns_cache.json
 **/gsm_operator_cache.json
 

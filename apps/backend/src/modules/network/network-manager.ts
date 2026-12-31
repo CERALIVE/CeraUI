@@ -26,7 +26,6 @@ import {
 } from "../../mocks/providers/wifi.ts";
 import {
 	describePrivateCliError,
-	logParseError,
 	type ParseResult,
 	parseFail,
 	parseOk,
@@ -93,13 +92,10 @@ export async function nmConnAdd(connection: NetworkManagerConnection) {
 		const stdout = await run("nmcli", args);
 		const parsed = parseNmConnAddUuid(stdout);
 		if (parsed.ok) return parsed.value;
-		logParseError(parsed);
+		logger.error("nmConnAdd: profile creation receipt could not be verified");
 	} catch (err) {
-		// argv carries gsm.password — keep the redacted-by-logger message, never
-		// surface stderr/argv which could echo the secret.
-		if (err instanceof Error) {
-			logger.error(`nmConnNew err: ${err.message}`);
-		}
+		if (err instanceof Error) logWifiCommandFailure("nmConnAdd", err);
+		else logger.error("nmConnAdd: profile creation failed");
 	}
 	return undefined;
 }
@@ -218,6 +214,43 @@ export async function nmConnGetFields<Tupel extends Readonly<Array<string>>>(
 	} catch {
 		logger.error("nmConnGetFields: profile read failed");
 	}
+	return undefined;
+}
+
+/** The same fields of several profiles, secrets included, from one command. Each
+ * record has one line per field; nmcli puts an empty line between records. */
+export async function nmConnsGetFields(
+	uuids: readonly ConnectionUUID[],
+	fields: readonly string[],
+): Promise<string[][] | undefined> {
+	try {
+		const stdout = await run(
+			"nmcli",
+			[
+				"--terse",
+				"--escape",
+				"no",
+				"--show-secrets",
+				"--get-values",
+				fields.join(","),
+				"connection",
+				"show",
+				...uuids.map((uuid) => argMatch(ID_RE, uuid)),
+			],
+			{ timeout: 10_000 },
+		);
+		const step = fields.length + 1;
+		const lines = [...splitNmValues(stdout), ""];
+		if (
+			lines.length === uuids.length * step &&
+			lines.every((line, i) => (i + 1) % step !== 0 || line === "")
+		)
+			return uuids.map((_, i) => lines.slice(i * step, (i + 1) * step - 1));
+	} catch (error) {
+		if (!(error instanceof Error)) throw error;
+		// Do not log output or arguments from a secret-bearing command.
+	}
+	logger.error("nmConnsGetFields: profile read failed");
 	return undefined;
 }
 

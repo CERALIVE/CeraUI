@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { expect, test } from "./fixtures/index.js";
 
 import { ensureAuthenticated, evidencePath, navigateTo } from "./helpers";
+import { assertHelpFits, openCopiedProfile } from "./modem-apn-help-fixture";
 import {
 	armFake,
 	availableOperatorCount,
@@ -49,6 +50,34 @@ const EXPECTED_NETWORK_TYPE = "4g";
 // Drive a non-first modem so the regression also proves lookup and mutation are
 // not implicitly tied to the first modem in the fixture.
 const MODEM_INDEX = 1;
+
+test.describe("Mobile data settings", () => {
+	test.use({ hasTouch: true });
+	for (const locale of ["en", "es", "ar", "de", "fr", "pt-BR"]) {
+		test(`APN Help keeps copied fields intact in ${locale} @functional`, async ({
+			page,
+		}, info) => {
+			const { dialog, calls, catalogRequests } = await openCopiedProfile(page, locale, MODEM_INDEX);
+			const note = dialog.getByTestId("modem-apn-copied");
+			await expect(note).toBeVisible();
+			expect(await calls("modems.getApnHelp")).toBe(0);
+			const toggle = dialog.getByTestId("modem-apn-help-toggle");
+			if (info.project.name === "mobile") await toggle.tap();
+			else await toggle.press("Enter");
+			await expect(dialog.getByTestId("modem-apn-help-apn")).toHaveText("btmobile.bt.com");
+			await expect(dialog.getByTestId("modem-apn-help-password")).toHaveText("bt");
+			await expect(dialog.locator("#modem-apn")).toHaveValue("saved.example");
+			const password = dialog.locator("fieldset input[type=password]");
+			await expect(password).toHaveValue("saved-password");
+			await assertHelpFits(page);
+			await password.fill("changed");
+			await expect(note).toHaveCount(0);
+			expect(await calls("modems.getApnHelp")).toBe(1);
+			expect(await calls("modems.configure")).toBe(0);
+			expect(catalogRequests).toEqual([]);
+		});
+	}
+});
 
 test.describe(
 	"modem config surface — scan false-confirm + configure clobber regressions",

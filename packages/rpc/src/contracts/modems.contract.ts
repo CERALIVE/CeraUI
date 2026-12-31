@@ -3,6 +3,8 @@
  */
 import { oc } from '@orpc/contract';
 import {
+	modemApnHelpInputSchema,
+	modemApnHelpOutputSchema,
 	modemBandsInputSchema,
 	modemBandsOutputSchema,
 	modemCapabilitiesOutputSchema,
@@ -55,6 +57,7 @@ export const modemsContract = oc.router({
 	 * Get all modems status
 	 */
 	getAll: oc.output(modemListSchema),
+	getApnHelp: oc.input(modemApnHelpInputSchema).output(modemApnHelpOutputSchema),
 	getRadioHealth: oc.output(radioHealthListSchema),
 
 	/**

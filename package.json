@@ -19,7 +19,7 @@
 		"dev:modem-pin-locked": "MOCK_SCENARIO=modem-pin-locked dotenv -e .env.development -- mprocs",
 		"dev:bt-mic-paired": "MOCK_SCENARIO=bt-mic-paired dotenv -e .env.development -- mprocs",
 		"build": "bun run --filter backend build",
-		"postbuild": "cp -r ./deployment/* ./dist/",
+		"postbuild": "bun scripts/carrier-catalog/verify.ts --public dist/public && bash scripts/build/copy-deployment.sh dist",
 		"build:frontend": "bun run --filter frontend build",
 		"build:federation": "bun run --filter frontend build:federation",
 		"test:federation": "bun run build:federation && bun test scripts/federation-assets.test.mjs",

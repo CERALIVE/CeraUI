@@ -106,6 +106,7 @@ export { routerCellularDisplayName } from "./physical-identity.ts";
 // ── mmcli adapter ────────────────────────────────────────────────────────────
 
 export interface MmcliAdapterOptions {
+	readonly apnCopied?: boolean;
 	/** Existing network-interface cache reports an address for this data interface. */
 	readonly hasAddress?: boolean;
 	/**
@@ -189,6 +190,7 @@ export function fromMmcliModem(
 		source.manufacturer = modem.manufacturer;
 	}
 	if (modem.config) {
+		if (options.apnCopied) source.apnCopied = true;
 		source.config = {
 			apn: modem.config.apn,
 			username: modem.config.username,
@@ -388,6 +390,14 @@ export interface DbusModemView {
 	readonly hasAddress?: boolean;
 	readonly esim?: ModemEsim;
 	readonly cellInfo?: ModemCellInfo;
+}
+
+/** One accepted reading. Each points to the next, and only a holder keeps it. */
+export interface BusReading {
+	readonly service: object;
+	readonly views: readonly DbusModemView[];
+	readonly complete: boolean;
+	next?: BusReading;
 }
 
 /**

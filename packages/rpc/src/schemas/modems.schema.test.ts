@@ -12,6 +12,7 @@
  *      (deferred — see the note on `modemConfigInputSchema`)
  */
 import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
 
 import {
 	CELLULAR_STACK_INITIALIZING,
@@ -19,6 +20,8 @@ import {
 	connectionStatusSchema,
 	deriveModemStableKey,
 	type Modem,
+	modemApnHelpInputSchema,
+	modemApnHelpOutputSchema,
 	modemCellInfoSchema,
 	modemConfigAppliedSchema,
 	modemConfigInputSchema,
@@ -75,7 +78,7 @@ const LEGACY_MODEM_PAYLOAD = {
 	},
 	no_sim: false,
 	sim_lock: { required: 'none' },
-} as const;
+} satisfies Modem;
 
 describe('legacy wire-shape compatibility', () => {
 	test('a pre-Phase-B modem payload parses byte-identically', () => {
@@ -119,6 +122,119 @@ describe('legacy wire-shape compatibility', () => {
 				network_type: { supported: [], active: null },
 			}),
 		).not.toThrow();
+	});
+});
+
+describe('reported APN copy evidence', () => {
+	const config = { ...LEGACY_MODEM_PAYLOAD.config, autoconfig: false };
+	const reported = {
+		...LEGACY_MODEM_PAYLOAD,
+		config: { ...config, apn_copied: true },
+	} satisfies Modem;
+
+	test('a full descriptor preserves a confirmed copy', () => {
+		expect(modemListSchema.parse({ '0': reported })).toEqual({ '0': reported });
+	});
+
+	test('a pre-copy client reads the same settings without the new field', () => {
+		const legacyDescriptor = modemSchema.extend({
+			config: z
+				.object({
+					apn: z.string(),
+					username: z.string(),
+					password: z.string(),
+					roaming: z.boolean(),
+					network: z.string(),
+					autoconfig: z.boolean().optional(),
+					autoconfig_supported: z.boolean().optional(),
+				})
+				.optional(),
+		});
+		expect(legacyDescriptor.parse(reported)).toEqual({ ...LEGACY_MODEM_PAYLOAD, config });
+	});
+
+	test.each([false, 'true', 1, null])('rejects non-literal evidence %p', (apn_copied) => {
+		expect(modemSchema.safeParse({ ...reported, config: { ...config, apn_copied } }).success).toBe(
+			false,
+		);
+	});
+
+	test('configure and its applied echo strip injected evidence without restricting saved values', () => {
+		const saved = {
+			...config,
+			device: '0',
+			network_type: '5g4g3g',
+			username: ' saved ',
+			password: 'x'.repeat(129),
+		};
+		const injected = { ...saved, apn_copied: true };
+		expect(modemConfigInputSchema.parse(injected)).toStrictEqual(saved);
+		expect(modemConfigAppliedSchema.parse(injected)).toStrictEqual(saved);
+	});
+});
+
+describe('modems.getApnHelp', () => {
+	const example = { kind: 'example', apn: 'Web_1.test-2', plan: 'unspecified' } as const;
+
+	test('only a nonnegative safe numeric device selector is accepted', () => {
+		for (const device of [0, Number.MAX_SAFE_INTEGER]) {
+			expect(modemApnHelpInputSchema.parse({ device })).toEqual({ device });
+		}
+		for (const device of ['0', -1, 0.5, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+			expect(modemApnHelpInputSchema.safeParse({ device }).success).toBe(false);
+		}
+		expect(modemApnHelpInputSchema.safeParse({ device: 0, iccid: 'extra' }).success).toBe(false);
+	});
+
+	test.each([
+		example,
+		{ ...example, plan: 'prepaid', providerUsername: ' published ' },
+		{ ...example, plan: 'postpaid', providerPassword: 'x'.repeat(128) },
+		{
+			...example,
+			apn: 'a'.repeat(64),
+			plan: 'both',
+			providerUsername: 'user',
+			providerPassword: 'pass',
+		},
+		{ kind: 'unavailable' },
+	])('round-trips exactly the published fields: %p', (reply) => {
+		expect(modemApnHelpOutputSchema.parse(reply)).toStrictEqual(reply);
+	});
+
+	test.each(['', 'a'.repeat(65), 'é', 'two words', 'a/b', 'web\n'])('rejects APN %p', (apn) => {
+		expect(modemApnHelpOutputSchema.safeParse({ ...example, apn }).success).toBe(false);
+	});
+
+	test.each(['providerUsername', 'providerPassword'])('bounds single-line %s', (field) => {
+		for (const value of [
+			'',
+			'x'.repeat(129),
+			'a\nb',
+			'a\rb',
+			'\t',
+			'\0',
+			'\u0085',
+			'\u2028',
+			'\u2029',
+		]) {
+			expect(modemApnHelpOutputSchema.safeParse({ ...example, [field]: value }).success).toBe(
+				false,
+			);
+		}
+	});
+
+	test.each([
+		{ ...example, username: 'saved' },
+		{ ...example, password: 'saved' },
+		{ ...example, provider: 'extra' },
+		{ ...example, plan: 'unknown' },
+		{ kind: 'example', apn: 'web' },
+		{ kind: 'unavailable', providerUsername: 'user' },
+		{ kind: 'unavailable', providerPassword: 'pass' },
+		{ kind: 'unavailable', reason: 'extra' },
+	] as const)('rejects invalid or extra reply fields: %p', (reply) => {
+		expect(modemApnHelpOutputSchema.safeParse(reply).success).toBe(false);
 	});
 });
 

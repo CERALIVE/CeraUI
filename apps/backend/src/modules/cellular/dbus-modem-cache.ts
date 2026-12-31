@@ -37,7 +37,10 @@
  * `source-unavailable` must not — is `docs/DBUS-OBSERVATION-CONTRACT.md`.
  */
 
-import type { DbusModemView } from "../modems/modem-wire-adapters.ts";
+import type {
+	BusReading,
+	DbusModemView,
+} from "../modems/modem-wire-adapters.ts";
 import { noteBusRead } from "../modems/state/radio-registration.ts";
 
 /** Trailing coalesce window for signal/operator bursts (plan band: 100-250 ms). */
@@ -57,6 +60,9 @@ export type DbusFailureReason =
 	"not-started" | "source-unavailable" | "bus-error";
 
 export type DbusCacheListener = () => void;
+/** Consulted on every accepted observation, once its views are the ones served.
+ * Answering true publishes at once, even if no view field changed. */
+type ObservationListener = () => unknown;
 
 interface CacheState {
 	authority: DbusCacheAuthority;
@@ -142,7 +148,10 @@ function sameViews(
  * `readDbusViews()` seam unchanged.
  */
 export class DbusModemCache {
-	readonly #listeners = new Set<DbusCacheListener>();
+	readonly #listeners = new Map<
+		DbusCacheListener,
+		ObservationListener | undefined
+	>();
 	#state: CacheState = {
 		authority: "initializing",
 		epoch: undefined,
@@ -151,6 +160,8 @@ export class DbusModemCache {
 		views: [],
 		published: [],
 	};
+	#service: object = {};
+	#latest: BusReading = { service: this.#service, views: [], complete: false };
 	#coalesceTimer: ReturnType<typeof setTimeout> | undefined;
 	#now: () => number = () => Date.now();
 
@@ -173,8 +184,33 @@ export class DbusModemCache {
 		return this.#state.published;
 	}
 
-	subscribe(listener: DbusCacheListener): () => void {
-		this.#listeners.add(listener);
+	/**
+	 * Names the running ModemManager, or the next one to appear. Take it BEFORE
+	 * reading a modem: the same value later means that no restart came between.
+	 */
+	service(): object {
+		return this.#service;
+	}
+
+	/** The newest reading. Keep it to look later at everything that followed. */
+	latest(): BusReading {
+		return this.#latest;
+	}
+
+	/** mmcli is a second opinion only while the service behind both is alive. */
+	mmcliAnswers(): boolean {
+		const { authority, epoch } = this.#state;
+		return (
+			authority === "initializing" ||
+			(authority === "demoted" && epoch !== undefined)
+		);
+	}
+
+	subscribe(
+		listener: DbusCacheListener,
+		observe?: ObservationListener,
+	): () => void {
+		this.#listeners.set(listener, observe);
 		return () => {
 			this.#listeners.delete(listener);
 		};
@@ -193,8 +229,9 @@ export class DbusModemCache {
 	applySnapshot(epoch: string, views: readonly DbusModemView[]): void {
 		const capturedAt = this.#now();
 		for (const view of views) noteBusRead(view.registration, capturedAt);
-		const state = this.#state;
-		if (epoch !== state.epoch) {
+		const { epoch: previous } = this.#state;
+		if (epoch !== previous) {
+			if (previous !== undefined) this.#service = {};
 			this.#beginEpoch(epoch);
 		}
 		if (this.#state.authority === "settling") {
@@ -223,6 +260,7 @@ export class DbusModemCache {
 			withReason(view, REASON_MM_UNAVAILABLE),
 		);
 		this.#state = { ...this.#state, epoch: undefined };
+		this.#service = {};
 		this.#commit(retained, retained.length > 0 ? "retained-stale" : "demoted");
 	}
 
@@ -230,6 +268,8 @@ export class DbusModemCache {
 	reset(): void {
 		this.#cancelCoalesce();
 		this.#listeners.clear();
+		this.#service = {};
+		this.#latest = { service: this.#service, views: [], complete: false };
 		this.#state = {
 			authority: "initializing",
 			epoch: undefined,
@@ -300,21 +340,32 @@ export class DbusModemCache {
 	}
 
 	#publish(views: readonly DbusModemView[]): void {
+		const reading: BusReading = {
+			service: this.#service,
+			views,
+			complete: this.#state.authority === "authoritative",
+		};
+		this.#latest.next = reading;
+		this.#latest = reading;
 		const previous = this.#state.published;
-		if (sameViews(previous, views)) {
+		const same = sameViews(previous, views);
+		if (!same) this.#state = { ...this.#state, published: views };
+		let urgent = false;
+		for (const observe of [...this.#listeners.values()]) {
+			if (observe?.() === true) urgent = true;
+		}
+		if (same) {
 			// The last committed status still points at the published objects.
 			// Refresh their observation time without emitting a duplicate frame.
 			const capturedAt = this.#now();
 			for (const view of previous) noteBusRead(view.registration, capturedAt);
-			return;
+			if (!urgent) return;
 		}
-		if (isStructuralChange(previous, views)) {
+		if (urgent || isStructuralChange(previous, views)) {
 			this.#cancelCoalesce();
-			this.#state = { ...this.#state, published: views };
 			this.#notify();
 			return;
 		}
-		this.#state = { ...this.#state, published: views };
 		if (this.#coalesceTimer !== undefined) {
 			return;
 		}
@@ -333,7 +384,7 @@ export class DbusModemCache {
 	}
 
 	#notify(): void {
-		for (const listener of [...this.#listeners]) {
+		for (const listener of [...this.#listeners.keys()]) {
 			listener();
 		}
 	}

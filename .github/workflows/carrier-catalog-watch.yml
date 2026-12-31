@@ -1,0 +1,69 @@
+name: Carrier catalog watch
+
+# Check the last successful run in Actions after the first of each month.
+# A missing run can mean the schedule was disabled, not that data is current.
+# Review the proposed pins, regenerate locally, compare hashes and inspect
+# withdrawals before a separate app review. Never install from this artifact.
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12.14"
+      - uses: actions/cache@v6
+        with:
+          path: .cache/carriers/wheels
+          key: carrier-linux-x64-cp312-${{ hashFiles('scripts/carrier-catalog/requirements.lock') }}
+      - name: Verify refresh tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/carrier-tools"
+          source "$RUNNER_TEMP/carrier-tools/bin/activate"
+          lock=scripts/carrier-catalog/requirements.lock
+          wheels=.cache/carriers/wheels
+          python -m pip download --require-hashes --no-deps --only-binary=:all: --dest "$wheels" -r "$lock"
+          python -m pip install --require-hashes --no-deps --only-binary=:all: --no-index --find-links "$wheels" -r "$lock"
+      - name: Compare without adopting
+        id: compare
+        run: |
+          source "$RUNNER_TEMP/carrier-tools/bin/activate"
+          python3 -B scripts/carrier-catalog/check_updates.py --scheduled --output .cache/carriers/monthly
+      - uses: actions/upload-artifact@v7
+        with:
+          name: carrier-catalog-review
+          path: .cache/carriers/monthly/
+          if-no-files-found: error
+          retention-days: 35
+      - name: Comparison status
+        if: always()
+        env:
+          RESULT: ${{ steps.compare.outcome }}
+        run: |
+          {
+            if [[ "$RESULT" != success ]]; then
+              echo "Carrier check failed or interrupted. See Actions for the last successful comparison date."
+            else
+              cat .cache/carriers/monthly/summary.md
+              if [[ -f .cache/carriers/monthly/review.json ]]; then
+                date -u '+Last successful comparison: %F UTC'
+              else
+                echo "Comparison held. See the previous completed comparison in Actions."
+                exit 1
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

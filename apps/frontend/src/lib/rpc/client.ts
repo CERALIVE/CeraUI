@@ -64,6 +64,8 @@ import type {
 	LogRetention,
 	LogStorage,
 	LogStorageOutput,
+	ModemApnHelpInput,
+	ModemApnHelpOutput,
 	ModemBandsInput,
 	ModemBandsOutput,
 	ModemCapabilitiesOutput,
@@ -811,6 +813,7 @@ export interface TypedRPC {
 	};
 	modems: {
 		getAll: () => Promise<unknown>;
+		getApnHelp: (input: ModemApnHelpInput) => Promise<ModemApnHelpOutput>;
 		getRadioHealth: () => Promise<
 			Record<string, import("@ceraui/rpc/schemas").RadioHealth>
 		>;
