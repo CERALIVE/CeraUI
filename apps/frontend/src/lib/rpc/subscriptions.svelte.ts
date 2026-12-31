@@ -1017,6 +1017,8 @@ function handleMessage(
 				};
 				if (retractRouterCellular) delete next.router_cellular;
 				if (retractModemNet) delete next.usb_modem_net;
+				if (entry.sampledAt !== undefined) next.sampledAt = entry.sampledAt;
+				else delete next.sampledAt;
 				// Restated on every frame: absent means no IPv6 use right now.
 				if (entry.ipv6Eligible) next.ipv6Eligible = true;
 				else delete next.ipv6Eligible;

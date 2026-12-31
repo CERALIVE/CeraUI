@@ -21,6 +21,23 @@ import BondedLinksSection from "./BondedLinksSection.svelte";
 
 const PLACEHOLDER = "--";
 
+it("explains dimmed link data without marking its idle sibling stale", () => {
+	setLocale("en");
+	const { container } = render(BondedLinksSection, {
+		links: [
+			{ ...linkFor("usb0", 0), isStale: true },
+			{ ...linkFor("usb1", 1), throughputKbps: 0 },
+		],
+		modemEntries: [],
+	});
+	expect(cardFor(container, "usb0").textContent).toContain(
+		"Link data is stale",
+	);
+	expect(cardFor(container, "usb1").textContent).not.toContain(
+		"Link data is stale",
+	);
+});
+
 // The exact bonded ids the frontend derives for MOCK_SCENARIO=streaming-active
 // (T4 canonical set) — eth0 always, usbN modems, wifi radios.
 const STREAMING_ACTIVE_IFACES = ["eth0", "usb0", "usb1", "wlan0", "wlan1"];

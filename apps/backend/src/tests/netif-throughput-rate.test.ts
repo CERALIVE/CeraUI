@@ -7,13 +7,13 @@
 */
 
 import { describe, expect, test } from "bun:test";
-
 import {
 	computeInterfaceRate,
 	getNetworkInterfaces,
 	netIfBuildMsg,
 	processIfconfigOutput,
 } from "../modules/network/network-interfaces.ts";
+import { onNetifChange } from "../modules/network/state/netif-state.ts";
 
 function ifconfigOutput(
 	name: string,
@@ -61,6 +61,44 @@ describe("computeInterfaceRate", () => {
 });
 
 describe("processIfconfigOutput — measured rates on the netif wire", () => {
+	test("a partial counter read neither refreshes nor splits the last complete sample", () => {
+		resetNetif();
+		processIfconfigOutput(ifconfigOutput("eth0", 1000, 2000), undefined, 0);
+		const partial = ifconfigOutput("eth0", 2000, 8000).replace(
+			/RX packets.*/,
+			"",
+		);
+		processIfconfigOutput(partial, undefined, 5000);
+		expect(netIfBuildMsg().eth0?.sampledAt).toBe(0);
+		processIfconfigOutput(
+			ifconfigOutput("eth0", 6000, 12000),
+			undefined,
+			10000,
+		);
+		expect(netIfBuildMsg().eth0).toMatchObject({
+			sampledAt: 10000,
+			tx_bps: 8000,
+			rx_bps: 4000,
+		});
+	});
+	test("a fresh idle reading is published but rebuilding the same frame is not a sample", () => {
+		resetNetif();
+		const data = ifconfigOutput("eth0", 1_000, 2_000);
+		processIfconfigOutput(data, undefined, 0);
+		const seen: (number | undefined)[] = [];
+		const stop = onNetifChange(() =>
+			seen.push(netIfBuildMsg().eth0?.sampledAt),
+		);
+		try {
+			processIfconfigOutput(data, undefined, 5000);
+			expect(netIfBuildMsg().eth0?.sampledAt).toBe(5000);
+			expect(netIfBuildMsg().eth0?.tx_bps).toBe(0);
+			processIfconfigOutput(data, undefined, 10000);
+			expect(seen).toEqual([5000, 10000]);
+		} finally {
+			stop();
+		}
+	});
 	test("the first sample establishes a baseline and reports no rate", () => {
 		resetNetif();
 		processIfconfigOutput(ifconfigOutput("eth0", 1_000, 2_000), undefined, 0);
