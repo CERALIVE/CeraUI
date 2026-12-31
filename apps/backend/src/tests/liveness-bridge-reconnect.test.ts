@@ -526,6 +526,44 @@ afterEach(() => {
 	updateStatus(false);
 });
 
+describe("camera status updates between heartbeats", () => {
+	function sample(now: number, frames: number, framerate: number) {
+		setHealthClockForTest(() => now);
+		ingestLivenessForTest(
+			statusFrame({
+				framerate,
+				frames_emitted: frames,
+				pipeline_playing: true,
+			}),
+			now,
+		);
+		return deriveStreamHealth(collectLivenessSources());
+	}
+
+	test("a recovery before the next frame is due keeps the stream healthy", () => {
+		sample(1_000, 30, 30);
+		sample(3_000, 90, 30);
+		expect(sample(3_033, 90, 30)).toMatchObject({
+			state: "healthy",
+			frames: { advancing: true, count: 90 },
+		});
+		expect(sample(3_034, 90, 30).reason?.component).toBe("frames");
+	});
+
+	test("rapid updates cannot postpone a sustained stall or delay recovery", () => {
+		sample(1_000, 100, 25);
+		const states = [1_020, 1_039, 1_040].map(
+			(now) => sample(now, 100, 25).state,
+		);
+		expect(states).toEqual(["healthy", "healthy", "degraded"]);
+		expect(sample(3_000, 100, 25).reason).toEqual({
+			component: "frames",
+			detail: "No frames advancing",
+		});
+		expect(sample(3_001, 101, 25).state).toBe("healthy");
+	});
+});
+
 describe("a transient bridge disconnect never erases the session's liveness", () => {
 	test("a mid-stream drop leaves the last real reading to age out into degraded", async () => {
 		const bridge = await startBridgeWithFakeSocket();

@@ -25,6 +25,7 @@ For other modem, WiFi and network policies read the relevant index row and its f
 | Before changes, read the owning contract | [Index](docs/agents/README.md) |
 | Versions | [Contract](docs/agents/a-version-an-operator-reads-must-be-a-live-read.md) |
 | Events | [Registry](docs/agents/device-events.md), [capture](docs/agents/capture-events.md) |
+| Stream health and frame timing | [Raw encode bridge](docs/agents/raw-active-encode-bridge-session-vs-connection-lifetime.md) |
 | Device logs | [Contract](docs/agents/device-logs.md) |
 | SIM profile creation, APN Help and Save | [Profile selection and lock order](docs/agents/a-modem-save-spends-a-reconnect-only-when-it-must.md), [copy notice across bus restarts](../../docs/DBUS-OBSERVATION-CONTRACT.md#copied-apn-notice) |
 
