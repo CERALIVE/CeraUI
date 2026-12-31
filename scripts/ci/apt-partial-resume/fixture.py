@@ -105,8 +105,10 @@ def reclaim(expected: int = 0) -> None:
     )
 
 
-def probe(args: list[str] = INSTALL) -> list[int]:
-    output = command([APT, "--print-uris", *(a for a in args if a != "--no-download")])
+def probe(argv: list[str] = INSTALL) -> list[int]:
+    executable, *args = argv
+    probe_args = [arg for arg in args if arg != "--no-download"]
+    output = command([executable, "--print-uris", *probe_args])
     sizes = []
     for row in output.splitlines():
         if row.startswith("'"):
