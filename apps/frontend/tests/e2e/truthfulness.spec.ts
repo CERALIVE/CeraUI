@@ -2226,15 +2226,15 @@ test.describe("Capability truthfulness (functional)", () => {
 		page.locator(`[data-testid="wifi-band-option"][data-band="${band}"]`);
 
 	// The SAME todo-32 (`cc23830`) demotion, one container over: the capability
-	// strip moved into a collapsed `<details data-testid="wifi-capabilities">`.
+	// strip shares the Details disclosure with the interface name.
 	// Every chip inside it is in the DOM at rest, so `toHaveCount` /
 	// `toHaveAttribute` / `toContainText` never noticed — only `toBeVisible()`
 	// does, which is why exactly the visibility assertions went red.
 	async function openWifiCapabilities(page: Page): Promise<void> {
-		const strip = page.getByTestId("wifi-capabilities").first();
+		const strip = page.getByTestId("wifi-interface-details").filter({ has: page.getByTestId("wifi-capabilities") }).first();
 		await expect(strip).toBeVisible({ timeout: 15_000 });
 		if (await strip.evaluate((el) => (el as HTMLDetailsElement).open)) return;
-		await page.getByTestId("wifi-capabilities-toggle").first().click();
+		await strip.getByTestId("wifi-details-toggle").click();
 		await expect(strip).toHaveJSProperty("open", true);
 	}
 
@@ -2254,6 +2254,7 @@ test.describe("Capability truthfulness (functional)", () => {
 		await navigateTo(page, "network");
 
 		const strip = page.getByTestId("wifi-capabilities");
+		await openWifiCapabilities(page);
 		await expect(strip).toBeVisible({ timeout: 15_000 });
 		await expect(strip).toHaveAttribute("data-generation", "wifi6");
 
@@ -2811,6 +2812,7 @@ test.describe("Capability truthfulness (functional)", () => {
 		sendBluetooth(btMicPairedStatus());
 
 		await navigateTo(page, "network");
+		await openWifiCapabilities(page);
 		await expect(page.getByTestId("wifi-capabilities").first()).toBeVisible({
 			timeout: 15_000,
 		});

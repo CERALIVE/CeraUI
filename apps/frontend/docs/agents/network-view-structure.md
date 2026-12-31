@@ -16,6 +16,10 @@ uses 48 px of bottom padding instead of 96 px only on Network in the default
 LCD layout. All seven sections keep their spacing. Touch mode, e-ink, mono,
 the mobile dock and the install banner keep their usual clearance.
 
+Each Wi-Fi row has one Details disclosure. The interface name is always
+inside it. A reported capability block follows as a static section, including
+the country action when applicable. Each radio opens independently.
+
 The Network destination deliberately separates operator identity from transient
 enumeration detail. `WifiSection.svelte` derives one `modeView` per radio and
 uses it for the row badge, status line, hotspot setup, and mode popover; the
