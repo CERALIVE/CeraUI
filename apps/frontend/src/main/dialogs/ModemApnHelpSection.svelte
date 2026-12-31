@@ -120,6 +120,7 @@ function setOpen(next: boolean): void {
 	class="bg-transparent"
 	testid="modem-apn-help"
 	title={m['network.modem.apnHelp.title']()}
+	wrapTitle
 	toggleTestid="modem-apn-help-toggle"
 	bind:open={() => open, setOpen}
 >

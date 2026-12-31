@@ -7,6 +7,7 @@ type CeraHarnessState = {
 	sendThrough: WebSocket["send"] | null;
 	lastModems: Record<string, unknown> | null;
 	rpcFake: Record<string, unknown>;
+	calls: Record<string, number>;
 	seq: number;
 	emit(type: string, payload: unknown): void;
 };
@@ -40,6 +41,7 @@ export function installWsHarness(): void {
 		sendThrough: null,
 		lastModems: null,
 		rpcFake: {},
+		calls: {},
 		seq: 0,
 		emit(type: string, payload: unknown) {
 			const state = window.__ceraModemConfigSurface;
@@ -86,11 +88,8 @@ export function installWsHarness(): void {
 					? parsed.path.join(".")
 					: undefined;
 				const state = window.__ceraModemConfigSurface;
-				if (
-					path &&
-					state &&
-					Object.prototype.hasOwnProperty.call(state.rpcFake, path)
-				) {
+				if (path && state) state.calls[path] = (state.calls[path] ?? 0) + 1;
+				if (path && state && Object.hasOwn(state.rpcFake, path)) {
 					const result = state.rpcFake[path];
 					const id = parsed.id;
 					setTimeout(() => {

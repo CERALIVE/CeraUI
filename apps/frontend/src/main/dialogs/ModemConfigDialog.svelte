@@ -1717,7 +1717,7 @@ const powerReading = $derived(radioPowerReading(modem.radio_power));
 		{/if}
 
 		<!-- All controls below are disabled when no SIM is present. -->
-		<fieldset class="space-y-4 disabled:pointer-events-none" disabled={noSim}>
+		<fieldset class="min-w-0 space-y-4 disabled:pointer-events-none" disabled={noSim}>
 			<!-- ── Network type ────────────────────────────────────────────────────
 			     PRIMARY, and first: it locks which radio technologies the modem may
 			     use, so it is the coarsest of the three decisions this section makes
