@@ -91,7 +91,7 @@ Use [events, logs and support bundles](docs/DEVICE-CONTROLS.md#access-and-diagno
 
 ### Network and navigation
 
-See [modem settings and Wi-Fi identity](docs/DEVICE-CONTROLS.md#network-and-navigation) for how the device confirms changes.
+See [modem settings and Wi-Fi identity](docs/DEVICE-CONTROLS.md#network-and-navigation) for how the device confirms changes. [APN Help](docs/DEVICE-CONTROLS.md#mobile-data-settings) can show a published example offline. It never fills in the form.
 
 ### Other Highlights
 

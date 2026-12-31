@@ -26,6 +26,7 @@ For other modem, WiFi and network policies read the relevant index row and its f
 | Versions | [Contract](docs/agents/a-version-an-operator-reads-must-be-a-live-read.md) |
 | Events | [Registry](docs/agents/device-events.md), [capture](docs/agents/capture-events.md) |
 | Device logs | [Contract](docs/agents/device-logs.md) |
+| SIM profile creation, APN Help and Save | [Profile selection and lock order](docs/agents/a-modem-save-spends-a-reconnect-only-when-it-must.md), [copy notice across bus restarts](../../docs/DBUS-OBSERVATION-CONTRACT.md#copied-apn-notice) |
 
 - Local fixtures: [development seams](docs/agents/dev-mock-seams.md). Never use a scenario as permission for a device action. Gate mock providers on `shouldUseMocks()` and real power suppression on `isDevelopment()`.
 - Streaming: [Start, Stop and restart](../../docs/START-LIFECYCLE.md), [IPC](docs/agents/streaming-engine-seam.md), [failure diagnostics](docs/agents/start-failure-diagnostics.md), [Apply recovery](docs/agents/apply-now-config-change-transaction-staged-persistence.md).

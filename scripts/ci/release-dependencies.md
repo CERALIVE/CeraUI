@@ -11,3 +11,12 @@ ceralive-device
 ├── network-manager (nmcli)
 └── modemmanager (mmcli)
 ```
+
+### Offline APN Help payload
+
+`ceralive-device` ships `/usr/share/ceralive/carriers/v1.json` and
+`/usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt` as data
+files (0644), not package dependencies. Both builders use `stage-carriers.sh`.
+The backend embeds the reviewed catalog digest. Neither the browser bundle
+nor a monthly report supplies the installed data. See the
+[catalog maintenance guide](../carrier-catalog/README.md).
