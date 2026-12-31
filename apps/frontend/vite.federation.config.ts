@@ -103,6 +103,7 @@ export default defineConfig({
 	],
 	define: {
 		__DEVICE_AUDIO_DELAY__: "false",
+		__DEVICE_LIVE_PROGRAM__: "false",
 		__APP_VERSION__: JSON.stringify(`federation-${CERAUI_VERSION}`),
 		__BRAND_CONFIG__: JSON.stringify({
 			siteName: BUILD_BRAND.siteName,
