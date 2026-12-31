@@ -127,6 +127,7 @@ export default defineConfig(({ mode }) => {
 		],
 		define: {
 			__DEVICE_AUDIO_DELAY__: "true",
+			__DEVICE_LIVE_PROGRAM__: "true",
 			__APP_VERSION__: JSON.stringify(VERSION),
 			__BRAND_CONFIG__: JSON.stringify({
 				siteName: BUILD_BRAND.siteName,

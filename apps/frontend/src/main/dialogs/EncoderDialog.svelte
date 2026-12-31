@@ -441,7 +441,7 @@ $effect(() => {
 	} else if (open && !staleProgram && isNewPick(seededChoice, choice)) {
 		seedDraft(true);
 		sourceChangedNote = true;
-	} else if (open && liveProgram && !programSeed) {
+	} else if (__DEVICE_LIVE_PROGRAM__ && open && liveProgram && !programSeed) {
 		// Another tab started the stream with this dialog already open.
 		applyMode = 'nextStart';
 		if (localResolution === seededResolution) localResolution = liveProgram.resolution;
@@ -460,7 +460,7 @@ $effect(() => {
 // ── Active source (read-only context) ──────────────────────────────────────────
 // A covering or manually switched camera need not be the next Start pick.
 const savedSource = $derived(findChosenSource(savedConfig, sourcesMessage?.sources));
-const staleProgram = $derived(Boolean(programSeed && (
+const staleProgram = $derived(__DEVICE_LIVE_PROGRAM__ && Boolean(programSeed && (
 	!liveProgram ||
 	programSeed.session !== liveProgram.session ||
 	programSeed.sessionId !== liveProgram.sessionId ||
@@ -602,7 +602,7 @@ const pictureShapeAppliesNextStart = $derived(
 // A restart-requiring edit while live is the ONLY case that gets a choice. The
 // default stays 'nextStart' so a save can never surprise a live broadcast.
 const choiceRequired = $derived(
-	restartChoiceRequired(liveTiming, [
+	__DEVICE_LIVE_PROGRAM__ && restartChoiceRequired(liveTiming, [
 		...(localResolution !== seededResolution ? ['resolution'] : []),
 		...(localFramerate !== seededFramerate ? ['framerate'] : []),
 		...(localPictureShape !== seededPictureShape ? ['picture_shape'] : []),
@@ -665,6 +665,8 @@ function axisLabel(size: Resolution): string {
 // Omitted axes come from the running program for Apply, but from the saved
 // preset for next Start. Neither pair can authorize a made-up camera mode.
 const liveOnly = $derived.by(() => {
+	// Only LiveView supplies a running program. Keep native camera checks out of the hosted bundle.
+	if (!__DEVICE_LIVE_PROGRAM__) return false;
 	if (!liveProgram || (localResolution === seededResolution && localFramerate === seededFramerate)) return false;
 	const nextStart = savedConfig && localCodec !== seededCodec
 		? { ...savedConfig, video_codec: localCodec }
@@ -1365,7 +1367,7 @@ function handleSave() {
 		<!-- Explicit apply-timing choice. Only rendered for a restart-requiring
 		     edit made mid-stream, and pre-selected to the existing next-start
 		     behaviour so Save can never restart a live broadcast by surprise. -->
-		{#if choiceRequired}
+		{#if __DEVICE_LIVE_PROGRAM__ && choiceRequired}
 			<fieldset
 				class="space-y-2 rounded-lg border p-3"
 				data-testid="encoder-apply-choice"

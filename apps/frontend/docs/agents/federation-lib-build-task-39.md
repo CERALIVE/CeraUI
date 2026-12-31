@@ -56,6 +56,12 @@ via `bun run build:federation` from the CeraUI root (delegates to the frontend
   markup only behind the raw global, so Rolldown drops both, templates included,
   before linking. A re-exported constant folds only after chunking and leaves the
   dead Svelte templates in `audio.js`.
+- **Encoder live output**: Only `LiveView` supplies `liveProgram`. The SPA and
+  unit tests enable `__DEVICE_LIVE_PROGRAM__`. Federation disables it so
+  `encoder.js` omits session checks, native-mode validation for temporary
+  output and the live Apply timing choice. Hosted saves still use the host's
+  settings and capabilities. Revisit this boundary if the host gains a live
+  program feed.
 - **CI ordering caveat**: the backend `build` script does `rm -rf ../../dist/`, so
   `build:federation` MUST run AFTER `bun run build` (the full SPA/backend build) — never before,
   or its output is wiped.
