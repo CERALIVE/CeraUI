@@ -40,6 +40,10 @@ const pendingSchema = z.array(
 	z.object({ name: packageName, version: version.optional() }),
 );
 export type PendingPackage = z.infer<typeof pendingSchema>[number];
+export function supportsPendingPlan(plan: readonly PendingPackage[]): boolean {
+	return pendingSchema.safeParse(plan).success;
+}
+
 const EMPTY: QuarantineDocument = {
 	schema: 1,
 	packages: [],
@@ -109,8 +113,14 @@ export class UpdateQuarantine {
 		);
 	}
 
-	async savePending(packages: readonly PendingPackage[]): Promise<void> {
+	async savePending(
+		packages: readonly PendingPackage[],
+		current?: () => boolean,
+	): Promise<void> {
 		await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
+		// No await between the last owner check and the atomic replacement.
+		if (current && !current())
+			throw new Error("Package plan no longer current");
 		writeFileAtomicSync(
 			this.pendingPath(),
 			JSON.stringify(pendingSchema.parse(packages)),

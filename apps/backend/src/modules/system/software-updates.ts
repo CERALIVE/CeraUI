@@ -158,6 +158,11 @@ import {
 	PendingPackageSuccessError,
 	pendingPackageSuccess,
 } from "./update-orchestrator/pending-success-fence.ts";
+import {
+	type PendingPackage,
+	supportsPendingPlan,
+	type UpdateQuarantine,
+} from "./update-orchestrator/quarantine.ts";
 import { getRecoveredUpdateExitHook } from "./update-orchestrator/recovery-exit-gate.ts";
 import { noteUpdateReboot } from "./update-reboot-note.ts";
 import {
@@ -1481,17 +1486,25 @@ export function triggerManualUpdateCheck(): boolean {
 	return started;
 }
 
+export type PackageInstallTracking = {
+	readonly current: () => boolean;
+	readonly refused: () => void;
+	readonly savePending: UpdateQuarantine["savePending"];
+};
+
 type SoftwareUpdateRunner = (
 	onCommitSucceeded?: () => void,
+	tracking?: PackageInstallTracking,
 ) => UpdateStartOutcome;
 
 const defaultSoftwareUpdateRunner: SoftwareUpdateRunner = (
 	onCommitSucceeded,
+	tracking,
 ) => {
 	const admission = captureAptTransferAdmission();
 	const checkStarted = softwareUpdateCheckRunner(async (err) => {
 		if (err === null) {
-			await doSoftwareUpdate(onCommitSucceeded, admission);
+			await doSoftwareUpdate(onCommitSucceeded, admission, tracking);
 		} else if (softUpdateStatus) {
 			const reason =
 				err === "discovery_failed"
@@ -1604,8 +1617,26 @@ async function simulateMockSoftwareUpdate(): Promise<void> {
 	broadcastUpdateState();
 }
 
+// Older readers require bare names. Never strip an architecture or install
+// the remaining subset: neither would be the plan that discovery admitted.
+export function refuseUnsupportedPackagePlan(
+	plan: readonly PendingPackage[],
+	refused?: () => void,
+): boolean {
+	if (supportsPendingPlan(plan)) return false;
+	lastUpdateFailure = {
+		reason: plan.some(({ name }) => name.includes(":"))
+			? "unsupported_package_architecture"
+			: "unsupported_package_plan",
+	};
+	refused?.();
+	clearUnlaunchedUpdate();
+	return true;
+}
+
 export function startSoftwareUpdate(
 	onCommitSucceeded?: () => void,
+	tracking?: PackageInstallTracking,
 ): UpdateStartOutcome {
 	if (isDisruptiveActionPending()) return refuseUpdateStart("already_updating");
 	if (pendingPackageSuccess.pending)
@@ -1614,10 +1645,18 @@ export function startSoftwareUpdate(
 	const hold = packageInstallHold();
 	if (hold) return refuseUpdateStart(hold);
 	if (!isStreamConfirmedIdle()) return refuseUpdateStart("streaming");
-	if (isUpdating()) return refuseUpdateStart("already_updating");
+	if (isUpdating() || delayedSoftwareUpdateStart)
+		return refuseUpdateStart("already_updating");
 	if (isSoftwareUpdateRecoveryInconclusive()) {
 		return refuseUpdateStart("check_unavailable");
 	}
+	if (
+		!tracking &&
+		aptAllMode &&
+		getUpdateState().kind === "available" &&
+		refuseUnsupportedPackagePlan(actionableAllPackages)
+	)
+		return refuseUpdateStart("check_unavailable");
 
 	currentUpdateIdentity = availableIdentity;
 	lastUpdateFailure = null;
@@ -1626,27 +1665,29 @@ export function startSoftwareUpdate(
 	lastCleanupWarning = undefined;
 
 	if (aptGetUpdating || aptDiscoveryRunning) {
-		if (!delayedSoftwareUpdateStart) {
-			delayedSoftwareUpdateStart = setTimeout(() => {
-				delayedSoftwareUpdateStart = undefined;
-				if (pendingPackageSuccess.pending) return;
-				const outcome = startSoftwareUpdate(onCommitSucceeded);
-				if (!outcome.started) {
-					lastUpdateSucceeded = false;
-					lastUpdateFailure = {
-						reason: `Software update could not start after waiting for package discovery: ${outcome.reason}`,
-						...((currentUpdateIdentity ?? availableIdentity)
-							? {
-									identity: (currentUpdateIdentity ??
-										availableIdentity) as UpdateIdentity,
-								}
-							: {}),
-					};
-					broadcastUpdateState();
-				}
-			}, 3 * 1000);
-			delayedSoftwareUpdateStart.unref?.();
-		}
+		delayedSoftwareUpdateStart = setTimeout(() => {
+			delayedSoftwareUpdateStart = undefined;
+			if (pendingPackageSuccess.pending) return;
+			// D8 may have returned the offer while discovery held this timer.
+			if (tracking && !tracking.current()) {
+				tracking.refused();
+				return;
+			}
+			const outcome = startSoftwareUpdate(onCommitSucceeded, tracking);
+			if (!outcome.started) {
+				tracking?.refused();
+				// A plan refusal already published the specific terminal frame.
+				if (lastUpdateFailure) return;
+				lastUpdateSucceeded = false;
+				const identity = currentUpdateIdentity ?? availableIdentity;
+				lastUpdateFailure = {
+					reason: `Software update could not start after waiting for package discovery: ${outcome.reason}`,
+					...(identity ? { identity } : {}),
+				};
+				broadcastUpdateState();
+			}
+		}, 3 * 1000);
+		delayedSoftwareUpdateStart.unref?.();
 		return { started: true };
 	}
 
@@ -1656,7 +1697,7 @@ export function startSoftwareUpdate(
 		return { started: true };
 	}
 
-	return softwareUpdateRunner(onCommitSucceeded);
+	return softwareUpdateRunner(onCommitSucceeded, tracking);
 }
 
 type SoftwareUpdateProcessMonitor = {
@@ -1861,9 +1902,10 @@ export function createSoftwareUpdateProcessMonitor(
 async function doSoftwareUpdate(
 	onCommitSucceeded?: () => void,
 	admission?: AptTransferAdmission,
+	tracking?: PackageInstallTracking,
 ): Promise<void> {
 	return runLegacyPackageEffects(
-		() => prepareSoftwareUpdate(onCommitSucceeded, admission),
+		() => prepareSoftwareUpdate(onCommitSucceeded, admission, tracking),
 		clearUnlaunchedUpdate,
 	);
 }
@@ -1877,6 +1919,7 @@ function clearUnlaunchedUpdate(): void {
 async function prepareSoftwareUpdate(
 	onCommitSucceeded?: () => void,
 	admission?: AptTransferAdmission,
+	tracking?: PackageInstallTracking,
 ): Promise<void> {
 	pendingPackageSuccess.assertEffectsAllowed();
 	if (!aptUpdatesEnabled() || !isStreamConfirmedIdle())
@@ -1922,6 +1965,8 @@ async function prepareSoftwareUpdate(
 	}
 	// The one vector this run simulates, sizes, launches and publishes.
 	const admitted = capable ? actionableAllPackages : undefined;
+	if (admitted && refuseUnsupportedPackagePlan(admitted, tracking?.refused))
+		return;
 	lastAptReachability = aptReachabilityWire(reachability);
 	if (
 		reachability.verdict === "unreachable" ||
@@ -2038,8 +2083,33 @@ async function prepareSoftwareUpdate(
 		logger.warn("Software update preflight refused", {
 			preflight_reason: error.reason,
 		});
+		// Retry can clear this wire result before the next orchestrator tick.
+		tracking?.refused();
 		broadcastMsg("status", { updating: null, update_state: getUpdateState() });
 		return;
+	}
+	// Discovery inside this install may have replaced the offer. Bind the
+	// pending record to the same pins as the checked argv, even without Check.
+	if (tracking && admitted) {
+		const current = () =>
+			tracking.current() &&
+			!network.aborted() &&
+			isStreamConfirmedIdle() &&
+			!packageInstallHold();
+		try {
+			await tracking.savePending(admitted, current);
+		} catch (error) {
+			if (current()) {
+				logger.warn("Software update plan could not be saved", { error });
+				lastUpdateFailure = { reason: "package_plan_save_failed" };
+			}
+			tracking.refused();
+			return clearUnlaunchedUpdate();
+		}
+		if (!current()) {
+			tracking.refused();
+			return clearUnlaunchedUpdate();
+		}
 	}
 	// Fetch under the pin so the unit's own download stage is a cache hit.
 	let prefetched = "";
@@ -2078,6 +2148,11 @@ async function prepareSoftwareUpdate(
 	assertDisruptiveActionFree();
 	if (network.aborted() || !isStreamConfirmedIdle()) {
 		refuseUpdateStart("streaming");
+		tracking?.refused();
+		return clearUnlaunchedUpdate();
+	}
+	if (tracking && !tracking.current()) {
+		tracking.refused();
 		return clearUnlaunchedUpdate();
 	}
 	// A mirror can start, or be found lost, while this install was preparing.

@@ -1,4 +1,7 @@
 {
+	"settings.updates.unsupportedPackageArchitecture": "Le nom d’un paquet précise une architecture de processeur que l’outil de mise à jour ne peut pas enregistrer pour la récupération. Aucun paquet n’a été installé.",
+	"settings.updates.unsupportedPackagePlan": "Le nom ou la version d’un paquet n’est pas pris en charge. Aucun paquet n’a été installé.",
+	"settings.updates.packagePlanSaveFailed": "L’outil de mise à jour n’a pas pu enregistrer la liste des paquets. L’installation n’a pas démarré.",
 	"settings.updates.packageHeld": "Un paquet CeraLive est verrouillé à sa version actuelle. Les mises à jour des paquets sont suspendues.",
 	"settings.updates.removalRequired": "Cette mise à jour supprimerait des paquets installés. CeraLive l’a bloquée.",
 	"settings.updates.signatureInvalid": "L’appareil n’a pas pu vérifier la signature des informations de mise à jour du système et a refusé la mise à jour.",

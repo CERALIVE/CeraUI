@@ -246,9 +246,12 @@ Known gaps, recorded rather than smoothed over:
   `isUpdating()` cannot see that timer. The orchestrator can already dispatch
   `INSTALL_UNIT_STARTED`; D8 can request a stop for an absent unit and move
   the phase to `available` without cancelling the timer. On expiry, pending
-  package success prevents the retry. Otherwise the callback re-enters
-  `startSoftwareUpdate()` and checks confirmed idle again. A later install can
-  escape tracking unless adopted as in (d). These checks are not a lease.
+  package success prevents the retry. A tracked timer also checks that its
+  attempt still owns `downloading` and has permission to proceed before
+  re-entering `startSoftwareUpdate()`. A revoked attempt starts no refresh.
+  Only the current owner can return its phase to `available` on refusal.
+  Legacy timers have no tracked owner. Both paths check confirmed idle again.
+  These checks are not a lease over work already started.
 
   (c) If idle is unconfirmed or updates are disabled on entry to
   `prepareSoftwareUpdate()`, `clearUnlaunchedUpdate()` clears `softUpdateStatus`

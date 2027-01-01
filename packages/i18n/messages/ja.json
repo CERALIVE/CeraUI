@@ -1,4 +1,7 @@
 {
+	"settings.updates.unsupportedPackageArchitecture": "パッケージ名に含まれる CPU アーキテクチャを更新ツールが復旧用に保存できません。パッケージはインストールされていません。",
+	"settings.updates.unsupportedPackagePlan": "対応していないパッケージ名またはバージョンがあります。パッケージはインストールされていません。",
+	"settings.updates.packagePlanSaveFailed": "更新ツールがパッケージ一覧を保存できませんでした。インストールは開始されませんでした。",
 	"settings.updates.packageHeld": "CeraLive のパッケージが現在のバージョンに固定されているため、パッケージの更新を一時停止しています。",
 	"settings.updates.removalRequired": "インストール済みのパッケージが削除されるため、CeraLive はこの更新をブロックしました。",
 	"settings.updates.signatureInvalid": "システム更新情報の署名を検証できなかったため、デバイスは更新を拒否しました。",

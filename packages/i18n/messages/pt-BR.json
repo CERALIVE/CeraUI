@@ -1,4 +1,7 @@
 {
+	"settings.updates.unsupportedPackageArchitecture": "O nome de um pacote inclui uma arquitetura de CPU que o atualizador não consegue salvar para recuperação. Nenhum pacote foi instalado.",
+	"settings.updates.unsupportedPackagePlan": "O nome ou a versão de um pacote não é compatível. Nenhum pacote foi instalado.",
+	"settings.updates.packagePlanSaveFailed": "O atualizador não conseguiu salvar a lista de pacotes. A instalação não começou.",
 	"settings.updates.packageHeld": "Um pacote do CeraLive está fixado na versão atual. As atualizações de pacotes estão pausadas.",
 	"settings.updates.removalRequired": "Esta atualização removeria pacotes instalados. O CeraLive a bloqueou.",
 	"settings.updates.signatureInvalid": "O dispositivo não conseguiu verificar a assinatura das informações de atualização do sistema e recusou a atualização.",

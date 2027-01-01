@@ -138,6 +138,7 @@ export type OrchestratorEvent =
 			readonly reason: string;
 			readonly failureId?: string;
 	  }
+	| { readonly type: "PACKAGE_PREFLIGHT_REFUSED"; readonly now: number }
 	// Records a stop request, not cancellation (root AGENTS.md D8 Known gaps (b), (g)).
 	| { readonly type: "DOWNLOAD_ABORTED_FOR_STREAM"; readonly now: number }
 	// Resume-only: a persisted `downloading` whose unit a probe PROVED gone.

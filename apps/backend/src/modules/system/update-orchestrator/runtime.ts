@@ -51,7 +51,9 @@ import {
 	getUpdateState,
 	type InstallUnitVerdict,
 	isAptAllDiscovery,
+	type PackageInstallTracking,
 	recoverSoftwareUpdateIfRunning,
+	refuseUnsupportedPackagePlan,
 	runSoftwareUpdateCheck,
 	type SoftwareUpdateError,
 	setOrchestratorScheduleOwner,
@@ -308,7 +310,9 @@ export interface OrchestratorRuntimeDeps {
 	readonly isStreamLive: () => boolean;
 	readonly onlyMeteredCandidateExists: () => Promise<boolean>;
 	readonly runPackageCheck: () => Promise<SoftwareUpdateError>;
-	readonly startPackageInstall: () => UpdateStartOutcome;
+	readonly startPackageInstall: (
+		tracking?: PackageInstallTracking,
+	) => UpdateStartOutcome;
 	readonly getPackageInstallWireState: () => UpdateState;
 	readonly stopPackageInstallUnit: () => Promise<void>;
 	readonly killAndRestartRaucForStream: () => Promise<void>;
@@ -470,7 +474,8 @@ export const defaultOrchestratorRuntimeDeps: OrchestratorRuntimeDeps = {
 	isStreamLive: () => !isStreamConfirmedIdle(),
 	onlyMeteredCandidateExists: defaultOnlyMeteredCandidateExists,
 	runPackageCheck: runSoftwareUpdateCheck,
-	startPackageInstall: () => startSoftwareUpdate(notePackageCommitSucceeded),
+	startPackageInstall: (tracking) =>
+		startSoftwareUpdate(notePackageCommitSucceeded, tracking),
 	getPackageInstallWireState: getUpdateState,
 	stopPackageInstallUnit: stopPackageInstallUnitForStream,
 	killAndRestartRaucForStream,
@@ -1479,6 +1484,26 @@ async function readCapabilityRegime(): Promise<UpdateCapabilities | null> {
 	}
 }
 
+function releasePackageOffer(): void {
+	const attempt = packageHoldAttempt;
+	try {
+		dispatch({ type: "PACKAGE_PREFLIGHT_REFUSED", now: deps.now() });
+	} catch (error) {
+		// Dispatch adopted the offer before the write. Connected clients
+		// need the same phase as a reconnect to keep Retry tracked.
+		if (
+			packageHoldAttempt === attempt &&
+			state.phase === "available" &&
+			!osSettlementPersistence.pending &&
+			!pendingPackageSuccess.pending
+		)
+			publishWireState();
+		logger.warn("update-orchestrator: preflight refusal persistence failed", {
+			error,
+		});
+	}
+}
+
 async function maybeStartPackageInstall(opts: {
 	readonly bypassIdle: boolean;
 	readonly isCurrent?: () => boolean;
@@ -1501,14 +1526,16 @@ async function maybeStartPackageInstall(opts: {
 	try {
 		const available = deps.getPackageInstallWireState();
 		if (available.kind === "available") {
-			await deps.quarantine.savePending(
+			const plan =
 				available.packages
 					?.filter((item) => item.actionable)
 					.map((item) => ({
 						name: item.name,
 						...(item.version ? { version: item.version } : {}),
-					})) ?? available.identity.packages.map((name) => ({ name })),
-			);
+					})) ?? available.identity.packages.map((name) => ({ name }));
+			if (refuseUnsupportedPackagePlan(plan, releasePackageOffer))
+				return { started: false, reason: "check_unavailable" };
+			await deps.quarantine.savePending(plan);
 		}
 		if (opts.isCurrent && !opts.isCurrent()) {
 			await deps.quarantine.clearPending();
@@ -1538,13 +1565,27 @@ async function maybeStartPackageInstall(opts: {
 		}
 		if (isDisruptiveActionPending())
 			return { started: false, reason: "already_updating" };
-		const result = deps.startPackageInstall();
+		const attempt = packageDownloadAttempt(available);
+		const ownsDownload = () =>
+			packageHoldAttempt === attempt &&
+			state.phase === "downloading" &&
+			!pendingPackageSuccess.pending &&
+			!osSettlementPersistence.pending;
+		const result = deps.startPackageInstall({
+			current: () =>
+				ownsDownload() && !isDisruptiveActionPending() && !deps.isStreamLive(),
+			savePending: (plan, current) =>
+				deps.quarantine.savePending(plan, current),
+			refused: () => {
+				if (ownsDownload()) releasePackageOffer();
+			},
+		});
 		if (!result.started) {
 			await deps.quarantine.clearPending();
 			return result; // stays awaiting-idle; retried next tick
 		}
 		const previousHold = packageHoldAttempt;
-		packageHoldAttempt = packageDownloadAttempt(available);
+		packageHoldAttempt = attempt;
 		dispatch({
 			type: "INSTALL_UNIT_STARTED",
 			now: deps.now(),
@@ -2934,10 +2975,9 @@ function resumeDeps(): OrchestratorResumeDeps {
 // plan cleanup here. A dropped download goes idle with the package check due
 // now; the stale record has no reader before the next install start, which
 // normally comes through discovery, and a start from an `available` wire
-// rewrites `pending-packages.json` before its unit exists. Discovery does not
-// keep the wire `available` until launch (a reset, or a restart while
-// `awaiting-idle`): an accepted start from a non-`available` wire keeps the
-// record on disk, as at a6b8210c, and its readers then see the earlier plan.
+// rewrites `pending-packages.json` before its unit exists. A tracked capable
+// launch also saves the admitted pins after preflight. On a legacy image a
+// start without an `available` wire can still leave the earlier plan on disk.
 function applyDownloadDecision(
 	decision: DownloadResumeDecision,
 	generation: number,

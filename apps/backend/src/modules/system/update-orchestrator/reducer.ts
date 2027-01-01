@@ -305,6 +305,8 @@ function reduceAwaitingIdle(
 	event: OrchestratorEvent,
 ): OrchestratorState {
 	switch (event.type) {
+		case "PACKAGE_PREFLIGHT_REFUSED":
+			return enter(state, event.now, { phase: "available", progress: null });
 		case "INSTALL_UNIT_STARTED":
 			return enter(state, event.now, {
 				phase: "downloading",
@@ -336,6 +338,7 @@ function reduceDownloading(
 				progress: null,
 				failureReason: event.reason,
 			});
+		case "PACKAGE_PREFLIGHT_REFUSED":
 		case "DOWNLOAD_ABORTED_FOR_STREAM":
 			return enter(state, event.now, { phase: "available", progress: null });
 		// To `idle` with the package check due now, not to `awaiting-idle`: the

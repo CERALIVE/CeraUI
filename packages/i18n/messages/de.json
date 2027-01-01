@@ -1,4 +1,7 @@
 {
+	"settings.updates.unsupportedPackageArchitecture": "Ein Paketname enthält eine CPU-Architektur, die das Updateprogramm nicht zur Wiederherstellung speichern kann. Es wurden keine Pakete installiert.",
+	"settings.updates.unsupportedPackagePlan": "Ein Paketname oder eine Paketversion wird nicht unterstützt. Es wurden keine Pakete installiert.",
+	"settings.updates.packagePlanSaveFailed": "Das Updateprogramm konnte die Paketliste nicht speichern. Die Installation hat nicht begonnen.",
 	"settings.updates.packageHeld": "Ein CeraLive-Paket ist auf die aktuelle Version festgelegt. Paketupdates sind pausiert.",
 	"settings.updates.removalRequired": "Dieses Update würde installierte Pakete entfernen. CeraLive hat es blockiert.",
 	"settings.updates.signatureInvalid": "Das Gerät konnte die Signatur der Informationen zum Systemupdate nicht prüfen und hat das Update abgelehnt.",

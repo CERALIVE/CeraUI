@@ -70,6 +70,7 @@ describe("update-orchestrator reducer — pure state machine", () => {
 				progress: { percent: 1, etaSeconds: 1 },
 			},
 			{ type: "DOWNLOAD_FAILED", now, reason: "x" },
+			{ type: "PACKAGE_PREFLIGHT_REFUSED", now },
 			{ type: "DOWNLOAD_ABORTED_FOR_STREAM", now },
 			{ type: "COMMIT_PHASE_ENTERED", now },
 			{ type: "COMMIT_PROGRESS", now, progress: { percent: 1, etaSeconds: 1 } },

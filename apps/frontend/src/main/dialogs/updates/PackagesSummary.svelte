@@ -21,6 +21,7 @@ import type { LogMoment } from '$lib/device-logs/view-logs';
 import { wifiObservationLabel } from '$lib/helpers/link-names';
 import { createDeadlineClock } from '$lib/updates/deadline-clock.svelte';
 import { checkedAtOf, isWithheld } from '$lib/updates/legacy-packages';
+import { packageFailureMessage } from '$lib/updates/package-failure';
 import { actionablePackageOrigins } from '$lib/updates/update-dialog-view';
 import { checkScheduleLines, familyLabel, formatUpdateTime, probeStateKey } from '$lib/updates/update-view';
 
@@ -105,36 +106,13 @@ const reachabilityMessage = $derived.by(() => {
 	return used === 'ipv4' ? m['settings.updates.reachability.ipv4Only']() : m['settings.updates.reachability.ipv6Only']();
 });
 
-// `failed.reason` is free-form (often an apt stderr line): a known token
-// resolves to keyed copy, anything else to ONE honest sentence pointing at the
-// in-app log viewer; the raw value goes to the console and nowhere else.
-const FAILED_REASON_COPY: Record<string, () => string> = {
-	first_party_held_back: () => m['settings.updates.packageHeld'](),
-	removals_required: () => m['settings.updates.removalRequired'](),
-	updates_disabled: () => m["general.updateReasonDisabled"](),
-	streaming: () => m["general.updateReasonStreamingUnconfirmed"](),
-	already_updating: () => m["general.updateReasonAlreadyUpdating"](),
-	check_unavailable: () => m["general.updateReasonCheckUnavailable"](),
-	refresh_failed: () => m["general.updateCheckReasonRefreshFailed"](),
-	discovery_failed: () => m["general.updateCheckReasonDiscoveryFailed"](),
-	repos_unreachable: () => m["settings.updates.checkFailed.repos_unreachable"](),
-	captive_portal: () => m["settings.updates.checkFailed.captive_portal"](),
-};
-
 const failureId = $derived(failed?.failure_id);
 const failureMoment = $derived<LogMoment>(failureId === undefined
 	? 'unknown'
 	: { event: { family: 'update', code: 'update_failed', id: failureId } });
 
-const knownFailure = $derived(failed && Object.hasOwn(FAILED_REASON_COPY, failed.reason) ? FAILED_REASON_COPY[failed.reason] : undefined);
+const knownFailure = $derived(failed && packageFailureMessage(failed.reason));
 const policyReason = $derived(failed?.reason === 'first_party_held_back' || failed?.reason === 'removals_required');
-
-$effect(() => {
-	const reason = failed?.reason;
-	if (reason !== undefined && !knownFailure) {
-		console.warn('Unmapped software-update failure reason:', reason);
-	}
-});
 
 const checkFailureMessage = $derived.by(() => {
 	switch (checkFailed?.reason) {
@@ -176,7 +154,7 @@ const checkFailureMessage = $derived.by(() => {
 					<p class="text-destructive text-lg font-semibold">{m["general.updateFailed"]()}</p>
 				{/if}
 				<p class="text-muted-foreground mt-1 text-sm break-words" data-testid="update-failed-reason">
-					{knownFailure?.() ?? m["settings.updates.failedReasonGeneric"]()}
+					{knownFailure ?? m["settings.updates.failedReasonGeneric"]()}
 				</p>
 				<ViewLogsAction
 					class="mt-2"
