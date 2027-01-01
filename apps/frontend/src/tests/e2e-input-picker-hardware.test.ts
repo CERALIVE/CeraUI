@@ -539,7 +539,7 @@ function receiptTrial(lost = false) {
 		get status(): "interrupted" | "passed" {
 			return cancelled ? "interrupted" : "passed";
 		},
-		async attach(name, options) {
+		attach(name, options) {
 			expect(name).toBe("input-picker-hardware");
 			expect(options?.contentType).toBe("application/json");
 			const bytes = options?.path
@@ -548,6 +548,7 @@ function receiptTrial(lost = false) {
 			if (!bytes) throw new Error("No attachment bytes");
 			copies.push(bytes.toString());
 			published.push(fs.existsSync(artifactPath));
+			return Promise.resolve();
 		},
 	};
 	const save = reporter.attach;
