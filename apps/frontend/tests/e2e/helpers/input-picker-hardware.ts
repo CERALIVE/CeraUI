@@ -383,14 +383,14 @@ export class InputSwitchProof {
 	}
 
 	beginAttach() {
+		const target = nodeKey(this.inputs.targetInputId);
 		if (
 			this.phase !== 'initial' ||
 			!this.ready() ||
 			this.target ||
 			this.videoPath !== undefined ||
-			this.encode?.switch_targets?.some(
-				(r) => nodeKey(r.input_id) === nodeKey(this.inputs.targetInputId),
-			)
+			this.encode?.switch_targets?.some((r) => nodeKey(r.input_id) === target) ||
+			this.encode?.capture?.live_inputs.some((id) => nodeKey(id) === target)
 		)
 			throw new Error('Missing primary-only baseline');
 		this.phase = 'attach';
@@ -663,7 +663,13 @@ export async function runHardwareInputPickerGate(
 
 export async function finalizeHardwareReceipt(
 	testInfo: Pick<TestInfo, 'attach' | 'status'>,
-	{ artifactPath, config, proof, switchGapMs, ui }: {
+	{
+		artifactPath,
+		config,
+		proof,
+		switchGapMs,
+		ui,
+	}: {
 		readonly artifactPath: string;
 		readonly config: Inputs;
 		readonly proof: InputSwitchProof;
@@ -671,20 +677,28 @@ export async function finalizeHardwareReceipt(
 		readonly ui: 'lost-disabled' | 'removed';
 	},
 ) {
-	const detached = proof.detach();
-	if (!detached) throw new Error('Lost stream continuity before evidence write');
-	writePassArtifact(artifactPath, config, {
-		deviceClass: proof.deviceClass,
-		switchGapMs,
-		detachUi: ui,
-		detached,
-	});
 	try {
+		const detached = proof.detach();
+		if (!detached) throw new Error('Lost stream continuity before evidence write');
+		// Reporters can retain a copy even when the enclosing test fails.
 		await testInfo.attach('input-picker-hardware', {
-			path: artifactPath,
+			body: JSON.stringify({
+				status: 'provisional',
+				scope: 'device-status-only',
+				primaryInputId: config.primaryInputId,
+				targetInputId: config.targetInputId,
+			}),
 			contentType: 'application/json',
 		});
 		expect(proof.detach()).toEqual(detached);
+		if (testInfo.status && testInfo.status !== 'passed')
+			throw new Error('Hardware test interrupted before evidence write');
+		writePassArtifact(artifactPath, config, {
+			deviceClass: proof.deviceClass,
+			switchGapMs,
+			detachUi: ui,
+			detached,
+		});
 	} catch (error) {
 		fs.rmSync(artifactPath, { force: true });
 		throw error;

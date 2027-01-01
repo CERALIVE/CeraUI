@@ -648,10 +648,7 @@ it.each([
 	{ lost: false, ui: "removed" },
 	{ lost: true, ui: "removed" },
 	{ lost: true, ui: "lost-disabled" },
-] as const)("publishes only after rechecking $ui (lost: $lost)", async ({
-	lost,
-	ui,
-}) => {
+] as const)("publishes $ui (lost: $lost)", async ({ lost, ui }) => {
 	const trial = receiptTrial(lost);
 	const start = new Date().toISOString();
 	await trial.finish(() => {
@@ -838,7 +835,9 @@ for (const partial of [false, true]) {
 			const proof = initialCapture([primary, id]);
 			if (partial) proof.receive({ seq: 2, status: { is_streaming: true } });
 			expect(proof.ready()).toBe(true);
-			expect(() => proof.beginAttach()).toThrow("Missing primary-only baseline");
+			expect(() => proof.beginAttach()).toThrow(
+				"Missing primary-only baseline",
+			);
 		},
 	);
 }

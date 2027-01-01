@@ -250,7 +250,12 @@ use mock, test, network or synthetic inputs as the two physical cameras.
 1. **Attach.** Wait for the live cockpit on the device origin. Confirm the
    primary picture is on air. Both `devices` and `sources` must show the
    primary and not the unplugged target. Check the live switch roster also
-   excludes the target and there is no target row or Switch button. Plug in
+   excludes the target and there is no target row or Switch button. If
+   capture details are present, `live_inputs` must also exclude the target
+   before attach, including its alternate `videoN` or `/dev/videoN` spelling.
+   Unrelated live backups are allowed. A degraded state does not by itself
+   mean the primary is lost. A partial status without an encode update
+   does not replace the last encode evidence. Plug in
    the target capture device, not just its video signal. Leave the primary
    attached. Keep both sources running. Capture
    the attached state in the second shell before unplugging:
@@ -365,6 +370,9 @@ secrets. Keep any physical setup photos free of screens and credentials.
 5. `input-picker-hardware-report.json`, the Playwright JSON reporter output.
    Verify one successful desktop execution in `input-picker.spec.ts` under
    `Input picker live-switch gate @hardware`, not just the summary counts.
+   The `input-picker-hardware` JSON attachment is a provisional diagnostic
+   body, not a path to the receipt. It can survive a failed run. Never use
+   it as a pass or substitute it for either required JSON file.
 6. `input-picker-hardware.json`, the automated receipt. A `passed` result
    has scope `device-status-only`, not independent video proof. It records both
    origins, the stable source hardware family (`deviceClass`, not a model),
@@ -377,7 +385,9 @@ secrets. Keep any physical setup photos free of screens and credentials.
    `detachUi: "removed"` means no row and no button, even if the source was
    retained as lost. Only a retained lost source can yield `"lost-disabled"`:
    one visible inactive row with one disabled Switch button. Check recovery
-   at the receiver even if `continuedStreaming` is true.
+   at the receiver even if `continuedStreaming` is true. The runner writes
+   this file only after attaching the diagnostic and rechecking recovery.
+   A later failure or interruption still invalidates the run.
 7. `journals.txt`: after restoration, including on failed runs, review
    both service journals from the first shell. Save the run interval with
    UTC times and relevant events, removing credentials before writing it:
