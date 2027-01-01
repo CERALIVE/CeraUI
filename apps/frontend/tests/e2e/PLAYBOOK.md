@@ -151,7 +151,11 @@ fixtures in this playbook do not apply. Use the device's existing credentials.
 The renamed `@hardware` case needs a fresh [CI census and lane receipts](../../../../docs/E2E-CI.md)
 for the reviewed revision. Do not reuse previous test IDs, reports or skips.
 For physical signoff collect `input-picker-hardware.json` and
-`input-picker-hardware-report.json` plus the operator bundle. `deviceClass`
+`input-picker-hardware-report.json` plus the operator bundle. Keep the deployed
+product revision separate from the workstation runner revision. The automated
+receipt requires the original primary active again, not just standby. Require
+independent receiver records of uninterrupted output and moving A, B, then A
+before signing off. Device status alone cannot establish this. `deviceClass`
 is the reported source family, not a model. Verify the actual device, boot,
 build and capture implementation separately. Repeat the complete physical
 run for each distinct capture path. No result qualifies an untested device.

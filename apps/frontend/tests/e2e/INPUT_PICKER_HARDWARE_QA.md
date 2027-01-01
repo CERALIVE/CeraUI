@@ -37,7 +37,11 @@ revision. Neither a previous test ID nor discovery with `--list` is proof.
 
 ## Preflight and original settings
 
-From the CeraUI checkout root, use a private Bash session. Replace the example
+From the clean workstation runner checkout root, use a private Bash session.
+Enter both full commit IDs from the independently approved pairing, not from
+the checkout or the device. The product is the build deployed on the device.
+The runner supplies the test only. Their commits can differ. Never deploy
+the runner's web files in place of the product's. Replace the example
 host with the authorized device. Keep the bundle in the ignored `f3-qa/`
 directory, **outside `apps/frontend/test-results/`**. Playwright cleans that
 output directory at startup. Do not use a symlink into it or run another
@@ -56,7 +60,21 @@ mkdir -p f3-qa
 test ! -L f3-qa
 RUN_DIR="$(mktemp -d "f3-qa/input-picker-hardware-$RUN_STARTED_UTC.XXXXXXXX")"
 printf '%s\n' "$RUN_DIR"
-GIT_MASTER=1 git rev-parse HEAD >"$RUN_DIR/ceraui-commit.txt"
+IFS= read -r -p 'Approved product SHA: ' PRODUCT_SHA
+IFS= read -r -p 'Approved runner SHA: ' RUNNER_SHA
+[[ "$PRODUCT_SHA" =~ ^[0-9a-f]{40}$ && "$RUNNER_SHA" =~ ^[0-9a-f]{40}$ ]]
+verify_runner() {
+  local head changes
+  head="$(GIT_MASTER=1 git rev-parse --verify HEAD)" || return 1
+  changes="$(GIT_MASTER=1 git status --porcelain -- . \
+    ':(exclude)apps/frontend/input-picker-hardware-report.json')" || return 1
+  [[ "$head" == "$RUNNER_SHA" && -z "$changes" ]]
+}
+verify_runner
+printf '%s\n' "$RUNNER_SHA" >"$RUN_DIR/runner-commit.txt"
+deployed="$(ssh "root@$DEVICE_HOST" 'cat /opt/ceralive/revision')"
+test "$deployed" = "$PRODUCT_SHA"
+printf '%s\n' "$deployed" >"$RUN_DIR/ceraui-commit.txt"
 ssh "root@$DEVICE_HOST" '
   set -eu
   date -u
@@ -90,7 +108,12 @@ does not identify the board. Unknown stays unknown and blocks signoff.
 `preflight.txt` must show both services active, `NODE_ENV=production`, and
 no `MOCK_MODE` or `MOCK_SCENARIO` line. Reject emulation and dev overrides.
 Match the installed revision and build ID to the reviewed full commit using
-the package build record. A short revision, version or local HEAD alone is
+the product build record. Verify the running executable and served frontend
+hashes against that record on this boot. Verify the test files, dependency
+lock and browser against the runner record. Record both sets of hashes,
+the authorized pairing and the product build ID in `signoff.md`. Recheck
+on the same boot after the case, before restoring any software. A short
+revision, version or local HEAD alone is
 not proof. Stop on any mismatch, unknown build, emulation or missing evidence.
 
 **Before changing a cable, selecting a camera or pressing Start**, record in
@@ -191,6 +214,7 @@ esac
 export CERAUI_INPUT_HARDWARE_URL="$UI_ORIGIN/"
 export CERAUI_INPUT_PRIMARY_ID='<running input_id>'
 export CERAUI_INPUT_TARGET_ID='<unplugged target input_id>'
+verify_runner
 IFS= read -rs -p 'Device password: ' CERAUI_INPUT_HARDWARE_PASSWORD
 printf '\n'
 export CERAUI_INPUT_HARDWARE_PASSWORD
@@ -275,13 +299,23 @@ use mock, test, network or synthetic inputs as the two physical cameras.
 5. **Verify continuity and recovery.** Follow the same live session through
    unplug. Require fresh `is_streaming:true` status and receiver evidence of
    continuing output, with no Stop/Start, disconnect or service restart.
-   The cockpit must stay visible. `continuedInput` must be the primary ID
-   or `standby`, consistent with any capture state. The automated check can
-   finish on standby. Keep the target unplugged through the detached checks.
-   Separately record any standby interval and verify recovery: the primary
-   becomes active and its moving picture returns at the receiver without
-   restarting the stream. A frozen frame, black standby alone or the Live
-   label alone is not recovered video.
+   The cockpit must stay visible. Keep the target unplugged. Within the same
+   120-second detach window, require the original primary active again with
+   its capture entry in the fresh roster. If capture details are present,
+   require that primary in `live_inputs` with consistent state and source.
+   `continuedInput` must be the exact primary ID. Standby can show removal,
+   but cannot finish the test. The seven-minute overall limit still applies.
+
+   **Separately verify the outgoing video.** In `receiver-evidence.md`, link
+   the independent receiver's timestamped decoder and connection records for
+   this case. Record the route, both commits, case window and UTC observations
+   of distinguishable moving A before attach, moving B before unplug and
+   moving A again after unplug. Show one uninterrupted receiver session and
+   advancing decoded frames throughout. Record every black, standby or frozen
+   interval and its duration. A frame counter alone does not prove movement.
+   Neither the UI, preview, device status nor the command duration proves
+   what viewers saw. Missing, inconsistent or standby-only evidence blocks
+   signoff even if the browser passed.
 
 If the automated gate cannot verify the sequence, retain the evidence and
 report the gate as incomplete. Never substitute a manual pass, inject a frame,
@@ -320,7 +354,8 @@ below. Do not record passwords, tokens, stream keys, raw WebSocket payloads
 or unrelated environment variables. Review logs before retention and redact
 secrets. Keep any physical setup photos free of screens and credentials.
 
-1. `ceraui-commit.txt`, containing the exact CeraUI commit deployed for the run.
+1. `ceraui-commit.txt`, containing the verified deployed product commit, and
+   `runner-commit.txt`, containing the separate workstation test commit.
 2. `preflight.txt`, satisfying the exact model, service, production-mode, and
    no-mock checks above.
 3. `v4l2-before.txt`, `v4l2-attached.txt`, `v4l2-detached.txt` and the
@@ -330,7 +365,8 @@ secrets. Keep any physical setup photos free of screens and credentials.
 5. `input-picker-hardware-report.json`, the Playwright JSON reporter output.
    Verify one successful desktop execution in `input-picker.spec.ts` under
    `Input picker live-switch gate @hardware`, not just the summary counts.
-6. `input-picker-hardware.json`, the automated receipt. It records both
+6. `input-picker-hardware.json`, the automated receipt. A `passed` result
+   has scope `device-status-only`, not independent video proof. It records both
    origins, the stable source hardware family (`deviceClass`, not a model),
    input IDs, switch command duration, active state and attach/detach evidence.
    Match both origins and IDs exactly. `generatedAt` must be a valid UTC
@@ -353,7 +389,7 @@ secrets. Keep any physical setup photos free of screens and credentials.
      "journalctl -u ceralive.service -u cerastream.service --since '$RUN_STARTED_JOURNAL' --until '$RUN_ENDED_JOURNAL' --utc --no-pager"
    ```
 
-8. `signoff.md`: full CeraUI commit and build match, deployed package versions,
+8. `signoff.md`: both full commits and build checks above, deployed package versions,
    actual model, lab asset ID, booted image, kernel and matching boot IDs
    before and after, observed source family and evidence for both capture paths,
    expected UI and RPC origins, operator
@@ -361,9 +397,10 @@ secrets. Keep any physical setup photos free of screens and credentials.
    action times, exact primary/target devices, ports and IDs, command exit
    code and explicit backend duration in ms. Give a pass/fail line for
    attach, switch, target activation, physical detach (unavailable or removed),
-   no selectable target, stream continuity and recovery. Include the receiver
-   observations, original settings and verified restoration result. Reference
-   the supporting logs and photos where applicable.
+   no selectable target, stream continuity and recovery. Include the original
+   settings and verified restoration result. Review `receiver-evidence.md`
+   and its supporting records against this case. Reference the receiver
+   observations, logs and photos where applicable.
 
 Copy the generated JSON files into `RUN_DIR`, then verify the bundle before
 claiming a pass. Enter the source family from your independent notes, not
@@ -373,6 +410,10 @@ the receipt. This local comparison does not configure the hardware test.
 cp apps/frontend/input-picker-hardware-report.json "$RUN_DIR/"
 cp apps/frontend/test-results/input-picker-hardware.json "$RUN_DIR/"
 test -s "$RUN_DIR/ceraui-commit.txt"
+test -s "$RUN_DIR/runner-commit.txt"
+verify_runner
+cmp "$RUN_DIR/ceraui-commit.txt" <(printf '%s\n' "$PRODUCT_SHA")
+cmp "$RUN_DIR/runner-commit.txt" <(printf '%s\n' "$RUNNER_SHA")
 test -s "$RUN_DIR/preflight.txt"
 test -s "$RUN_DIR/v4l2-before.txt"
 test -s "$RUN_DIR/v4l2-attached.txt"
@@ -384,6 +425,7 @@ test "$(cat "$RUN_DIR/case-window.txt")" = "$(printf '%s\n' "$CASE_START" "$CASE
 test -s "$RUN_DIR/input-picker-hardware-report.json"
 test -s "$RUN_DIR/input-picker-hardware.json"
 test -s "$RUN_DIR/journals.txt"
+test -s "$RUN_DIR/receiver-evidence.md"
 test -s "$RUN_DIR/signoff.md"
 jq -e '.stats.expected == 1 and .stats.skipped == 0 and .stats.unexpected == 0 and .stats.flaky == 0' \
   "$RUN_DIR/input-picker-hardware-report.json" >/dev/null
@@ -399,6 +441,7 @@ jq -e --arg primary "$CERAUI_INPUT_PRIMARY_ID" --arg target "$CERAUI_INPUT_TARGE
     (.[0:19] + "Z" | . == (fromdateiso8601 | todateiso8601));
   .schemaVersion == 1 and
   .status == "passed" and
+  .scope == "device-status-only" and
   ($family | length > 0 and (test("\\s") | not) and
     . != "unknown" and . != "mock") and .deviceClass == $family and
   .uiOrigin == $ui and .rpcWebSocketOrigin == $rpc and
@@ -416,7 +459,7 @@ jq -e --arg primary "$CERAUI_INPUT_PRIMARY_ID" --arg target "$CERAUI_INPUT_TARGE
   (.observed.detachUi == "removed" or
    (.observed.realDetachLostBroadcast == true and .observed.detachUi == "lost-disabled")) and
   .observed.continuedStreaming == true and
-  (.observed.continuedInput == $primary or .observed.continuedInput == "standby")
+  .observed.continuedInput == $primary and $primary != "standby"
 ' "$RUN_DIR/input-picker-hardware.json" >/dev/null
 ```
 

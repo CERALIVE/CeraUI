@@ -536,6 +536,7 @@ it("does not accept a standby status that still carries live target frames", () 
 		},
 	});
 	proof.receive(next);
+	expect(proof.detachObservation()).toBeUndefined();
 	expect(proof.detach()).toBeUndefined();
 });
 
@@ -569,11 +570,12 @@ it("requires post-unplug live evidence even when both inventories drop the targe
 	proof.receive(status(5, primary, primary, target));
 	expect(proof.detach()).toBeUndefined();
 	proof.receive(status(6, "standby"));
-	expect(proof.detach()).toEqual({
+	expect(proof.detachObservation()).toEqual({
 		realDetachLostBroadcast: false,
 		realDetachRemoved: true,
 		continuedInput: "standby",
 	});
+	expect(proof.detach()).toBeUndefined();
 	expect(
 		detachUi(false, { rows: 0, buttons: 0, disabled: false, active: false }),
 	).toBe("removed");
@@ -725,6 +727,7 @@ it.each(["standby", primary])(
 			},
 		});
 		proof.receive(next);
+		expect(proof.detachObservation()).toBeUndefined();
 		expect(proof.detach()).toBeUndefined();
 	},
 );

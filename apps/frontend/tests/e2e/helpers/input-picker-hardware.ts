@@ -439,6 +439,13 @@ export class InputSwitchProof {
 	}
 
 	detach() {
+		const observation = this.detachObservation();
+		if (observation?.continuedInput === 'standby') return;
+		return observation;
+	}
+
+	// Standby can confirm removal, never recovery of the primary camera.
+	detachObservation() {
 		this.reconcileInventories();
 		this.check();
 		if (!this.deviceGone || !this.sourceGone || !this.encode) return;
@@ -540,6 +547,7 @@ function writePassArtifact(
 			{
 				schemaVersion: 1,
 				status: 'passed',
+				scope: 'device-status-only',
 				deviceClass: result.deviceClass,
 				uiOrigin: new URL(config.deviceUrl).origin,
 				rpcWebSocketOrigin: expectedSocketOrigin(config.deviceUrl),
@@ -626,7 +634,7 @@ export async function runHardwareInputPickerGate(
 	await expect
 		.poll(() => proof.detach(), {
 			timeout: OPERATOR_ACTION_TIMEOUT_MS,
-			message: 'Expected physical removal and a fresh streaming roster on primary or standby',
+			message: 'Expected physical removal and a fresh streaming roster with the primary active',
 		})
 		.toBeDefined();
 	const readUi = async () => {
