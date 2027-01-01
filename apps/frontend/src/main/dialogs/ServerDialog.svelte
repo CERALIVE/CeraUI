@@ -100,7 +100,7 @@ let draft = $state<ServerDraft>({});
 
 let cloudRemoteOpen = $state(false);
 let cloudRemoteProvider = $state<ReceiverDestinationChoice | undefined>(undefined);
-let validation = $state<Validation>({ state: 'idle' });
+let latestSave: symbol | undefined;
 
 // The resolved endpoint fingerprint captured when the dialog OPENED. A later
 // catalog update (a managed server's addr/port drifting under the same id) that
@@ -116,12 +116,15 @@ let appliedLatencyMs = $state<number | undefined>(undefined);
 $effect(() => {
 	if (open) {
 		draft = {};
-		validation = { state: 'idle' };
 		appliedLatencyMs = undefined;
 		openFingerprint = untrack(() =>
 			fingerprintForValidation(config, relays, managedAccounts),
 		);
 	}
+	return () => {
+		check = undefined;
+		latestSave = undefined;
+	};
 });
 
 const destinationChoice = $derived<ReceiverDestinationChoice>(
@@ -222,6 +225,12 @@ const endpointErrors = $derived(serverEndpointErrors({
 const portError = $derived(endpointErrors.port);
 const addrError = $derived(endpointErrors.address);
 
+// Untouched inputs follow config pushes. A changed target invalidates even a
+// completed verdict; a second check of the same target has its own identity.
+const target = $derived({ destinationChoice, addr, portStr, streamId, passphrase });
+let check = $state.raw<{ readonly target: typeof target; readonly result: Validation }>();
+const validation = $derived<Validation>(check?.target === target ? check.result : { state: 'idle' });
+
 const canValidate = $derived(
 	!isStreaming &&
 		addr.trim() !== '' &&
@@ -236,8 +245,12 @@ const canSave = $derived(canSaveServer({
 	hasActiveSlot: activeSlot !== undefined, relayServer,
 }));
 
-function resetValidation() {
-	if (validation.state !== 'idle') validation = { state: 'idle' };
+function edit(changes: ServerDraft) {
+	const sameChoice = changes.destination_choice === destinationChoice;
+	Object.assign(draft, changes);
+	if (sameChoice) return;
+	check = undefined;
+	latestSave = undefined;
 }
 
 function openCloudRemote(provider: ReceiverDestinationChoice) {
@@ -246,12 +259,18 @@ function openCloudRemote(provider: ReceiverDestinationChoice) {
 }
 
 async function handleValidate() {
-	validation = { state: 'validating' };
+	if (!open || destination !== 'custom' || !canValidate) return;
+	const attempt = { target, result: { state: 'validating' } } as const;
+	check = attempt;
 	const input = buildRelayValidationInput(addr, portNum, streamId, passphrase, PROTOCOL);
-	validation = await validateServerEndpoint(hostAdapter, input);
+	const result = await validateServerEndpoint(hostAdapter, input);
+	if (open && check === attempt && target === attempt.target) check = { target, result };
 }
 
 async function handleSave() {
+	if (!open || !canSave) return;
+	const attempt = Symbol();
+	latestSave = attempt;
 	const input = buildServerDialogInput({
 		managedSlot: destination === 'managed' && selectedManagedActive && hasManagedSlots
 			? activeSlot : undefined,
@@ -265,6 +284,7 @@ async function handleSave() {
 		savedMessage: m["notifications.saved"](),
 		failedMessage: m["notifications.saveFailed"](),
 	});
+	if (!open || latestSave !== attempt) return;
 	if (result.kind === 'applied-latency') appliedLatencyMs = result.value;
 	if (result.kind === 'close') {
 		appliedLatencyMs = undefined;
@@ -289,18 +309,18 @@ async function handleSave() {
 		{relayServer} {relayServerEndpoint} {relayServerName} {relayServerRtt} {relayStreamId}
 		{addr} {addrError} {canValidate} {passphrase} port={PORT} {portError} {portStr} {streamId}
 		{validation} {appliedLatencyMs} {effectiveLatencyMs} {clampedLatency} {latencyRange}
-		onDestination={(value) => (draft.destination_choice = value)}
-		onSlot={(value) => (draft.selected_slot = value)}
-		onAccount={(value) => (draft.relay_account = value)}
-		onRelayStreamId={(value) => (draft.relay_streamid = value)}
-		onServer={(value) => (draft.relay_server = value)}
+		onDestination={(value) => edit({ destination_choice: value })}
+		onSlot={(value) => edit({ selected_slot: value })}
+		onAccount={(value) => edit({ relay_account: value })}
+		onRelayStreamId={(value) => edit({ relay_streamid: value })}
+		onServer={(value) => edit({ relay_server: value })}
 		onAddKey={() => openCloudRemote(destinationChoice)}
-		onAddr={(value) => { draft.srtla_addr = value; resetValidation(); }}
-		onPassphrase={(value) => { draft.passphrase = value; resetValidation(); }}
-		onPort={(value) => { draft.srtla_port = value; resetValidation(); }}
-		onStreamId={(value) => { draft.srt_streamid = value; resetValidation(); }}
+		onAddr={(value) => edit({ srtla_addr: value })}
+		onPassphrase={(value) => edit({ passphrase: value })}
+		onPort={(value) => edit({ srtla_port: value })}
+		onStreamId={(value) => edit({ srt_streamid: value })}
 		onValidate={handleValidate}
-		onLatency={(value) => { draft.srt_latency = value; appliedLatencyMs = undefined; }}
+		onLatency={(value) => { draft.srt_latency = value; latestSave = undefined; appliedLatencyMs = undefined; }}
 	/>
 </AppDialog>
 
