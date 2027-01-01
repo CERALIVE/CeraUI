@@ -57,7 +57,7 @@ export function getStreamingProcesses(): Array<StreamingProcess> {
 export function spawnStreamingLoop(
 	launch: string | { readonly command: string; readonly role: "srtla_send" },
 	args: Array<string>,
-	errCallback: (data: string) => void,
+	errCallback?: (data: string) => void,
 ): StreamingProcess {
 	const command = typeof launch === "string" ? launch : launch.command;
 	const sender = typeof launch !== "string" && launch.role === "srtla_send";
@@ -99,13 +99,13 @@ export function spawnStreamingLoop(
 	} else {
 		// Drain stderr by async iteration: chunks arrive in order, matching the
 		// previous stderr.on("data") delivery. Each chunk is decoded on its own,
-		// preserving the per-chunk pattern matching the errCallback relies on.
+		// preserving the original chunk boundaries for observers.
 		void (async () => {
 			const decoder = new TextDecoder();
 			for await (const chunk of proc.stderr) {
 				const dataStr = decoder.decode(chunk);
 				logger.debug(`${streamingProcess.spawnfile} stderr: ${dataStr}`);
-				errCallback(dataStr);
+				errCallback?.(dataStr);
 			}
 		})().catch((err) => {
 			// stderr is torn down when the process is killed; that surfaces here

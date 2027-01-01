@@ -20,8 +20,8 @@ export function retentionFixture() {
 		throw new Error("unexpected native process");
 	});
 	const dir = mkdtempSync(join(tmpdir(), "device-retention-"));
-	const cwd = process.cwd();
-	process.chdir(dir);
+	// Retention resolves absolute paths. A real chdir redirects Winston's pending relative debug.log open.
+	const cwd = spyOn(process, "cwd").mockReturnValue(dir);
 	settings.setLogSettingsDirForTest(dir);
 	logging.clearRecentLogLines();
 	const mock = spyOn(mocks, "shouldUseMocks").mockReturnValue(false);
@@ -91,7 +91,7 @@ export function retentionFixture() {
 			])
 				spy.mockRestore();
 			settings.setLogSettingsDirForTest(null);
-			process.chdir(cwd);
+			cwd.mockRestore();
 			rmSync(dir, { recursive: true, force: true });
 		},
 	};

@@ -10,11 +10,16 @@ import {
 import { rm } from "node:fs/promises";
 
 import { type GetCapabilitiesResult, SCHEMA_VERSION } from "@ceraui/cerastream";
-import type { RelaysCache } from "../helpers/config-schemas.ts";
+import { call } from "@orpc/server";
+import {
+	type RelaysCache,
+	runtimeConfigSchema,
+} from "../helpers/config-schemas.ts";
 import { initMockService, stopMockService } from "../mocks/mock-service.ts";
 import { getConfig } from "../modules/config.ts";
 import {
 	getRelays,
+	handleRemoteRelays,
 	setRelaysCacheMock,
 } from "../modules/remote/remote-relays.ts";
 import {
@@ -23,7 +28,13 @@ import {
 } from "../modules/streaming/pipelines.ts";
 import { mergePersistedStartConfig } from "../modules/streaming/start-config-merge.ts";
 import { withStreamLaunchOwnership } from "../modules/streaming/stream-launch-ownership.ts";
-import { updateConfig } from "../modules/streaming/streaming.ts";
+import {
+	updateConfig,
+	validateConfig,
+} from "../modules/streaming/streaming.ts";
+import { setConfigProcedure } from "../rpc/procedures/streaming.procedure.ts";
+import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
+import { scratchWorkingDirectory } from "./helpers/scratch-working-directory.ts";
 
 const CAPS: GetCapabilitiesResult = {
 	platform: {
@@ -86,6 +97,8 @@ let configFile: string | undefined;
 
 function setValidManualConfig(): void {
 	Object.assign(getConfig(), {
+		detectionMethod: undefined,
+		relay_streamid_override: undefined,
 		delay: 137,
 		pipeline: "test",
 		max_br: 4321,
@@ -118,6 +131,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	delete getConfig().selected_ingest_endpoint;
+	delete getConfig().detectionMethod;
+	delete getConfig().relay_streamid_override;
 	Object.assign(getConfig(), previousConfig);
 	setRelaysCacheMock(previousRelays);
 	if (configFile === undefined) await rm("config.json", { force: true });
@@ -151,6 +166,51 @@ test("empty start input hydrates every required field without mutating its calle
 		bitrate_overlay: true,
 	});
 });
+
+test("Save rejects a URL before writing any part of the request", async () => {
+	const before = structuredClone(getConfig());
+	const result = await call(
+		setConfigProcedure,
+		{ srtla_addr: "srtla://host?key=test", srtla_port: 6000, max_br: 5000 },
+		{ context: makeRpcContext() },
+	);
+	expect(result).toEqual({
+		success: false,
+		error: "Invalid SRTLA address",
+	});
+	expect(getConfig()).toEqual(before);
+});
+
+test("Save echoes the trimmed address and Start persists the host, not spaces", async () => {
+	const result = await call(
+		setConfigProcedure,
+		{ srtla_addr: " 127.0.0.2 ", srtla_port: 5000 },
+		{ context: makeRpcContext() },
+	);
+	expect(result.applied?.srtla_addr).toBe("127.0.0.2");
+	expect(getConfig().srtla_addr).toBe("127.0.0.2");
+	const start = await updateConfig({ srtla_addr: " 127.0.0.4 " });
+	expect(start.srtlaAddr).toBe("127.0.0.4");
+	expect(getConfig().srtla_addr).toBe("127.0.0.4");
+});
+
+test("autostart validation and Start refuse a bad saved host without erasing it", async () => {
+	const addr = "host/path";
+	getConfig().srtla_addr = addr;
+	await expect(validateConfig({ ...getConfig() })).rejects.toThrow(
+		"Invalid SRTLA address",
+	);
+	await expect(updateConfig({})).rejects.toThrow("Invalid SRTLA address");
+	expect(getConfig().srtla_addr).toBe(addr);
+});
+
+test.each(["abcd::1", "fe80::1%eth0", "site_name.local.", "localhost"])(
+	"keeps the saved host spelling %s through autostart validation",
+	async (addr) => {
+		getConfig().srtla_addr = ` ${addr} `;
+		expect((await validateConfig({ ...getConfig() })).srtlaAddr).toBe(addr);
+	},
+);
 
 test("only defined request fields override persisted values", () => {
 	const effective = mergePersistedStartConfig(getConfig(), {
@@ -310,6 +370,168 @@ test("the saved slot stays with its destination and goes with another one", asyn
 	expect(other.snapshot.selected_ingest_endpoint).toBeUndefined();
 	expect(getConfig().selected_ingest_endpoint).toBeUndefined();
 });
+
+test.each(["refreshed", "unavailable", "paired"])(
+	"manual profile survives a matching server on disk (cache: %s)",
+	async (cache) => {
+		using _cwd = scratchWorkingDirectory();
+		const config = getConfig();
+		const previousKey = config.remote_key;
+		try {
+			Object.assign(config, {
+				srtla_addr: " 127.0.0.3 ",
+				srtla_port: 7000,
+				srt_streamid: "manual",
+				remote_key: cache === "paired" ? "synthetic" : undefined,
+			});
+			const expected = {
+				srtlaAddr: "127.0.0.3",
+				srtlaPort: 7000,
+				streamid: "manual",
+			};
+			expect(await updateConfig({})).toMatchObject(expected);
+			const disk = async () =>
+				runtimeConfigSchema.parse(await Bun.file("config.json").json());
+			const saved = await disk();
+			if (cache === "unavailable") setRelaysCacheMock(undefined);
+			else
+				handleRemoteRelays({
+					...RELAYS,
+					servers: {
+						alternate: { ...RELAYS.servers.managed, addr: "127.0.0.6" },
+					},
+				});
+			const restored = await disk();
+			expect(await validateConfig({ ...restored })).toMatchObject(expected);
+			expect(await updateConfig({})).toMatchObject(expected);
+			for (const profile of [saved, restored, await disk()]) {
+				expect(profile.srtla_addr).toBe(expected.srtlaAddr);
+				expect(profile.srtla_port).toBe(expected.srtlaPort);
+				expect(profile.srt_streamid).toBe(expected.streamid);
+				expect(profile.relay_server).toBeUndefined();
+				expect(profile.relay_account).toBeUndefined();
+			}
+		} finally {
+			config.remote_key = previousKey;
+		}
+	},
+);
+
+const matchingManual = {
+	srtla_addr: " 127.0.0.3 ",
+	srtla_port: 7000,
+	srt_streamid: "managed-stream",
+};
+
+test("an inherited clean endpoint stays unclassified until explicitly selected", async () => {
+	using _cwd = scratchWorkingDirectory();
+	const endpoint = { ...matchingManual, srtla_addr: "127.0.0.3" };
+	Object.assign(getConfig(), endpoint);
+	const disk = async () => Bun.file("config.json").json();
+
+	await updateConfig({ max_br: 5000 });
+	const inherited = await disk();
+	expect(inherited).toMatchObject(endpoint);
+	expect(inherited).not.toHaveProperty("detectionMethod");
+	expect(inherited).not.toHaveProperty("relay_server");
+
+	await updateConfig(endpoint);
+	expect(await disk()).toMatchObject({
+		...endpoint,
+		detectionMethod: "manual",
+	});
+});
+
+for (const origin of ["saved", "paired", "Save", "Start"] as const) {
+	test.each(["", "operator-id"])(
+		`${origin}: a matching account does not take over the manual host (override: %s)`,
+		async (override) => {
+			using _cwd = scratchWorkingDirectory();
+			const config = getConfig();
+			const previousKey = config.remote_key;
+			try {
+				config.remote_key = origin === "saved" ? undefined : "synthetic";
+				config.relay_streamid_override = override;
+				if (origin === "saved" || origin === "paired")
+					Object.assign(config, matchingManual);
+				if (origin === "Save") {
+					const result = await call(setConfigProcedure, matchingManual, {
+						context: makeRpcContext(),
+					});
+					expect(result.success).toBe(true);
+					// Even a refresh before first Start must respect an explicit Save.
+					handleRemoteRelays(RELAYS);
+				}
+				const expected = {
+					srtlaAddr: "127.0.0.3",
+					srtlaPort: 7000,
+					streamid: override || "managed-stream",
+				};
+				const first = await updateConfig(
+					origin === "Start" ? matchingManual : {},
+				);
+				expect(first).toMatchObject(expected);
+				const disk = async () =>
+					runtimeConfigSchema.parse(await Bun.file("config.json").json());
+				const saved = await disk();
+				// Reload the normalized profile before another exact cache match.
+				expect(saved.detectionMethod).toBe("manual");
+				Object.assign(config, saved);
+				setRelaysCacheMock(undefined);
+				handleRemoteRelays(RELAYS);
+				expect(config.relay_server).toBeUndefined();
+				handleRemoteRelays({
+					...RELAYS,
+					servers: {
+						alternate: { ...RELAYS.servers.managed, addr: "127.0.0.6" },
+					},
+				});
+				const refreshed = await disk();
+				expect(await validateConfig({ ...refreshed })).toMatchObject(expected);
+				expect(await updateConfig({})).toMatchObject(expected);
+				setRelaysCacheMock(undefined);
+				expect(await validateConfig({ ...getConfig() })).toMatchObject(
+					expected,
+				);
+				expect(await updateConfig({})).toMatchObject(expected);
+				for (const profile of [saved, refreshed, await disk()]) {
+					expect(profile.detectionMethod).toBe("manual");
+					expect(profile.srtla_addr).toBe("127.0.0.3");
+					expect(profile.srtla_port).toBe(7000);
+					expect(profile.srt_streamid).toBe("managed-stream");
+					expect(profile.relay_server).toBeUndefined();
+					expect(profile.relay_account).toBeUndefined();
+				}
+			} finally {
+				config.remote_key = previousKey;
+			}
+		},
+	);
+}
+
+test.each(["Save", "Start"])(
+	"%s can switch a manual destination back to an explicit managed relay",
+	async (origin) => {
+		using _cwd = scratchWorkingDirectory();
+		getConfig().detectionMethod = "manual";
+		const managed = { relay_server: "managed", relay_account: "account" };
+		if (origin === "Save") {
+			const result = await call(setConfigProcedure, managed, {
+				context: makeRpcContext(),
+			});
+			expect(result.success).toBe(true);
+		} else await updateConfig(managed);
+		expect(getConfig()).toMatchObject(managed);
+		expect(getConfig().srtla_addr).toBeUndefined();
+		expect(getConfig().srtla_port).toBeUndefined();
+		expect(getConfig().detectionMethod).toBe("subscription");
+		handleRemoteRelays({
+			...RELAYS,
+			servers: { managed: { ...RELAYS.servers.managed, addr: "127.0.0.6" } },
+		});
+		expect((await updateConfig({})).srtlaAddr).toBe("127.0.0.6");
+	},
+);
 
 test("a saved slot does not stop the destination from following its relay", async () => {
 	Object.assign(getConfig(), {

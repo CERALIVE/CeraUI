@@ -47,6 +47,7 @@ const validate = (input: {
 	addr: string;
 	port: number;
 	streamid?: string;
+	passphrase?: string;
 	protocol?: "srtla" | "srt" | "rist";
 }) => call(relayValidateProcedure, input, { context: makeContext() });
 
@@ -69,6 +70,27 @@ afterAll(() => {
 });
 
 describe("relay.validate deterministic mock seam (Task 4)", () => {
+	it("accepts legacy passphrases and surrounding spaces", async () => {
+		expect(
+			await validate({
+				addr: "  relay.invalid ",
+				port: 5000,
+				passphrase: "old",
+			}),
+		).toEqual({ valid: true, stage: "probe" });
+	});
+
+	it.each(["srtla://host", "srt:host", "a/b", "a?b", "a@b", "a b", "a\tb"])(
+		"refuses non-host input %s before the network stages",
+		async (addr) => {
+			expect(await validate({ addr, port: 5000 })).toEqual({
+				valid: false,
+				stage: "input",
+				reason: "Invalid SRTLA address",
+			});
+		},
+	);
+
 	it("returns a successful probe for well-formed input without a network call", async () => {
 		// `*.invalid` is guaranteed-unresolvable (RFC 6761): the real dns stage
 		// would fail here, so a successful probe proves the seam bypassed it.

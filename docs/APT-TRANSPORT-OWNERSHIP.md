@@ -41,10 +41,16 @@ Coverage: `d13-fix-cleanup.test.ts`, `d13-routing-journal.test.ts` and
 all four installs and at transfer entry, then reloads the journal against a durable
 stateful fake of Linux routing. It is not privileged kernel or board evidence.
 `apt-routing-kernel.test.ts` additionally runs K0 (shared-pin control), K1 (fresh
-tables), K2 (created/emptied tables) and K3 (reboot-surviving intents) in separate
-unprivileged user/network namespaces with dummy uplinks. It never modifies host
-routing. It requires Linux, iproute2, Bash and enabled unprivileged namespaces;
-unsupported hosts fail explicitly rather than silently skipping kernel coverage.
+tables), K2 (created/emptied tables), K3 (reboot-surviving intents), A1 and
+A2 (journal recovery with an uplink or loopback only), and A3 (uplink lost
+during transfer). Each case uses a fresh unprivileged user/network namespace.
+It requires Linux, iproute2, Bash, `unshare`, `getsubids` and a delegated UID
+range of at least 65536 IDs for the runner. The first complete range supplies
+inner IDs 1 through 65536. The outer start is unrelated to routing table 100000.
+The probe and each child check the actual mapping. Missing delegation or a
+denied probe fails the suite without retries or permission changes.
+The parent requires one fresh receipt after each child's assertions and checks
+all seven names against `kernel-suites.json`. Probe unit tests run separately.
 The `iproute2-7.2-absent.json` fixture preserves both family dump replies and the
 delete reply from Linux 7.2 / iproute2 7.2.0. Closed-reply and install-settlement
 regressions live in `apt-routing-absence.test.ts` and

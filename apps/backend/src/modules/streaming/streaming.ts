@@ -40,6 +40,7 @@ import {
 	convertManualToRemoteRelay,
 	getRelayOwnerGeneration,
 	getRelays,
+	recordReceiverSelection,
 } from "../remote/remote-relays.ts";
 import { noteStreamEnded } from "../system/idle-state.ts";
 import { notificationSend } from "../ui/notifications.ts";
@@ -358,6 +359,8 @@ export async function updateConfig(
 		relaySelectionCurrent,
 	} = await validateConfig(params, startAudio);
 	assertStreamDispatch();
+	if (!params.relay_server && params.srtla_addr && !currentManagedLaunch())
+		params.srtla_addr = initialAddr;
 
 	const srtlaAddr = currentManagedLaunch()
 		? initialAddr
@@ -415,16 +418,27 @@ export async function updateConfig(
 			config.relay_account = undefined;
 		}
 
-		if (!sameDestination(params, saved))
+		const destinationChanged = !sameDestination(params, saved);
+		if (destinationChanged)
 			config.selected_ingest_endpoint =
 				params.selected_ingest_endpoint || undefined;
-	}
 
-	if (
-		!currentManagedLaunch() &&
-		(!params.relay_server || !params.relay_account)
-	) {
-		convertManualToRemoteRelay();
+		// Inheriting an unchanged endpoint is not a receiver selection. A
+		// normalized address, however, must stay manual across cache updates.
+		if (
+			destinationChanged ||
+			requestedParams.srtla_addr !== undefined ||
+			requestedParams.srtla_port !== undefined ||
+			requestedParams.relay_server !== undefined
+		)
+			recordReceiverSelection(config);
+		if (
+			!currentManagedLaunch() &&
+			(config.relay_server || config.selected_ingest_endpoint) &&
+			(!params.relay_server || !params.relay_account)
+		) {
+			convertManualToRemoteRelay();
+		}
 	}
 
 	saveConfig();

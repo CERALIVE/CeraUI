@@ -21,11 +21,11 @@
  *
  * The relay-validate RPC's final stage: once the host has been DNS-resolved to
  * an IP, prove the operator's `addr:port` is actually reachable WITHOUT opening
- * a full SRT/SRTLA session. SRTLA and SRT both run over UDP, so this sends a
- * single tiny datagram on a *connected* UDP socket and waits — bounded by a
- * hard timeout — for one of three outcomes:
+ * a full session. Send one REG2 for an unknown group on a connected UDP
+ * socket. Rejection proves receiver presence, not stream ID validity.
  *
- *   • a reply datagram          → reachable (peer is alive and answered)
+ *   • REG_NGP or REG_ERR        → reachable
+ *   • any other reply           → unexpected_reply
  *   • an ICMP port-unreachable  → refused   (surfaced as the socket `error`
  *                                 handler on a connected UDP socket)
  *   • neither within `timeoutMs`→ timeout   (dropped / filtered / silent)
@@ -44,12 +44,17 @@ import { logger } from "../../../helpers/logger.ts";
 /** Hard upper bound on how long a single probe may run. */
 export const PROBE_TIMEOUT_MS = 3000;
 
-/** A benign 4-byte payload — enough to elicit an ICMP refusal on a dead port. */
-const PROBE_PAYLOAD = new Uint8Array([0x00, 0x00, 0x00, 0x00]);
+function registrationProbe(): Uint8Array {
+	const packet = new Uint8Array(258);
+	packet.set([0x92, 0x01]);
+	crypto.getRandomValues(packet.subarray(2));
+	return packet;
+}
 
 /** Outcome of a reachability probe. */
 export type ProbeResult =
-	{ reachable: true } | { reachable: false; reason: "timeout" | "refused" };
+	| { reachable: true }
+	| { reachable: false; reason: "timeout" | "refused" | "unexpected_reply" };
 
 /**
  * Probe `ip:port` for UDP reachability, bounded by `timeoutMs`.
@@ -83,9 +88,16 @@ export async function probeReachability(
 		Bun.udpSocket({
 			connect: { hostname: ip, port },
 			socket: {
-				// Any inbound datagram from the connected peer proves reachability.
-				data(): void {
-					finish({ reachable: true });
+				data(_socket, reply): void {
+					const rejected =
+						reply[0] === 0x92 &&
+						(reply[1] === 0x11 || reply[1] === 0x10) &&
+						reply.subarray(2).every((byte) => byte === 0);
+					finish(
+						rejected
+							? { reachable: true }
+							: { reachable: false, reason: "unexpected_reply" },
+					);
 				},
 				// On a connected UDP socket an ICMP port-unreachable surfaces here.
 				error(): void {
@@ -108,7 +120,7 @@ export async function probeReachability(
 					timeoutMs,
 				);
 				try {
-					s.send(PROBE_PAYLOAD);
+					s.send(registrationProbe());
 				} catch {
 					// A synchronous send failure (e.g. instant ECONNREFUSED) means
 					// the peer rejected us outright.

@@ -199,6 +199,23 @@ const packageId = 'package-contracts';
 const releaseGate = (steps) => steps.find((step) => step.name === 'Release/package contract gate');
 const sharedResult = `shared-tests=${expression("needs['shared-tests'].result")}`;
 
+test('missing Chrome blocks desktop WebCodecs before server startup but not mobile', () => {
+	const steps = YAML.parse(caller).jobs['test-e2e'].steps;
+	const { run } = steps.find((step) => step.name === 'Start E2E servers');
+	const boundary = run.indexOf('mkdir -p apps/frontend/test-results');
+	expect(boundary).toBeGreaterThan(0);
+	const preflight = (project) =>
+		spawnSync('/bin/bash', ['-e', '-c', run.slice(0, boundary)], {
+			env: { PROJECT: project, PATH: '/nonexistent' },
+			encoding: 'utf8',
+			timeout: 5000,
+		});
+	const desktop = preflight('desktop');
+	expect(desktop.status).toBe(1);
+	expect(desktop.stdout).toContain('::error::Desktop WebCodecs requires Google Chrome stable');
+	expect(preflight('mobile').status).toBe(0);
+});
+
 test('functional CI keeps four workers in the actual Playwright configuration', () => {
 	// Importing the config would write backend state in the developer's checkout.
 	const path = `${repoRoot}apps/frontend/playwright.config.ts`;

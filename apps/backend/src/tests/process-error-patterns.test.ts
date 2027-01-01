@@ -1,17 +1,18 @@
 import { describe, expect, test } from "bun:test";
 
-import { resolveCerastreamError } from "../modules/streaming/cerastream-error-mapping.ts";
+import {
+	mapCerastreamError,
+	resolveCerastreamError,
+} from "../modules/streaming/cerastream-error-mapping.ts";
 import {
 	PROCESS_ERROR_CODES,
 	PROCESS_ERROR_MESSAGES,
 	type ProcessErrorCode,
-	type ProcessSource,
-	resolveProcessError,
 } from "../modules/streaming/streamloop/process-error-patterns.ts";
 
-describe("srtla stderr pattern table lookup", () => {
+describe("structured sender errors", () => {
 	const cases: Array<{
-		source: ProcessSource;
+		source: "srtla";
 		stderr: string;
 		code: ProcessErrorCode;
 		message: string;
@@ -36,8 +37,10 @@ describe("srtla stderr pattern table lookup", () => {
 	];
 
 	for (const c of cases) {
-		test(`${c.code} resolves from ${c.source} stderr`, () => {
-			const resolved = resolveProcessError(c.source, c.stderr);
+		test(`${c.code} resolves only from the structured event, never sender text`, () => {
+			expect(mapCerastreamError(c.stderr)).toBeUndefined();
+			expect(mapCerastreamError({ code: c.code })).toBe(c.code);
+			const resolved = resolveCerastreamError(c.code, c.source);
 			expect(resolved?.code).toBe(c.code);
 			expect(resolved?.message).toBe(c.message);
 			expect(resolved?.suppressIfSrtlaNotified).toBe(c.suppressIfSrtlaNotified);
@@ -45,14 +48,10 @@ describe("srtla stderr pattern table lookup", () => {
 	}
 
 	test("unrecognised stderr resolves to undefined", () => {
-		expect(
-			resolveProcessError("srtla", "everything is fine, streaming"),
-		).toBeUndefined();
-		expect(resolveProcessError("srtla", "")).toBeUndefined();
+		expect(mapCerastreamError("everything is fine, streaming")).toBeUndefined();
+		expect(mapCerastreamError("")).toBeUndefined();
 		// Engine-side signals never arrive as srtla stderr — no cross-source match.
-		expect(
-			resolveProcessError("srtla", "Pipeline stall detected"),
-		).toBeUndefined();
+		expect(mapCerastreamError("Pipeline stall detected")).toBeUndefined();
 	});
 });
 

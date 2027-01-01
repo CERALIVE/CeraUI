@@ -29,7 +29,6 @@ import type { RuntimeConfig } from "../../../helpers/config-schemas.ts";
 import { logger } from "../../../helpers/logger.ts";
 import { getConfig } from "../../config.ts";
 import { setup } from "../../setup.ts";
-import { notificationBroadcast } from "../../ui/notifications.ts";
 import {
 	resetActiveEncodeLiveness,
 	resetActivePassthrough,
@@ -95,7 +94,6 @@ import {
 	resolveLaunchSource,
 	withLateIdentities,
 } from "./launch-config.ts";
-import { resolveProcessError } from "./process-error-patterns.ts";
 import { spawnStreamingLoop, stopProcessAndWait } from "./process-runner.ts";
 import { prepareSrtlaIpAddresses } from "./srtla-ip-preparation.ts";
 
@@ -447,19 +445,6 @@ export async function startStream(
 			const child = startStreamDeps.spawnStreamingLoop(
 				{ command: srtlaSendExec, role: "srtla_send" },
 				args,
-				(err) => {
-					const resolved = resolveProcessError("srtla", err);
-					if (resolved) {
-						notificationBroadcast(
-							"srtla",
-							"error",
-							resolved.message,
-							5,
-							true,
-							false,
-						);
-					}
-				},
 			);
 			const retire = startStreamDeps.stopProcessAndWait;
 			transaction.register(() => retire(child), "sender");

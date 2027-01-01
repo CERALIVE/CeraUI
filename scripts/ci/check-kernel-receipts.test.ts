@@ -19,11 +19,21 @@ const report = `<testsuites>${suite}${additionalSuites}</testsuites>`;
 
 test('counts descendant cases once in Bun nested suites', () => {
 	expect(checkReport(report)).toEqual({
-		kernel_files: 5,
-		testcases: 45,
+		kernel_files: 6,
+		testcases: 53,
 		skips: 0,
-		receipts: 40,
+		receipts: 47,
 	});
+});
+
+test('rejects the old report without APT kernel coverage', () => {
+	const withoutApt = report.replace(
+		/<testsuite name="src\/tests\/apt-routing-kernel\.test\.ts"[^>]*>.*?<\/testsuite>/,
+		'',
+	);
+	expect(() => checkReport(withoutApt)).toThrow(
+		'kernel file missing or duplicated: apt-routing-kernel.test.ts',
+	);
 });
 
 test.each([

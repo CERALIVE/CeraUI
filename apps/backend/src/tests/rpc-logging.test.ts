@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { ok as assert } from "node:assert/strict";
 
-import { REDACTED } from "../helpers/logger.ts";
+import { onLogLine, REDACTED } from "../helpers/logger.ts";
+import { createWebSocketHandler } from "../rpc/adapter.ts";
 import {
 	instrumentRpcCall,
 	isRpcTraceEnabled,
@@ -10,6 +11,7 @@ import {
 	newCorrelationId,
 	type RpcLoggingDeps,
 } from "../rpc/rpc-logging.ts";
+import { makeRpcContext } from "./helpers/bond-toggle-fixture.ts";
 
 interface CapturedLine {
 	message: string;
@@ -53,6 +55,66 @@ describe("rpc-logging", () => {
 		} else {
 			process.env.LOG_LEVEL = savedLogLevel;
 		}
+	});
+
+	test("WebSocket receiver refusals keep traces but never expose pasted keys or stream IDs", async () => {
+		process.env.LOG_LEVEL = "debug";
+		const addr = "srtla://127.0.0.1?key=SYNTHETIC_PRIVATE_KEY";
+		const replies: string[] = [];
+		const { ws } = makeRpcContext(replies);
+		const handler = createWebSocketHandler();
+		assert(handler.message);
+		const logs: string[] = [];
+		const off = onLogLine((line) => logs.push(line));
+		try {
+			const validate = {
+				addr,
+				port: 5000,
+				streamid: "SYNTHETIC_PRIVATE_ID",
+				passphrase: "SYNTHETIC_PRIVATE_PHRASE",
+			};
+			const save = {
+				srtla_addr: addr,
+				srtla_port: 5000,
+				srt_streamid: "SYNTHETIC_PRIVATE_ID",
+				relay_streamid_override: "SYNTHETIC_PRIVATE_OVERRIDE",
+			};
+			await handler.message(
+				ws,
+				JSON.stringify({ id: 1, path: ["relay", "validate"], input: validate }),
+			);
+			await handler.message(
+				ws,
+				JSON.stringify({
+					id: 2,
+					path: ["streaming", "setConfig"],
+					input: save,
+				}),
+			);
+		} finally {
+			off();
+		}
+		expect(replies.map((reply) => JSON.parse(reply))).toEqual([
+			{
+				id: 1,
+				result: {
+					valid: false,
+					stage: "input",
+					reason: "Invalid SRTLA address",
+				},
+			},
+			{ id: 2, result: { success: false, error: "Invalid SRTLA address" } },
+		]);
+		const traces = logs.map((line) => JSON.parse(line));
+		for (const [msg, port] of [
+			["RPC relay.validate ok", "port"],
+			["RPC streaming.setConfig ok", "srtla_port"],
+		] as const) {
+			expect(traces.find((trace) => trace.msg === msg)).toMatchObject({
+				meta: { args: { [port]: 5000 } },
+			});
+		}
+		expect(logs.join("")).not.toContain("SYNTHETIC_PRIVATE_");
 	});
 
 	test("newCorrelationId yields a unique 8-hex id", () => {
@@ -145,11 +207,18 @@ describe("rpc-logging", () => {
 		process.env.LOG_LEVEL = "debug";
 		const { lines, deps } = makeCapture();
 		const boom = new Error("procedure exploded");
+		const input = {
+			foo: 1,
+			srtla_addr: "srtla://127.0.0.1?key=SYNTHETIC_PRIVATE_KEY",
+			srtla_port: 5000,
+			srt_streamid: "SYNTHETIC_PRIVATE_ID",
+			relay_streamid_override: "SYNTHETIC_PRIVATE_OVERRIDE",
+		};
 
 		await expect(
 			instrumentRpcCall(
 				["streaming", "start"],
-				{ foo: 1 },
+				input,
 				undefined,
 				async () => {
 					throw boom;
@@ -162,6 +231,17 @@ describe("rpc-logging", () => {
 		expect(lines[0]?.message).toBe("RPC streaming.start err");
 		expect(lines[0]?.meta?.ok).toBe(false);
 		expect(lines[0]?.meta?.cid as string).toMatch(CID_RE);
+		expect(lines[0]?.meta?.args).toEqual({
+			foo: 1,
+			srtla_addr: REDACTED,
+			srtla_port: 5000,
+			srt_streamid: REDACTED,
+			relay_streamid_override: REDACTED,
+		});
+		expect(input.srtla_addr).toBe(
+			"srtla://127.0.0.1?key=SYNTHETIC_PRIVATE_KEY",
+		);
+		expect(input.srt_streamid).toBe("SYNTHETIC_PRIVATE_ID");
 	});
 
 	test("client label is taken from the context when available", async () => {

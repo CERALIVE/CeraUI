@@ -324,6 +324,7 @@ export const relayValidateInputSchema = z.object({
 	addr: z.string(),
 	port: z.number(),
 	streamid: z.string().optional(),
+	/** @deprecated Accepted for older federation bundles. Never sent by the probe. */
 	passphrase: z.string().optional(),
 	protocol: relayProtocolSchema.optional(),
 });

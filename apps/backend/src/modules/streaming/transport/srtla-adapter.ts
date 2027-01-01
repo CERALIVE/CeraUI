@@ -33,6 +33,7 @@
 import { parseNamespacedRelayId } from "../../../helpers/config-schemas.ts";
 import { validatePortNo } from "../../../helpers/number.ts";
 
+import { INVALID_ADDRESS, manualAddress } from "./manual-address.ts";
 import type {
 	ResolvedEndpoint,
 	TransportAdapter,
@@ -66,9 +67,9 @@ export const srtlaAdapter: TransportAdapter = {
 			addr = relayServer.addr;
 			port = relayServer.port;
 		} else {
-			if (typeof cfg.srtla_addr !== "string")
-				throw new Error("Invalid SRTLA address");
-			addr = cfg.srtla_addr.trim();
+			const host = manualAddress(cfg.srtla_addr ?? "");
+			if (!host) throw new Error(INVALID_ADDRESS);
+			addr = host;
 
 			const validated = validatePortNo(cfg.srtla_port);
 			if (!validated) throw new Error(`Invalid SRTLA port '${cfg.srtla_port}'`);

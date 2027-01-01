@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LogFollowMessage, LogStorageOutput } from "@ceraui/rpc/schemas";
 import { getRecentLogLines } from "../helpers/logger.ts";
@@ -75,6 +75,7 @@ test("a real nonsettling query owner fails clear at 15 seconds without deletion 
 });
 
 test("a reaped follower with a frozen stream cancel hook releases its slot and allows clear", async () => {
+	const loggerDirectory = realpathSync(".");
 	h = historyFixture(false);
 	const hook = Promise.withResolvers<void>();
 	const process = historyJournal({
@@ -107,6 +108,7 @@ test("a reaped follower with a frozen stream cancel hook releases its slot and a
 		expect(getLogState().historyEpoch).toBe(1);
 		expect(getLogState().lastClearedAt).not.toBeNull();
 		expect(existsSync(evidence)).toBe(false);
+		expect(realpathSync(".")).toBe(loggerDirectory);
 		expect(process.alive).toBe(false);
 		expect(process.cancelCount).toBe(1);
 		expect(process.proc.stdout.locked).toBe(false);

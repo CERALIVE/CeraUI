@@ -80,6 +80,7 @@ import {
 	switchMockAudio,
 } from "../../mocks/providers/streaming.ts";
 import { getConfig, saveConfig } from "../../modules/config.ts";
+import { recordReceiverSelection } from "../../modules/remote/remote-relays.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
 import {
 	followLiveVideo,
@@ -250,6 +251,10 @@ import {
 } from "../../modules/streaming/streamloop/launch-config.ts";
 import { AUDIO_SOURCE_PROBE_FAILED } from "../../modules/streaming/streamloop/start-stream.ts";
 import { start as startStream } from "../../modules/streaming/streamloop.ts";
+import {
+	INVALID_ADDRESS,
+	manualAddress,
+} from "../../modules/streaming/transport/manual-address.ts";
 import { broadcastMsg } from "../../modules/ui/websocket-server.ts";
 import { broadcastConfig } from "../config-broadcast.ts";
 import { authMiddleware } from "../middleware/auth.middleware.ts";
@@ -1080,6 +1085,11 @@ export const setConfigProcedure = liveWriteProcedure
 	.input(streamingSetConfigInputSchema)
 	.output(streamingSetConfigOutputSchema)
 	.handler(async ({ input }) => {
+		if (!input.relay_server && input.srtla_addr !== undefined) {
+			const addr = manualAddress(input.srtla_addr);
+			if (!addr) return { success: false, error: INVALID_ADDRESS };
+			input.srtla_addr = addr;
+		}
 		const config = getConfig();
 
 		// Device-first source selection (T3). Resolve at the PROCEDURE, BEFORE any
@@ -1687,6 +1697,12 @@ export const setConfigProcedure = liveWriteProcedure
 		) {
 			config.selected_ingest_endpoint = undefined;
 		}
+		if (
+			input.srtla_addr !== undefined ||
+			input.relay_server !== undefined ||
+			input.selected_ingest_endpoint !== undefined
+		)
+			recordReceiverSelection(config);
 
 		// Reflect the post-clamp config values back for every field the input
 		// touched, so the FE field-lock releases on what the server actually wrote.

@@ -1,4 +1,9 @@
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { WebSocketRoute } from "@playwright/test";
+import { createServer } from "vite";
 
 import { expect, type Page, test } from "./fixtures/index.js";
 import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
@@ -25,10 +30,8 @@ import { ensureAuthenticated, navigateTo } from "./helpers/index.js";
  *    that publishes them is `isRealDevice()`-gated and says nothing on a dev
  *    host.
  *
- * That second fixture is pruned from a production bundle by design, and CI runs
- * these specs against `vite preview` — so its case is gated on a REAL detection
- * of the dev server rather than an assumption, and the same rendering is proven
- * environment-independently by pushing a genuine `encoder-load` broadcast.
+ * Only the vendor fixture needs a dev page. The other cases, including the
+ * independent encoder-load broadcast, keep the production preview in CI.
  *
  * PLAYBOOK.md: functional spec — no screenshots, no fixed delays.
  */
@@ -154,35 +157,74 @@ test.describe("device-stats observability — mock parity", () => {
 	});
 });
 
-/**
- * A 200 on `/@vite/client` proves nothing — Vite's default SPA `appType` answers
- * every unmatched route with `index.html` at status 200, so `vite preview` also
- * returns 200 here and a status-only probe reports "dev" everywhere. The content
- * type is the discriminator: only a real dev server serves it as an ES module.
- */
-async function isViteDevServer(
-	page: Page,
-	baseURL: string | undefined,
-): Promise<boolean> {
-	const response = await page.request
-		.get(`${baseURL}/@vite/client`)
-		.catch(() => null);
-	if (response === null || !response.ok()) return false;
-	const contentType = response.headers()["content-type"] ?? "";
-	return /^(?:text|application)\/javascript\b/.test(contentType);
-}
-
 test.describe("decoder cores — the dev fixture's rows", () => {
-	test.beforeEach(async ({ page, baseURL }) => {
-		// The `?health-mock=` fixture lives behind `import.meta.env.DEV`, so a
-		// production bundle prunes it entirely. Probing for the Vite dev client is
-		// the honest discriminator; guessing from CI env vars is not.
-		test.skip(
-			!(await isViteDevServer(page, baseURL)),
-			"the ?health-mock fixture is pruned from a production bundle (CI serves `vite preview`); the broadcast-driven spec below covers this rendering in every environment",
-		);
+	// Keep server ownership separate so a slow mount cannot spend its teardown
+	// budget. The inherited page still routes its socket via the preview cookie.
+	if (process.env.CI === "true") {
+		test.use({
+			baseURL: [
+				async ({ baseURL }, use) => {
+					const origin = new URL(baseURL ?? "");
+					if (origin.hostname !== "localhost" || origin.protocol !== "http:") {
+						throw new Error("Expected the localhost CI preview proxy");
+					}
+					const cacheDir = await mkdtemp(join(tmpdir(), "ceraui-decoder-"));
+					try {
+						const server = await createServer({
+							root: resolve(import.meta.dirname, "../.."),
+							cacheDir,
+							server: { host: "localhost", hmr: false },
+						});
+						try {
+							const { httpServer } = server;
+							if (!httpServer) throw new Error("Missing Vite HTTP server");
+							const listening = once(httpServer, "listening");
+							httpServer.listen(0, "localhost");
+							await listening;
+							const address = httpServer.address();
+							if (!address || typeof address === "string") {
+								throw new Error("Missing Vite TCP listener");
+							}
+							origin.port = String(address.port);
+							await use(origin.origin);
+						} finally {
+							await server.close();
+						}
+					} finally {
+						await rm(cacheDir, { recursive: true, force: true });
+					}
+				},
+				{ scope: "test", timeout: 30_000 },
+			],
+		});
+	}
 
-		await page.goto("/?health-mock=vendor");
+	// Cold Vite loads thousands of locale modules before the shell mounts.
+	// Hand the page back before authentication so the test keeps its own limit.
+	test.use({
+		page: [
+			async ({ page, baseURL }, use) => {
+				// Preview's SPA fallback also returns 200, but serves HTML instead of JS.
+				const client = await page.request.get(`${baseURL}/@vite/client`);
+				expect(client.ok()).toBe(true);
+				expect(client.headers()["content-type"]).toMatch(
+					/^(?:text|application)\/javascript\b/,
+				);
+
+				await page.goto("/?health-mock=vendor");
+				await page.waitForFunction(
+					() =>
+						"__ceraAppMounted" in window && window.__ceraAppMounted === true,
+					undefined,
+					{ timeout: 60_000 },
+				);
+				await use(page);
+			},
+			{ scope: "test", timeout: 120_000 },
+		],
+	});
+
+	test.beforeEach(async ({ page }) => {
 		await ensureAuthenticated(page);
 		await navigateTo(page, "settings");
 	});

@@ -22,6 +22,7 @@ import {
 	startMockPreviewServer,
 	stopMockPreviewServer,
 } from "../mocks/providers/preview.ts";
+import { PREVIEW_FIXTURE } from "../mocks/providers/preview-fixture.ts";
 
 const ORIGINAL_MOCK_MODE = process.env.MOCK_MODE;
 
@@ -141,6 +142,48 @@ describe("mock preview server — wire contract under mocks", () => {
 		);
 
 		ws.close();
+	});
+
+	it("preserves every NAL with avcC lengths through loop wrap", async () => {
+		const { ws, collected } = connect(port);
+		try {
+			await waitOpen(ws);
+			ws.send(JSON.stringify({ action: "start", tier: "webcodecs" }));
+			await waitFor(() => collected.binaries.length >= 31, 4000);
+
+			const config = collected.texts[0];
+			assert(config && typeof config.description === "string");
+			expect(config.description).toBe(PREVIEW_FIXTURE.description);
+			expect((atob(config.description).charCodeAt(4) & 3) + 1).toBe(4);
+
+			for (const [i, frame] of collected.binaries.slice(0, 31).entries()) {
+				const source = PREVIEW_FIXTURE.frames[i % 30];
+				assert(source);
+				const view = new DataView(frame);
+				expect(view.getUint8(0)).toBe(i % 15 === 0 ? 1 : 0);
+				expect(view.getBigInt64(1, false)).toBe(BigInt(i * 66_667));
+
+				const actual: string[] = [];
+				let offset = 9;
+				while (offset < frame.byteLength) {
+					const size = view.getUint32(offset, false);
+					offset += 4;
+					expect(size).toBeGreaterThan(0);
+					expect(size).toBeLessThanOrEqual(frame.byteLength - offset);
+					actual.push(Buffer.from(frame, offset, size).toString("latin1"));
+					offset += size;
+				}
+				expect(offset).toBe(frame.byteLength);
+				const prefix = "\x00\x00\x01";
+				const expected = atob(source.data)
+					.replaceAll(`\x00${prefix}`, prefix)
+					.split(prefix);
+				expect(expected.shift()).toBe("");
+				expect(actual).toEqual(expected);
+			}
+		} finally {
+			ws.close();
+		}
 	});
 
 	it("emits audio-level at <=10 Hz (>=100 ms spacing)", async () => {

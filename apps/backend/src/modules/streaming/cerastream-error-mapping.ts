@@ -39,9 +39,7 @@ export interface ResolvedCerastreamError {
 
 /**
  * Resolve a structured cerastream Tier-2 runtime-error event to the user-facing
- * notification CeraUI shows — the structured counterpart of
- * `resolveProcessError` (process-error-patterns.ts), keyed on the wire code
- * rather than a stderr match.
+ * notification CeraUI shows, keyed on the wire code, never on sender text.
  */
 export function resolveCerastreamError(
 	code: ProcessErrorCode,

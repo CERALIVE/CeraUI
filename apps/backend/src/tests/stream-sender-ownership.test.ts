@@ -29,6 +29,10 @@ import {
 	type StartStreamDeps,
 	setStartStreamDepsForTest,
 } from "../modules/streaming/streamloop/start-stream.ts";
+import {
+	notificationExists,
+	notificationRemove,
+} from "../modules/ui/notifications.ts";
 import { idleProductionHarness } from "./helpers/stream-idle-production.ts";
 
 let dir: string;
@@ -94,6 +98,26 @@ function launch(
 	});
 	return harness.start();
 }
+
+test.each([
+	"Failed to establish any initial connections",
+	"no available connections",
+])("Start ignores sender text: %s", async (line) => {
+	expect(notificationExists("srtla")).toBeUndefined();
+	try {
+		const result = await launch(
+			async () => {},
+			(_launch, _args, stderr) => {
+				stderr?.(line);
+				return dummy();
+			},
+		);
+		expect(result.result).toBe("started");
+		expect(notificationExists("srtla")).toBeUndefined();
+	} finally {
+		notificationRemove("srtla");
+	}
+});
 
 test("post-ack record write failure retains acknowledged live ownership and arming", async () => {
 	const original = LaunchStore.prototype.write;

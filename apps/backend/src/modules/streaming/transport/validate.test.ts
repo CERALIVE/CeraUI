@@ -2,9 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 
 import { probeReachability } from "./validate.ts";
 
-type AnyUdpSocket = Awaited<ReturnType<typeof Bun.udpSocket>>;
-
-const open: AnyUdpSocket[] = [];
+const open: Array<{ close(): void }> = [];
 
 afterEach(() => {
 	while (open.length > 0) {
@@ -46,19 +44,57 @@ describe("probeReachability", () => {
 		}
 	});
 
-	it("reports reachable when the peer answers", async () => {
+	it("sends one fresh REG2 per check and recognizes the receiver's rejection", async () => {
+		const packets: Uint8Array[] = [];
 		const server = await Bun.udpSocket({
 			socket: {
-				data(socket, _buf, port, addr) {
-					socket.send("pong", port, addr);
+				data(socket, buf, port, addr) {
+					packets.push(new Uint8Array(buf));
+					socket.send(new Uint8Array([0x92, 0x11]), port, addr);
 				},
 			},
 		});
 		open.push(server);
 
-		const result = await probeReachability("127.0.0.1", server.port, 1000);
-		expect(result).toEqual({ reachable: true });
+		for (let i = 0; i < 2; i++) {
+			expect(await probeReachability("127.0.0.1", server.port, 1000)).toEqual({
+				reachable: true,
+			});
+		}
+		expect(packets).toHaveLength(2);
+		for (const packet of packets) {
+			expect(packet).toHaveLength(258);
+			expect([...packet.subarray(0, 2)]).toEqual([0x92, 0x01]);
+			expect(packet.subarray(2)).not.toEqual(new Uint8Array(256));
+		}
+		expect(packets[0]).not.toEqual(packets[1]);
 	});
+
+	for (const [name, bytes, reachable] of [
+		["bare REG_ERR", [0x92, 0x10], true],
+		["padded REG_ERR", [0x92, 0x10, 0, 0], true],
+		["padded REG_NGP", [0x92, 0x11, ...new Uint8Array(256)], true],
+		["nonzero padding", [0x92, 0x11, 0, 1], false],
+		["short reply", [0x92], false],
+		["REG3", [0x92, 0x02], false],
+		["pong", [112, 111, 110, 103], false],
+	] as const) {
+		it(`classifies ${name}`, async () => {
+			const server = await Bun.udpSocket({
+				socket: {
+					data(socket, _buf, port, addr) {
+						socket.send(new Uint8Array(bytes), port, addr);
+					},
+				},
+			});
+			open.push(server);
+			expect(await probeReachability("127.0.0.1", server.port, 1000)).toEqual(
+				reachable
+					? { reachable: true }
+					: { reachable: false, reason: "unexpected_reply" },
+			);
+		});
+	}
 
 	it("reports refused when no listener is bound to the port", async () => {
 		// Bind then immediately release a port so it is almost certainly closed;
