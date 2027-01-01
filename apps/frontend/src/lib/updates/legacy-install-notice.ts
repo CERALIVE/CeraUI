@@ -22,6 +22,7 @@ import { toast } from "svelte-sonner";
 import { viewLogsToast } from "$lib/device-logs/view-logs";
 
 import { legacyInstall } from "./legacy-install";
+import { packageFailureMessage } from "./package-failure";
 
 const announced = new WeakSet<object>();
 
@@ -65,7 +66,10 @@ export function announceMissedInstallOutcome(state: UpdateState): void {
 	if (state.kind === "success")
 		announceLegacyInstallOutcome({ ...ENDED, result: 0 });
 	else if (state.kind === "failed")
-		announceLegacyInstallOutcome({ ...ENDED, result: state.reason ?? "" });
+		announceLegacyInstallOutcome({
+			...ENDED,
+			result: packageFailureMessage(state.reason) ?? "",
+		});
 }
 
 /**

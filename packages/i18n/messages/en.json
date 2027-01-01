@@ -1,4 +1,7 @@
 {
+	"settings.updates.unsupportedPackageArchitecture": "A package name includes a CPU architecture that the updater can’t save for recovery. No packages were installed.",
+	"settings.updates.unsupportedPackagePlan": "A package name or version isn’t supported. No packages were installed.",
+	"settings.updates.packagePlanSaveFailed": "The updater couldn’t save the package list. Installation didn’t start.",
 	"settings.updates.packageHeld": "A CeraLive package is locked to its current version. Package updates are paused.",
 	"settings.updates.removalRequired": "This update would remove installed packages. CeraLive blocked it.",
 	"settings.updates.signatureInvalid": "The device couldn't verify the signature on the system update information. It rejected the update.",

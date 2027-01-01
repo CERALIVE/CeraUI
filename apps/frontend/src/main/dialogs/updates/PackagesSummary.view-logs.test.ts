@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setLocale } from "@ceraui/i18n/svelte";
 import type { UpdateState } from "@ceraui/rpc/schemas";
 import {
 	cleanup,
@@ -9,6 +10,8 @@ import {
 } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CATALOGS, en } from "../../../tests/helpers/catalog";
+
 const requestDialog = vi.hoisted(() => vi.fn());
 vi.mock("$lib/stores/dialog-request.svelte", () => ({ requestDialog }));
 
@@ -16,6 +19,7 @@ import PackagesSummary from "./PackagesSummary.svelte";
 
 afterEach(() => {
 	cleanup();
+	setLocale("en");
 	requestDialog.mockReset();
 });
 
@@ -26,6 +30,41 @@ function show(updateState: UpdateState): void {
 function action(inside: string): HTMLElement | null {
 	return within(screen.getByTestId(inside)).queryByTestId("view-logs-action");
 }
+
+describe("PackagesSummary: package plan refusals", () => {
+	it.each(Object.entries(CATALOGS))(
+		"explains each refusal in %s without exposing the token",
+		async (locale, catalog) => {
+			setLocale(locale);
+			const { rerender } = render(PackagesSummary, { updateState: undefined });
+			const copy = catalog.settings.updates;
+			for (const [reason, expected] of [
+				[
+					"unsupported_package_architecture",
+					copy.unsupportedPackageArchitecture,
+				],
+				["unsupported_package_plan", copy.unsupportedPackagePlan],
+				["package_plan_save_failed", copy.packagePlanSaveFailed],
+			] as const) {
+				await rerender({ updateState: { kind: "failed", reason } });
+				expect(
+					screen.getByTestId("update-failed-reason").textContent?.trim(),
+				).toBe(expected);
+				expect(document.body.textContent).not.toContain(reason);
+				expect(action("update-failed")).toBeNull();
+			}
+		},
+	);
+
+	it("keeps a token followed by stderr private and offers logs", () => {
+		show({ kind: "failed", reason: "unsupported_package_plan: E: dpkg error" });
+		expect(screen.getByTestId("update-failed-reason").textContent?.trim()).toBe(
+			en.settings.updates.failedReasonGeneric,
+		);
+		expect(document.body.textContent).not.toContain("dpkg");
+		expect(action("update-failed")).not.toBeNull();
+	});
+});
 
 describe("PackagesSummary: View logs beside a log-pointing outcome", () => {
 	it("explains a held package without reporting a failed install", () => {

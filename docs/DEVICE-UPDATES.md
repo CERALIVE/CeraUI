@@ -580,10 +580,12 @@ gaps for overlap with the independent legacy launcher. Transition table from
 | `checking` | `CHECK_FAILED` | `idle` (clock backs off) |
 | `available` | `AWAIT_IDLE_FOR_INSTALL` | `awaiting-idle` |
 | `available` | `PACKAGE_CHECK_STARTED` | `checking` |
+| `awaiting-idle` | `PACKAGE_PREFLIGHT_REFUSED` | `available` |
 | `awaiting-idle` | `INSTALL_UNIT_STARTED` | `downloading` |
 | `downloading` | `DOWNLOAD_PROGRESS` | `downloading` |
 | `downloading` | `COMMIT_PHASE_ENTERED` | `committing` |
 | `downloading` | `DOWNLOAD_FAILED` | `failed` |
+| `downloading` | `PACKAGE_PREFLIGHT_REFUSED` | `available` |
 | `downloading` | `DOWNLOAD_ABORTED_FOR_STREAM` | `available` |
 | `downloading` | `DOWNLOAD_RESUME_UNIT_ABSENT` | `idle` with the package check due now (resume only, when a probe proved the install unit gone) |
 | `committing` | `COMMIT_PROGRESS` | `committing` |
@@ -905,6 +907,41 @@ tab against that backend can therefore stage an OS image if the backend reaches
 Reload the page so the device serves its matching frontend, then use the normal
 OS-offer controls. Matching frontend/backend versions do not have this scope-skew
 window.
+
+**Package preflight refusal [EXISTS; host-tested]:** after a scoped or
+unscoped package install is accepted, a space preflight refusal returns that
+attempt from `downloading` to `available`. No unit started. The launcher
+reports the typed reason and settles the tracked attempt before Retry can
+clear the reason with `system.checkForUpdates`. The check does not install.
+With `packagesAuto` off, another install needs an explicit request. With it
+on, the usual schedule and idle checks still apply. A discovery timer keeps
+the original callback and refuses a second start as `already_updating`.
+Legacy `system.startUpdate` has no callback to change the orchestrator phase.
+If saving the refusal fails after the runtime adopted `available`, it still
+publishes that phase to connected clients unless another settlement owns
+publication. The terminal frame still clears the overlay and reports the
+reason. This does not prove that the phase survived a restart.
+
+**Package names [EXISTS; host-tested]:** discovery can report qualified
+names such as `libc6:armhf`, but the pending and quarantine files require
+bare names. One unsupported actionable name refuses the entire install.
+The backend never strips the suffix or installs the remaining subset.
+It checks the offer before saving a provisional plan and checks the capable
+launcher's fresh discovery again, including on `system.startUpdate`.
+The existing `failed.reason` is `unsupported_package_architecture` for a
+qualified name or `unsupported_package_plan` for another unsupported plan.
+A legacy start deferred during discovery keeps this reason in the final
+status frame and on reconnect. The tracked phase returns to `available`,
+not `failed`, with no queued manual install.
+
+The pending plan saved from a supported offer is provisional. After space admission,
+a tracked capable install replaces it with the exact `name=version` pairs
+that passed pinned simulation, before fetching archives or launching the
+unit. This also covers direct and scheduled retries without a new Check.
+The write and launch require the same active attempt and an idle stream.
+A failed replacement write stops the launch and reports `package_plan_save_failed`
+while the attempt is current. Only a failed commit can quarantine these
+versions; the installed notice uses the same plan on success.
 
 **Install when idle [EXISTS; host-tested]:** if a scoped call first dispatches
 `AWAIT_IDLE_FOR_INSTALL` and then refuses while still in `awaiting-idle` (for

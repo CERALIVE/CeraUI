@@ -1,4 +1,7 @@
 {
+	"settings.updates.unsupportedPackageArchitecture": "يتضمن اسم إحدى الحزم معمارية معالج لا يستطيع برنامج التحديث حفظها للاسترداد. لم تُثبّت أي حزمة.",
+	"settings.updates.unsupportedPackagePlan": "اسم إحدى الحزم أو إصدارها غير مدعوم. لم تُثبّت أي حزمة.",
+	"settings.updates.packagePlanSaveFailed": "تعذّر على برنامج التحديث حفظ قائمة الحزم. لم يبدأ التثبيت.",
 	"settings.updates.packageHeld": "إحدى حزم CeraLive مقيدة بإصدارها الحالي. توقفت تحديثات الحزم مؤقتًا.",
 	"settings.updates.removalRequired": "سيؤدي هذا التحديث إلى إزالة حزم مثبتة، لذا منعه CeraLive.",
 	"settings.updates.signatureInvalid": "تعذر على الجهاز التحقق من توقيع معلومات تحديث النظام، فرفض التحديث.",

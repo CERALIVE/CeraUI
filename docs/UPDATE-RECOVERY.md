@@ -1895,13 +1895,12 @@ unit probe actually established, never against a bare "nothing was recovered":
   is not replayed and is not deleted either: `pending-packages.json` is only
   read on the commit/settle path of an install, so it has no reader before the
   next install start. From `idle` that start normally comes through discovery
-  (`available` → `awaiting-idle` → start), and a start from an `available`
-  wire rewrites the record with discovery's plan before its unit exists.
-  Discovery does not ensure the wire still reads `available` at launch,
-  though: if the wire is reset in between, or the backend restarts in
-  `awaiting-idle`, the start keeps the earlier record (the existing limitation
-  under "Still open" below). If discovery still finds actionable packages, the
-  normal `available` → `awaiting-idle` path installs them; if it finds none
+  (`available` → `awaiting-idle` → start). A supported `available` offer
+  supplies a provisional plan. On a tracked capable install, the launcher
+  replaces it after space preflight with the exact pins it admitted, even
+  if the wire no longer reads `available` or the retry skipped Check.
+  A failed replacement or unsupported name prevents launch. If discovery
+  finds a supported actionable plan, the usual install gates apply. If it finds none
   (the transaction completed before the cut, or boot-time dpkg recovery
   finished it), the device stays `idle`. Nothing is quarantined, no
   `installed` notification is sent for the uncertain transaction, and no
@@ -1931,19 +1930,13 @@ Still open:
 
 - The persisted phase still lags a short commit (B1); this change does not
   alter how often `committing` is persisted.
-- Existing limitation, unchanged since before the interrupted-download work:
-  an install start overwrites `pending-packages.json` only when the wire reads
-  `available`. After a backend restart in `awaiting-idle` the wire is `idle` or
-  `checking` until rediscovery, and a manual install or the scheduled idle gate
-  started then keeps the record on disk as it was; the launcher rediscovers
-  the plan itself.   That record is the plan persisted before the restart, so it
-  names the packages actually installed only if discovery's plan did not change
-  in between. The same holds after a dropped interrupted download (above) when
-  the wire stops reading `available` between discovery and the launch: the
-  start keeps the dropped attempt's record, and its readers (the
-  commit-failure quarantine, the `restarting-services` installed notice, the
-  `committing` startup baseline) see that earlier plan, so a later commit
-  failure can quarantine the earlier plan's packages. Owner decision pending.
+- A tracked legacy-image install still saves a plan only from an `available`
+  wire. After a restart in `awaiting-idle` or a dropped download, starting
+  while the wire reads `idle` or `checking` can leave an earlier plan on disk.
+  Commit recovery, quarantine and the installed notice can then see stale identities. The
+  independent `system.startUpdate` route does not own a tracked plan, even
+  on a capable image. The capable launch check does not repair past records
+  or attribute an already running unit to a new attempt.
 - `ceralive-dpkg-recover` cannot repair a package interrupted during unpack
   (`iHR`); only a later install of that package does, and that now depends on
   discovery offering it again. Whether discovery and the install succeed while
@@ -2240,6 +2233,13 @@ general-purpose privileged writer is exposed. The failed plan survives backend
 restarts in the adjacent `pending-packages.json` file until success/failure is
 observed. On discovery of a **newer** candidate (Debian `dpkg --compare-versions
 candidate gt bad`), the exact old pin is removed and the store is rewritten.
+
+Both files retain the bare-name validation used by older backends. The
+cross-slot maintenance tool also requires bare names. If an actionable
+package has an architecture suffix such as `libc6:armhf`, the backend
+refuses the whole plan before launch. It never records that package as
+`libc6`. A previous bare plan may remain on disk after refusal; no commit
+or installed notice follows from the refusal.
 
 The lagged mirror also runs this same comparison against the *installed*
 package versions after successful sync. Rollback evidence and failed commit

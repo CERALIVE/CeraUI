@@ -1,4 +1,7 @@
 {
+	"settings.updates.unsupportedPackageArchitecture": "某个软件包名称中指定的 CPU 架构无法由更新程序保存以供恢复。未安装任何软件包。",
+	"settings.updates.unsupportedPackagePlan": "某个软件包的名称或版本不受支持。未安装任何软件包。",
+	"settings.updates.packagePlanSaveFailed": "更新程序无法保存软件包列表。安装未开始。",
 	"settings.updates.packageHeld": "有一个 CeraLive 软件包被锁定在当前版本，软件包更新已暂停。",
 	"settings.updates.removalRequired": "此次更新会移除已安装的软件包，CeraLive 已阻止更新。",
 	"settings.updates.signatureInvalid": "设备无法验证系统更新信息的签名，已拒绝更新。",
