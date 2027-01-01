@@ -600,6 +600,7 @@ it.each([
 ])("leaves no passing receipt during or after %s", async (fault) => {
 	const trial = receiptTrial();
 	const { proof, artifactPath } = trial;
+	let changedToLost: boolean | undefined;
 	const result = trial.finish(() => {
 		if (fault === "standby") proof.receive(status(5, "standby"));
 		if (fault === "stale") proof.receive(status(4, primary, primary));
@@ -612,7 +613,7 @@ it.each([
 		if (fault === "changed outcome") {
 			proof.receive(lostTarget(4));
 			proof.receive(status(5, primary, primary));
-			expect(proof.detach()?.realDetachLostBroadcast).toBe(true);
+			changedToLost = proof.detach()?.realDetachLostBroadcast;
 		}
 		if (fault === "attach rejection") throw new Error("attachment rejected");
 		if (fault === "interrupted") trial.cancel();
@@ -622,6 +623,7 @@ it.each([
 		}
 	});
 	await expect(result).rejects.toThrow();
+	if (fault === "changed outcome") expect(changedToLost).toBe(true);
 	expect(fs.existsSync(artifactPath)).toBe(false);
 	trial.checkDiagnostic();
 });
