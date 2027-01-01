@@ -140,15 +140,31 @@ replace a real-device success, hotplug, or latency claim. Hardware cases carry
 skip, while the dedicated hardware config exits nonzero if any prerequisite is
 absent or malformed. A skipped `@hardware` case is not a pass.
 
-The Rock 5B+ input-picker gate and its mandatory artifact bundle are documented
+The input-picker gate and its mandatory physical evidence are documented
 in [`INPUT_PICKER_HARDWARE_QA.md`](INPUT_PICKER_HARDWARE_QA.md). It uses the
 device-hosted production frontend/backend, passively verifies the RPC WebSocket
 origin, and permits no frame interception or mock attach/detach call. Its
 dedicated `playwright.hardware.config.ts` starts no local frontend, mock backend,
-or auth bootstrap.
+or auth bootstrap. The test password, auth reset, injected frames and mock
+fixtures in this playbook do not apply. Use the device's existing credentials.
+
+The renamed `@hardware` case needs a fresh [CI census and lane receipts](../../../../docs/E2E-CI.md)
+for the reviewed revision. Do not reuse previous test IDs, reports or skips.
+For physical signoff collect `input-picker-hardware.json` and
+`input-picker-hardware-report.json` plus the operator bundle. Keep the deployed
+product revision separate from the workstation runner revision. The automated
+receipt requires the original primary active again, not just standby. Require
+independent receiver records of uninterrupted output and moving A, B, then A
+before signing off. Device status alone cannot establish this. `deviceClass`
+is the reported source family, not a model. Verify the actual device, boot,
+build and capture implementation separately. Repeat the complete physical
+run for each distinct capture path. No result qualifies an untested device.
 
 Run `bun run --filter frontend test:hardware-preflight` to enforce dedicated
-fail-closed prerequisites and stale pass/report cleanup without device hardware.
+fail-closed prerequisites, discovery and stale pass/report cleanup without
+device hardware. The preflight tests back up and restore existing default
+artifacts, including the previous names. Restored files are not new proof.
+Archive results first and never overlap this command with a physical run.
 
 ---
 
