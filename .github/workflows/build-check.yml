@@ -226,6 +226,12 @@ jobs:
         working-directory: CeraUI
         run: bun run test:journal-conformance
 
+      - name: Verify interrupted APT downloads on Debian trixie
+        working-directory: CeraUI
+        env:
+          APT_RESUME_RUNNER: ${{ runner.environment }}
+        run: bun run test:apt-partial-resume
+
   setup-e2e:
     name: E2E setup (package deps, browser cache, frontend build)
     needs: changes
