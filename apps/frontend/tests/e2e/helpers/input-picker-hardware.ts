@@ -531,15 +531,15 @@ function switchButton(page: Page, inputId: string) {
 }
 
 function writePassArtifact(
-	config: HardwareInputConfig,
+	artifactPath: string,
+	config: Inputs,
 	result: {
 		readonly switchGapMs: number;
 		readonly detachUi: 'lost-disabled' | 'removed';
 		readonly deviceClass: HardwareType;
 		readonly detached: NonNullable<ReturnType<InputSwitchProof['detach']>>;
 	},
-): string {
-	const artifactPath = evidencePath(PASS_ARTIFACT_NAME);
+): void {
 	fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
 	fs.writeFileSync(
 		artifactPath,
@@ -570,7 +570,6 @@ function writePassArtifact(
 		)}\n`,
 		'utf8',
 	);
-	return artifactPath;
 }
 
 export async function runHardwareInputPickerGate(
@@ -578,7 +577,8 @@ export async function runHardwareInputPickerGate(
 	testInfo: TestInfo,
 ): Promise<void> {
 	testInfo.setTimeout(HARDWARE_TEST_TIMEOUT_MS);
-	fs.rmSync(evidencePath(PASS_ARTIFACT_NAME), { force: true });
+	const artifactPath = evidencePath(PASS_ARTIFACT_NAME);
+	fs.rmSync(artifactPath, { force: true });
 	const { readHardwareInputConfig } = await import('./input-picker-hardware-config.js');
 	const config = readHardwareInputConfig();
 	const proof = observeSwitch(page, config);
@@ -658,9 +658,22 @@ export async function runHardwareInputPickerGate(
 	}
 	await expect(cockpit).toBeVisible();
 	if (!ui || ui !== (await readUi())) throw new Error('Unstable target after detach');
+	await finalizeHardwareReceipt(testInfo, { artifactPath, config, proof, switchGapMs, ui });
+}
+
+export async function finalizeHardwareReceipt(
+	testInfo: Pick<TestInfo, 'attach' | 'status'>,
+	{ artifactPath, config, proof, switchGapMs, ui }: {
+		readonly artifactPath: string;
+		readonly config: Inputs;
+		readonly proof: InputSwitchProof;
+		readonly switchGapMs: number;
+		readonly ui: 'lost-disabled' | 'removed';
+	},
+) {
 	const detached = proof.detach();
 	if (!detached) throw new Error('Lost stream continuity before evidence write');
-	const artifactPath = writePassArtifact(config, {
+	writePassArtifact(artifactPath, config, {
 		deviceClass: proof.deviceClass,
 		switchGapMs,
 		detachUi: ui,

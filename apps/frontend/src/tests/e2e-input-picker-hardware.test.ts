@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { hardwareTypeSchema } from "@ceraui/rpc/schemas";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
 	detachUi,
+	finalizeHardwareReceipt,
 	InputSwitchProof,
 } from "../../tests/e2e/helpers/input-picker-hardware";
 
@@ -510,6 +513,180 @@ it("refuses empty discovery and a missing device list", () => {
 	expect(() => proof.detach()).toThrow(/inventory/);
 });
 
+function lostTarget(seq: number) {
+	const lost = sources(seq, primary, target);
+	for (const row of lost.sources.sources) {
+		if (row.id === target) Object.assign(row, { available: false, lost: true });
+	}
+	return lost;
+}
+
+function receiptTrial(lost = false) {
+	const root = path.resolve(import.meta.dirname, "../../test-results");
+	fs.mkdirSync(root, { recursive: true });
+	const dir = fs.mkdtempSync(path.join(root, "receipt-"));
+	onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const artifactPath = path.join(dir, "input-picker-hardware.json");
+	const proof = active();
+	proof.receive(devices(3, primary));
+	proof.receive(lost ? lostTarget(3) : sources(3, primary));
+	proof.receive(status(4, primary, primary));
+
+	const copies: string[] = [];
+	const published: boolean[] = [];
+	let cancelled = false;
+	const reporter: Parameters<typeof finalizeHardwareReceipt>[0] = {
+		get status(): "interrupted" | "passed" {
+			return cancelled ? "interrupted" : "passed";
+		},
+		async attach(name, options) {
+			expect(name).toBe("input-picker-hardware");
+			expect(options?.contentType).toBe("application/json");
+			const bytes = options?.path
+				? fs.readFileSync(options.path)
+				: options?.body;
+			if (!bytes) throw new Error("No attachment bytes");
+			copies.push(bytes.toString());
+			published.push(fs.existsSync(artifactPath));
+		},
+	};
+	const save = reporter.attach;
+	function finish(
+		during: () => void,
+		ui: "removed" | "lost-disabled" = "removed",
+	) {
+		reporter.attach = async (name, options) => {
+			await save(name, options);
+			during();
+		};
+		return finalizeHardwareReceipt(reporter, {
+			artifactPath,
+			config,
+			proof,
+			switchGapMs: 67,
+			ui,
+		});
+	}
+	function checkDiagnostic() {
+		expect(copies).toHaveLength(1);
+		expect.soft(published).toEqual([false]);
+		expect(JSON.parse(copies.join(""))).toEqual({
+			status: "provisional",
+			scope: "device-status-only",
+			primaryInputId: primary,
+			targetInputId: target,
+		});
+	}
+	return {
+		artifactPath,
+		proof,
+		finish,
+		checkDiagnostic,
+		cancel() {
+			cancelled = true;
+		},
+	};
+}
+
+it.each([
+	"standby",
+	"stale",
+	"malformed",
+	"disconnect",
+	"changed outcome",
+	"attach rejection",
+	"interrupted",
+	"dirty failure",
+])("leaves no passing receipt during or after %s", async (fault) => {
+	const trial = receiptTrial();
+	const { proof, artifactPath } = trial;
+	const result = trial.finish(() => {
+		if (fault === "standby") proof.receive(status(5, "standby"));
+		if (fault === "stale") proof.receive(status(4, primary, primary));
+		if (fault === "malformed") {
+			const next = status(5, primary, primary);
+			Object.assign(next.status.active_encode, { capture: { live_inputs: 1 } });
+			proof.receive(next);
+		}
+		if (fault === "disconnect") proof.disconnect();
+		if (fault === "changed outcome") {
+			proof.receive(lostTarget(4));
+			proof.receive(status(5, primary, primary));
+			expect(proof.detach()?.realDetachLostBroadcast).toBe(true);
+		}
+		if (fault === "attach rejection") throw new Error("attachment rejected");
+		if (fault === "interrupted") trial.cancel();
+		if (fault === "dirty failure") {
+			fs.writeFileSync(artifactPath, "partial");
+			throw new Error("attachment aborted");
+		}
+	});
+	await expect(result).rejects.toThrow();
+	expect(fs.existsSync(artifactPath)).toBe(false);
+	trial.checkDiagnostic();
+});
+
+it("removes a partially written standalone receipt", async () => {
+	const trial = receiptTrial();
+	const write = fs.writeFileSync;
+	const failure = vi.spyOn(fs, "writeFileSync").mockImplementationOnce(() => {
+		write(trial.artifactPath, "partial");
+		throw new Error("write interrupted");
+	});
+	try {
+		await expect(trial.finish(() => undefined)).rejects.toThrow(
+			"write interrupted",
+		);
+		expect(fs.existsSync(trial.artifactPath)).toBe(false);
+		trial.checkDiagnostic();
+	} finally {
+		failure.mockRestore();
+	}
+});
+
+it.each([
+	{ lost: false, ui: "removed" },
+	{ lost: true, ui: "removed" },
+	{ lost: true, ui: "lost-disabled" },
+] as const)("publishes only after rechecking $ui (lost: $lost)", async ({
+	lost,
+	ui,
+}) => {
+	const trial = receiptTrial(lost);
+	const start = new Date().toISOString();
+	await trial.finish(() => {
+		trial.proof.receive({ seq: 5, status: { is_streaming: true } });
+	}, ui);
+	const end = new Date().toISOString();
+	const receipt = JSON.parse(fs.readFileSync(trial.artifactPath, "utf8"));
+	const generatedAt = new Date(receipt.generatedAt).toISOString();
+	expect(start <= generatedAt && generatedAt <= end).toBe(true);
+	expect(receipt).toEqual({
+		schemaVersion: 1,
+		status: "passed",
+		scope: "device-status-only",
+		deviceClass: "rk3588",
+		uiOrigin: "https://rock.test",
+		rpcWebSocketOrigin: "wss://rock.test",
+		primaryInputId: primary,
+		targetInputId: target,
+		observed: {
+			realAttach: true,
+			switchSuccess: true,
+			switchGapMs: 67,
+			switchGapSource: "backend-command",
+			targetBecameActive: true,
+			realDetachLostBroadcast: lost,
+			realDetachRemoved: !lost,
+			continuedInput: primary,
+			detachUi: ui,
+			continuedStreaming: true,
+		},
+		generatedAt,
+	});
+	trial.checkDiagnostic();
+});
+
 it("withholds the detach receipt on standby until the primary returns", () => {
 	const proof = active();
 	proof.receive(devices(3, primary));
@@ -633,6 +810,68 @@ it("accepts login snapshots but requires sequenced changes on the same socket", 
 	proof.receive({ sources: sources(2, primary, target).sources });
 	expect(() => proof.attached()).toThrow(/sequence/);
 });
+
+function initialCapture(live?: string[], state = "normal") {
+	const proof = new InputSwitchProof(config);
+	proof.open(socket);
+	proof.receive(devices(1, primary));
+	proof.receive(sources(1, primary));
+	const initial = status(1, primary, primary);
+	if (live) {
+		Object.assign(initial.status.active_encode, {
+			capture: {
+				state,
+				live_inputs: live,
+				degraded_inputs: [],
+				failover_rate_policy: "retime",
+			},
+		});
+	}
+	proof.receive(initial);
+	return proof;
+}
+
+for (const partial of [false, true]) {
+	it.each([target, "video1"])(
+		`rejects live target %s before attach (partial status: ${partial})`,
+		(id) => {
+			const proof = initialCapture([primary, id]);
+			if (partial) proof.receive({ seq: 2, status: { is_streaming: true } });
+			expect(proof.ready()).toBe(true);
+			expect(() => proof.beginAttach()).toThrow("Missing primary-only baseline");
+		},
+	);
+}
+
+for (const order of ["devices", "sources"]) {
+	it.each(["legacy", "normal", "degraded"])(
+		`requires fresh join after %s baseline with ${order} first`,
+		(state) => {
+			const proof =
+				state === "legacy"
+					? initialCapture()
+					: initialCapture(
+							state === "degraded" ? [primary, "backup"] : [primary],
+							state,
+						);
+			proof.beginAttach();
+			proof.receive(status(2, primary, primary, target));
+			const video = devices(2, primary, target);
+			const capture = sources(2, primary, target);
+			proof.receive(order === "devices" ? video : capture);
+			expect(proof.attached()).toBe(false);
+			proof.receive(order === "devices" ? capture : video);
+			expect(proof.attached()).toBe(false);
+			proof.receive(status(3, primary, primary, target));
+			expect(proof.attached()).toBe(true);
+			proof.beginSwitch();
+			proof.send(request);
+			proof.receive(reply);
+			proof.receive(status(4, target, primary, target));
+			expect(proof.active()).toBe(true);
+		},
+	);
+}
 
 it("rejects a pre-existing target before the operator is asked to attach", () => {
 	const proof = new InputSwitchProof(config);
