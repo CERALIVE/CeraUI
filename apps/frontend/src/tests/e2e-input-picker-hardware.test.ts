@@ -510,6 +510,18 @@ it("refuses empty discovery and a missing device list", () => {
 	expect(() => proof.detach()).toThrow(/inventory/);
 });
 
+it("withholds the detach receipt on standby until the primary returns", () => {
+	const proof = active();
+	proof.receive(devices(3, primary));
+	proof.receive(sources(3, primary));
+	proof.receive(status(4, "standby"));
+	expect(proof.detach()).toBeUndefined();
+	proof.receive(status(5, primary, primary));
+	expect(proof.detach()?.continuedInput).toBe(primary);
+	proof.receive(status(6, "standby"));
+	expect(proof.detach()).toBeUndefined();
+});
+
 it("does not accept a standby status that still carries live target frames", () => {
 	const proof = active();
 	proof.receive(devices(3, primary));
