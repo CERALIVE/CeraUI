@@ -276,10 +276,20 @@ export const OPERATION_PARITY: ParityRecord = {
  * a procedure the backend no longer dispatches.
  */
 export const BACKEND_RPC_PARITY: ParityRecord = {
+	"modems.getRadioHealth": {
+		disposition: "wired",
+		reason:
+			"RadioHealthPanel renders the cached observations through the modem broadcast; this procedure is its read-only pull equivalent.",
+	},
 	"modems.getAll": {
 		disposition: "wired",
 		reason:
 			"CellularSection renders the roster; the same payload reaches clients through the modems broadcast, and this procedure is its pull-equivalent.",
+	},
+	"modems.getApnHelp": {
+		disposition: "wired",
+		reason:
+			"ModemConfigDialog requests a published example only when the operator opens mobile data help.",
 	},
 	"modems.configure": {
 		disposition: "wired",

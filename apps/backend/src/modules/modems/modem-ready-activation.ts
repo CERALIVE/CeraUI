@@ -7,15 +7,25 @@ import {
 } from "./modem-nm-device.ts";
 import {
 	type ModemId,
+	modemNetworkInterface,
 	readModemRegistrationState,
 	readReadyModemSim,
 	resolveLateModemConfig,
 } from "./modem-registration.ts";
+import {
+	readCurrentModemKey,
+	refreshModemIdPaths,
+} from "./modem-wire-producer.ts";
 import { getModem, getModemIds, setModem } from "./modems-state.ts";
 import { modemStableKeyForId } from "./mutation-identity.ts";
 import { withModemMutation } from "./mutation-lease.ts";
 
 interface ActivationIntent {
+	readonly profileOnly: boolean;
+	/** The card of a modem that registered but got no profile, as when the list
+	 * could not be read. That first registration is finished later in any modem
+	 * state. Without a USB path, nothing else is. */
+	readonly owedCard: string | undefined;
 	state: "pending" | "consumed";
 	simReadable: boolean;
 	lateConfigPending: boolean;
@@ -63,9 +73,19 @@ export function setModemReadyActivationDepsForTest(
 	lastDispatch.clear();
 }
 
-/** Called only after a genuinely new registry entry has been installed. */
-export function armModemReadyActivation(id: ModemId): void {
+/** A newly readable SIM must not cancel an outstanding first connection.
+ * A modem that has already consumed that opportunity gets a profile only. */
+export function armModemReadyActivation(
+	id: ModemId,
+	replacement = false,
+): void {
+	const previous = intents.get(id);
+	const firstConnection =
+		previous?.state === "pending" && !previous.profileOnly;
+	const modem = getModem(id);
 	intents.set(id, {
+		profileOnly: replacement && !firstConnection,
+		owedCard: replacement || modem?.config ? undefined : modem?.iccid,
 		state: "pending",
 		simReadable: false,
 		lateConfigPending: false,
@@ -108,15 +128,30 @@ async function resolveMissingConfig(
 		if (!intent.simReadable) intent.lateConfigPending = true;
 		intent.simReadable = true;
 		if (!intent.lateConfigPending) return false;
-		const key = deps.stableKey(id);
-		if (!key) return false;
+		if (modemNetworkInterface(sim.modemInfo) !== modem.ifname) return false;
+		const owed =
+			sim.simInfo["sim.properties.iccid"] === intent.owedCard &&
+			sim.modemInfo["modem.generic.sim"] === modem.sim_object &&
+			sim.modemInfo["modem.generic.device-identifier"] ===
+				modem.device_identifier;
+		// A replacement can keep the modem number but move to another port.
+		// Never let a retained path choose its lease after a failed refresh.
+		const key = owed
+			? deps.stableKey(id)
+			: await readCurrentModemKey(modem.ifname);
+		if (!key && !owed) return false;
+		if (key !== deps.stableKey(id)) await refreshModemIdPaths();
 		const current = (): boolean =>
 			isPending(id, intent) &&
 			deps.stableKey(id) === key &&
+			getModem(id)?.ifname === modem.ifname &&
+			getModem(id)?.sim_object === modem.sim_object &&
+			getModem(id)?.device_identifier === modem.device_identifier &&
 			getModem(id)?.config === undefined &&
 			getModem(id)?.inhibit !== true &&
 			getModem(id)?.is_scanning !== true;
-		const result = await deps.resolveConfig(id, key, sim, current);
+		if (!current()) return false;
+		const result = await deps.resolveConfig(id, key, sim, current, owed);
 		if (!isPending(id, intent)) return false;
 		intent.lateConfigPending = result === "pending";
 		return result === "resolved";
@@ -175,6 +210,10 @@ export async function runModemReadyActivations(): Promise<readonly ModemId[]> {
 		if (intent === undefined || !isPending(id, intent)) continue;
 		try {
 			if (await resolveMissingConfig(id, intent)) configured.push(id);
+			if (intent.profileOnly) {
+				if (getModem(id)?.config) intent.state = "consumed";
+				continue;
+			}
 			const uuid = getModem(id)?.config?.conn;
 			if (!uuid) continue;
 			if ((await readReadiness(id, intent, uuid)) !== "ready") continue;

@@ -54,6 +54,33 @@ import {
 const PREFIX = "update:updates-available:";
 // A live slot can still be proven if its record could not be saved.
 const recentCompactOffers = new Map<string, string>();
+
+// A refusal used to leave discovery stuck on "failed". When it recovers,
+// keep the existing banner while its entire offer is still pending. The
+// dialog and install decision always use the latest complete plan.
+export function capturePendingPackageNotices() {
+	const pending: Array<(rows: ReadonlySet<string>) => boolean> = [];
+	for (const name of persistentNotificationNames(PREFIX)) {
+		const id = name.slice(PREFIX.length);
+		const notice = notificationExists(name);
+		if (!notice || id.startsWith("os:")) continue;
+		const offer = COMPACT_ID.test(id) ? recentCompactOffers.get(id) : id;
+		// Unknown targets cannot prove the incoming plan is already covered.
+		if (!offer || !noticeTargets(offer)) return undefined;
+		const previous = offer.split(",");
+		pending.push(
+			(rows) =>
+				notificationExists(name) === notice &&
+				previous.every((row) => rows.has(row)),
+		);
+	}
+	if (!pending.length) return undefined;
+	return (current: readonly string[]) => {
+		const rows = new Set(current);
+		// An older subset must not mask a version change in another live offer.
+		return pending.every((unchanged) => unchanged(rows));
+	};
+}
 // #664's bounds: per command, and for the whole pass; past them nothing is proven.
 const PROBE_TIMEOUT_MS = 5_000;
 const PASS_DEADLINE_MS = 20_000;

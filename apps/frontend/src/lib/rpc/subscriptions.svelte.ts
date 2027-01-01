@@ -69,6 +69,7 @@ import { ingestBuffering } from "$lib/stores/buffering.svelte";
 import { markSessionExpired } from "$lib/stores/connection-ux.svelte";
 import {
 	dismiss as dismissNotification,
+	endEarlier as endEarlierNotifications,
 	push as pushNotification,
 	replay as replayNotifications,
 } from "$lib/stores/notifications.svelte";
@@ -114,7 +115,7 @@ import {
 	reconcileReactive,
 	shouldIgnoreEchoReactive,
 } from "./dirty-registry.svelte";
-import { mergeModemList } from "./modem-list-merge";
+import { isModemDescriptor, mergeModemList } from "./modem-list-merge";
 import { pullStatusEvidence } from "./pulled-status";
 import { reauthenticateAndHydrate } from "./reconnect";
 import { createSeqTracker } from "./seq-guard";
@@ -276,6 +277,7 @@ let uplinkSteeringState = $state.raw<UplinkSteeringStatus | undefined>(
 let uplinkShaperState = $state.raw<UplinkShaperStatus | undefined>(undefined);
 let wifiState = $state.raw<WifiStatus | undefined>(undefined);
 let modemsState = $state.raw<ModemList | undefined>(undefined);
+let previousLinkModems = $state.raw<string[]>([]);
 
 // The whole BlueZ surface in one payload. `undefined` means no snapshot has
 // arrived — distinct from a delivered `{available:false}`, which is the device
@@ -541,8 +543,28 @@ export function getWifi() {
 	return wifiState;
 }
 
-export function getModems() {
-	return modemsState;
+function receiveModems(incoming: ModemList): void {
+	modemsState = mergeModemList(modemsState, incoming);
+	// A status-only update can inherit the last socket's path. Only a
+	// descriptor confirms it again, even when the merged object is unchanged.
+	if (previousLinkModems.length) {
+		const pending = previousLinkModems.filter((id) => {
+			const row = incoming[id];
+			return row && !isModemDescriptor(row);
+		});
+		if (pending.length !== previousLinkModems.length)
+			previousLinkModems = pending;
+	}
+}
+
+export function getModems(currentOnly = false) {
+	if (!currentOnly || !previousLinkModems.length || !modemsState)
+		return modemsState;
+	return Object.fromEntries(
+		Object.entries(modemsState).filter(
+			([id]) => !previousLinkModems.includes(id),
+		),
+	);
 }
 
 export function getBluetooth(): BluetoothStatus | undefined {
@@ -826,7 +848,7 @@ function handleMessage(
 				noteWifiStatus(statusData.wifi);
 			}
 			if (statusData.modems !== undefined) {
-				modemsState = mergeModemList(modemsState, statusData.modems);
+				receiveModems(statusData.modems);
 			}
 			if (statusData.linkTelemetry !== undefined) {
 				const next = preserveWireIdentity(
@@ -995,6 +1017,8 @@ function handleMessage(
 				};
 				if (retractRouterCellular) delete next.router_cellular;
 				if (retractModemNet) delete next.usb_modem_net;
+				if (entry.sampledAt !== undefined) next.sampledAt = entry.sampledAt;
+				else delete next.sampledAt;
 				// Restated on every frame: absent means no IPv6 use right now.
 				if (entry.ipv6Eligible) next.ipv6Eligible = true;
 				else delete next.ipv6Eligible;
@@ -1251,7 +1275,7 @@ function handleMessage(
 		case "modems":
 			// Modems data is usually part of status, but can come separately
 			if (data && typeof data === "object") {
-				modemsState = mergeModemList(modemsState, data as ModemList);
+				receiveModems(data as ModemList);
 			}
 			break;
 
@@ -1369,6 +1393,8 @@ function handleMessage(
 			for (const entry of message.remove ?? []) {
 				dismissNotification(entry.id);
 			}
+			if (message.settled && message.publisher)
+				endEarlierNotifications(message.settled, message.publisher);
 			break;
 		}
 
@@ -1740,6 +1766,7 @@ function handleConnectionChange(state: ConnectionState): void {
 	const link = getLinkEpoch();
 	noteLinkState(state);
 	if (getLinkEpoch() !== link) {
+		previousLinkModems = Object.keys(modemsState ?? {});
 		invalidateConfirmedStop();
 		if (statusState?.automatic_start_pending === true) endAutomaticWait();
 		// An unseen replacement must not inherit the previous link's audio fact or
@@ -1749,6 +1776,9 @@ function handleConnectionChange(state: ConnectionState): void {
 				...statusState,
 				...unknownLaunchAudio,
 				automatic_start_pending: undefined,
+				// A replacement backend may not have finished its first USB scan.
+				usb_devices: undefined,
+				usb_events: undefined,
 			};
 	}
 	reconcileOperationsOnReconnect(previous, state);
@@ -1835,6 +1865,7 @@ export function resetState(): void {
 	uplinkShaperState = undefined;
 	wifiState = undefined;
 	modemsState = undefined;
+	previousLinkModems = [];
 	linkTelemetryState = undefined;
 	telemetryDelivery = undefined;
 	audioLevelState = undefined;

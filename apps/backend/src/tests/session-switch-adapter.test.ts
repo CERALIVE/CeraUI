@@ -305,11 +305,33 @@ describe("session-switch admission through the real adapter and in-repo `@ceraui
 			{ context: makeRpcContext() },
 		);
 		// Then: the registry's answer is consumed once, with no session switch RPC.
-		expect(result).toEqual({ success: true, active_input: "candidate" });
+		// CeraUI does not list this camera, so nothing is saved.
+		expect(result).toEqual({
+			success: true,
+			active_input: "candidate",
+			source_saved: false,
+		});
 		expect(legacy).toHaveBeenCalledTimes(1);
 		expect(legacy).toHaveBeenCalledWith("candidate");
 		expect(followSources).toHaveBeenCalledTimes(1);
 		expect(requests).toEqual(["hello", "list-switch-targets"]);
+	});
+
+	test("a Stop while the legacy path looks for the camera: refused, not saved", async () => {
+		reply = { kind: "rpc-error", code: -32601 };
+		legacy.mockImplementation(async (active_input) => {
+			updateStatus(false);
+			return { success: true, active_input };
+		});
+		const result = await call(
+			switchInputProcedure,
+			{ input_id: "candidate" },
+			{ context: makeRpcContext() },
+		);
+		expect(result).toEqual({ success: false, error: "NOT_STREAMING" });
+		expect(followSources).not.toHaveBeenCalled();
+		expect(persist).not.toHaveBeenCalled();
+		expect(await Bun.file(config.getConfigFilePath()).text()).toBe(diskBefore);
 	});
 
 	test.each([

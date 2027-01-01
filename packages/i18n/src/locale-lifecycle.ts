@@ -86,17 +86,16 @@ export function resolveInitialLocale(
 	const rejectedSaved =
 		saved !== undefined && saved.length > 0 ? saved : undefined;
 
-	// `pt-BR` is shipped whole, so try the full tag before its base subtag.
-	const candidates =
-		navigatorLanguage === undefined
-			? []
-			: [navigatorLanguage, navigatorLanguage.split("-")[0]];
-	for (const candidate of candidates) {
-		if (isSupportedLocale(candidate)) {
-			return rejectedSaved === undefined
-				? { locale: candidate, source: "navigator" }
-				: { locale: candidate, source: "navigator", rejectedSaved };
-		}
+	// The only catalog for a language may itself be regional, as with pt-BR.
+	const tag = navigatorLanguage?.toLowerCase();
+	const language = tag?.split("-")[0];
+	const match =
+		LOCALES.find(({ code }) => code.toLowerCase() === tag) ??
+		LOCALES.find(({ code }) => code.split("-")[0] === language);
+	if (match) {
+		return rejectedSaved === undefined
+			? { locale: match.code, source: "navigator" }
+			: { locale: match.code, source: "navigator", rejectedSaved };
 	}
 
 	return rejectedSaved === undefined

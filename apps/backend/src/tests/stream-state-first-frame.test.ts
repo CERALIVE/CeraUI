@@ -15,9 +15,20 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
-import { lifecycleStateSchema } from "@ceraui/rpc/schemas";
+import { lifecycleStateSchema, type UsbDevicesWire } from "@ceraui/rpc/schemas";
 import type { Server } from "bun";
-
+import * as mocks from "../mocks/mock-service.ts";
+import {
+	clearUsbDevicesWire,
+	deliverUsbDevicesWire,
+	getUsbDevicesWire,
+	mockUsbDevicesWire,
+} from "../modules/devices/usb-devices-wire.ts";
+import {
+	observeUsb,
+	startUsbDeviceMonitoring,
+} from "../modules/devices/usb-monitor.ts";
+import * as usb from "../modules/devices/usb-tree.ts";
 import * as modemStatus from "../modules/modems/modem-status.ts";
 import { setup } from "../modules/setup.ts";
 import { pinLaunchedAudio } from "../modules/streaming/armed-stream-marker.ts";
@@ -43,6 +54,25 @@ let server: Server<SocketData>;
 let savedHash: string | undefined;
 let savedSshUser: string | undefined;
 const open = new Set<WebSocket>();
+
+const present = { ...mockUsbDevicesWire(), board: "first-frame" };
+const unavailable: UsbDevicesWire = {
+	status: "unavailable",
+	board: present.board,
+	nodes: [],
+};
+let savedUsb: UsbDevicesWire | undefined;
+
+function seedUsb(wire: UsbDevicesWire | undefined) {
+	clearUsbDevicesWire();
+	if (wire !== undefined) deliverUsbDevicesWire(wire, () => undefined);
+}
+
+const usbFrames = (frames: Frame[]) =>
+	frames.filter(
+		({ status }) =>
+			typeof status === "object" && status !== null && "usb_devices" in status,
+	);
 
 /** A signed-out page on the real server, recording every frame in order. */
 async function connect() {
@@ -110,12 +140,15 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+	savedUsb = getUsbDevicesWire();
+	seedUsb(structuredClone(present));
 	setPasswordHash(
 		Bun.password.hashSync(PASSWORD, { algorithm: "bcrypt", cost: 4 }),
 	);
 });
 
 afterEach(() => {
+	seedUsb(savedUsb);
 	for (const client of open) client.close();
 	open.clear();
 	updateStatus(false);
@@ -124,45 +157,148 @@ afterEach(() => {
 });
 
 describe("the first frame after a sign-in", () => {
-	test.each([
+	test.each([false, true])(
+		"replays history before a tree is available (inventory failed: %s)",
+		async (failed) => {
+			seedUsb(undefined);
+			const held = Promise.withResolvers<usb.UsbTree>();
+			const mode = spyOn(mocks, "shouldUseMocks").mockReturnValue(false);
+			const reader = spyOn(usb, "readUsbTree").mockReturnValue(held.promise);
+			const stop = startUsbDeviceMonitoring();
+			mode.mockRestore();
+			const modems = spyOn(modemStatus, "buildModemsWireMessage");
+			try {
+				if (failed)
+					modems.mockImplementation(() => {
+						throw new Error("inventory unavailable");
+					});
+				observeUsb({
+					busnum: 1,
+					devnum: 2,
+					product: "0bda:0066",
+					side: "usb2",
+					type: "0/0/0",
+					interfaces: "",
+					action: "remove",
+					devpath: "/devices/platform/aaaa0000.usb/usb1/1-1",
+				});
+				const page = await connect();
+				await page.call("login", ["auth", "login"], {
+					password: PASSWORD,
+					persistent_token: false,
+				});
+				await page.drain();
+				expect(page.frames[1]?.status).toHaveProperty("is_streaming");
+				expect(page.frames[1]?.status).not.toHaveProperty("usb_events");
+				expect(
+					page.frames.filter(
+						(f) => f.status && Object.hasOwn(f.status, "usb_events"),
+					),
+				).toMatchObject([
+					{
+						status: {
+							usb_events: {
+								live: false,
+								rows: [{ reason: "remove", kind: "other", count: 1 }],
+							},
+						},
+					},
+				]);
+			} finally {
+				stop();
+				held.resolve({ board: null, status: "ok", roots: [] });
+				reader.mockRestore();
+				modems.mockRestore();
+			}
+		},
+	);
+	for (const [method, credentials] of [
 		["password", () => ({ password: PASSWORD, persistent_token: false })],
 		[
 			"token",
 			() => ({ token: issueKioskSessionToken(), persistent_token: true }),
 		],
-	])(
-		"a %s sign-in gets the stream state before a snapshot that cannot be built",
-		async (_, credentials) => {
-			updateStatus(true);
-			seedStreamLifecycleState("streaming");
-			const modems = spyOn(
-				modemStatus,
-				"buildModemsWireMessage",
-			).mockImplementation(() => {
-				throw new Error("unreadable modem row");
-			});
-			try {
-				const page = await connect();
-				await page.call("login", ["auth", "login"], credentials());
-				await page.drain();
+	] as const) {
+		test.each([
+			{ cache: "present", wire: present },
+			{ cache: "unavailable", wire: unavailable },
+			{ cache: "miss", wire: undefined },
+		])(
+			`${method} sign-in with failed inventory: one reply, stream first, USB fallback ($cache)`,
+			async ({ wire }) => {
+				seedUsb(structuredClone(wire));
+				updateStatus(true);
+				seedStreamLifecycleState("streaming");
+				const guest = await connect();
+				const peer = await connect();
+				await peer.call("login", ["auth", "login"], credentials());
+				await peer.drain();
+				expect(peer.frames[0]).toMatchObject({ result: { success: true } });
+				expect(peer.frames.filter(({ id }) => id === "login")).toHaveLength(1);
+				expect(usbFrames(peer.frames)).toHaveLength(wire ? 1 : 0);
+				if (wire) {
+					expect(streamFacts(peer.frames).at(-1)?.status).toMatchObject({
+						usb_devices: wire,
+					});
+				}
+				const heard = peer.frames.length;
+				const modems = spyOn(
+					modemStatus,
+					"buildModemsWireMessage",
+				).mockImplementation(() => {
+					throw new Error("unreadable modem row");
+				});
+				try {
+					const page = await connect();
+					await page.call("login", ["auth", "login"], credentials());
+					await page.drain();
+					await Promise.all([guest.drain(), peer.call("after", ["none"])]);
 
-				expect(page.frames[0]).toMatchObject({
-					id: "login",
-					result: { success: true },
-				});
-				expect(page.frames[1]).toEqual({
-					status: {
-						is_streaming: true,
-						stream_lifecycle: "streaming",
-						...noStopWarning,
-					},
-				});
-				expect(streamFacts(page.frames)).toHaveLength(1);
-			} finally {
-				modems.mockRestore();
-			}
-		},
-	);
+					expect(page.frames[0]).toMatchObject({
+						id: "login",
+						result: { success: true },
+					});
+					expect(page.frames[1]).toEqual({
+						status: {
+							is_streaming: true,
+							stream_lifecycle: "streaming",
+							...noStopWarning,
+						},
+					});
+					expect(streamFacts(page.frames)).toHaveLength(1);
+					expect(modems).toHaveBeenCalled();
+					expect(guest.frames.map(({ id }) => id)).toEqual(["drain"]);
+					expect(usbFrames(guest.frames)).toEqual([]);
+					expect(usbFrames(peer.frames.slice(heard))).toEqual([]);
+					expect(streamFacts(peer.frames.slice(heard))).toEqual([]);
+
+					const fallback = wire ? [{ status: { usb_devices: wire } }] : [];
+					expect({
+						loginReplies: page.frames.filter(({ id }) => id === "login").length,
+						usb: usbFrames(page.frames),
+					}).toEqual({ loginReplies: 1, usb: fallback });
+					expect(
+						page.frames
+							.slice(2)
+							.filter((frame) => !("id" in frame) && !("seq" in frame)),
+					).toEqual(fallback);
+					if (wire) {
+						const published: UsbDevicesWire[] = [];
+						expect(
+							deliverUsbDevicesWire(structuredClone(wire), (next) =>
+								published.push(next),
+							),
+						).toBe(false);
+						expect(published).toEqual([]);
+					} else {
+						expect(getUsbDevicesWire()).toBeUndefined();
+					}
+				} finally {
+					modems.mockRestore();
+				}
+			},
+		);
+	}
 
 	test("reports the old Stop as unconfirmed even if the recovered device's inventory cannot hydrate", async () => {
 		seedStreamLifecycleState("stop_failed");
@@ -365,8 +501,16 @@ describe("the first frame after a sign-in", () => {
 		expect(hydration.at(-1)).toMatchObject({
 			notification: { remove: [{ id: "ui-out-of-date" }] },
 		});
+		// The authenticated push adds the cached USB tree, which is not part of
+		// `getStatus`.
+		expect(page.frames.filter(({ id }) => id === "login")).toHaveLength(1);
+		expect(usbFrames(page.frames)).toHaveLength(1);
+		expect(getUsbDevicesWire()).toEqual(present);
 		expect(hydration.find((frame) => "status" in frame)).toEqual({
-			status: snapshot.status,
+			status: {
+				...snapshot.status,
+				usb_devices: getUsbDevicesWire(),
+			},
 		});
 	});
 
@@ -393,6 +537,7 @@ describe("the first frame after a sign-in", () => {
 		expect(page.frames[1]).toMatchObject({ result: { success: false } });
 		expect(JSON.stringify(page.frames)).not.toContain("is_streaming");
 		expect(JSON.stringify(page.frames)).not.toContain("stream_lifecycle");
+		expect(JSON.stringify(page.frames)).not.toContain("usb_devices");
 	});
 
 	test("an unconfigured device tells a signed-out page only to set a password", async () => {
@@ -407,6 +552,7 @@ describe("the first frame after a sign-in", () => {
 
 		expect(page.frames[0]).toEqual({ status: { set_password: true } });
 		expect(streamFacts(page.frames)).toEqual([]);
+		expect(JSON.stringify(page.frames)).not.toContain("usb_devices");
 	});
 
 	test("goes to the page that signed in and to no other page", async () => {
@@ -427,5 +573,8 @@ describe("the first frame after a sign-in", () => {
 		expect(streamFacts(page.frames)).toHaveLength(2);
 		expect(streamFacts(peer.frames.slice(heard))).toEqual([]);
 		expect(guest.frames.map(({ id }) => id)).toEqual(["drain"]);
+		expect(usbFrames(page.frames)).toHaveLength(1);
+		expect(usbFrames(peer.frames.slice(heard))).toEqual([]);
+		expect(usbFrames(guest.frames)).toEqual([]);
 	});
 });

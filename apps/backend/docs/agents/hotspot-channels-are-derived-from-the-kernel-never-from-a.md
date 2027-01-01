@@ -109,9 +109,11 @@ them.
   `checkWirelessRegdbSupport` probes `/lib/firmware/regulatory.db` (modern) and
   `/usr/lib/crda/regulatory.bin` (legacy), fails closed, and warns at boot when
   neither is present — without a database the kernel keeps the world domain and
-  `iw reg set` is inert. The `iw` binary gap is separately real: `wireless-tools`
-  ships only the legacy WEXT `iwconfig`/`iwlist` binaries, NOT `iw` (see
-  `image-building-pipeline/AGENTS.md` → "`iw` in `shared.list`").
+  `iw reg set` is inert. The separate `iw` package supplies the nl80211 tool
+  for regulatory settings and channel reads. `wireless-tools` supplies legacy
+  WEXT tools such as `iwconfig` and `iwlist`, not `iw`. The image lists both
+  [required packages in shared.list](https://github.com/CERALIVE/image-building-pipeline/blob/master/manifests/packages/shared.list#L137-L150).
+  See the [package decisions, rows 23 and 45](https://github.com/CERALIVE/image-building-pipeline/blob/master/manifests/packages/removed.md#verdict-table-48-rows--one-per-frozen-snapshot-package) for `iw` and `wireless-regdb`.
 - **Board safety.** `buildRegdomainRestoreCommand` constructs a `systemd-run
   --unit=dqw3-net-restore --on-active=10min … iw reg set <pre-state>` timer, armed
   BEFORE any mutation so a drill that loses its operator still returns the radio to
@@ -123,4 +125,3 @@ convention shared with `ssh.ts` / `software-updates.ts`), so no test can move th
 host's own regulatory domain. Coverage: `tests/wifi-regdomain-channels.test.ts`,
 driven by real-shaped `iw phy` transcripts in `tests/fixtures/wifi/` (world / ES /
 US / legacy-flag / 6 GHz).
-

@@ -175,6 +175,8 @@ export function reconcilePersistedDeviceMode(
 	const { source_orientation: orientation, oriented_output: saved } = config;
 	const target = {
 		sourceId: findSavedSource(config, sources)?.id,
+		pipeline: config.pipeline,
+		videoCodec: config.video_codec,
 		resolution: config.resolution,
 		framerate: config.framerate,
 		// As a Start opens it. The row says another one for a pick saved without an identity.

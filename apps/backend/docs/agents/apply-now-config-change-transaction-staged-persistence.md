@@ -23,8 +23,8 @@ this is the CeraUI half.
 member of `streamingConfigInputSchema`, because it is never persisted and never
 echoed in `applied`). Absent/false is the unchanged apply-on-next-start path, so
 no existing caller changes behaviour and a save can never restart a live
-broadcast by itself. `apply_now` degrades to an ordinary save — it never
-dispatches a transaction — only while the session is settled `idle`. Every
+broadcast by itself. Only while the session is settled `idle` can `apply_now`
+without `temporary_output_for` fall back to an ordinary save. Every
 other lifecycle state (`starting`, `streaming`, `reconfiguring`, `stopping`,
 `stop_failed`, `reconciling`) is a stream on air, an engine transaction in
 flight or a session not yet settled, so the save keeps its restart fields back
@@ -277,7 +277,47 @@ three classification branches), `tests/config-change-orchestrator.test.ts`
 `tests/stream-stop-authority.test.ts` (legacy late Idle, scoped fresh producing
 proof, nested reply identity/terminality and settings on disk).
 
-**STAGED PERSISTENCE — `config.json` describes what the ENGINE IS RUNNING.**
+### Current stream only [EXISTS]
+
+`live-program-output.ts` checks a camera resize or rate edit against the
+running output, not the capture pad. The connection that launched or adopted
+the stream must advertise `live-program-output`. A fresh producing status for
+that stream must identify a live camera and explicitly rule out passthrough.
+During a degraded layout's brief loss of its main, the sole surviving input
+can supply the pipeline limits without becoming a new pick. The engine checks
+its graph at admission. Older engines keep native validation.
+
+A switch, a change, a Stop, another stream, a lost connection or a full status
+that no longer proves the program ends that evidence. A status without
+`active_encode`, such as a buffering report, leaves it as it was if the same
+connection still names the same running stream. It never renews it: evidence
+expires five seconds after the full status that supplied it. After `applied`,
+the next full status proves the new output. Events read while taking over a
+running stream count in the order received, as if they had come one read later.
+
+CeraUI issues a new `program_session` for each stream binding. Encoder Settings
+and Match return it as `temporary_output_for` for output-only edits. Before
+staging, require the same streaming session and a still-temporary change.
+Reject a late request after Stop, replacement, loss of support or a change
+to native eligibility. It cannot fall through to a preset save. Neither the
+engine delta nor the saved config contains the binding.
+
+If the edited pair cannot be saved as a native preset for the same camera
+and pipeline, Apply now accepts only size and rate together or either alone.
+It rejects other edits in that request before any write. It sends only the
+requested axes. Omission of a relay protocol is not a destination change.
+On Applied the reply echoes the supplied axes without a saved confirmation.
+`getConfig` still returns the saved preset.
+
+For example, a camera offering only MJPEG 1080p60 can feed a 720p30 program.
+`liveOutput` records that pair beside the armed launch config, never inside
+it. Only the engine reports what is actually running. Camera recovery and
+adoption of that same engine stream keep the program. A new engine stream,
+including crash restoration, uses its compatible launch settings and size
+lock. No second Apply is sent. An ordinary Stop and Start uses the saved
+settings, including later preferences. See `live-program-output.test.ts`.
+
+**STAGED PERSISTENCE: `config.json` holds accepted settings for the next Start.**
 `config-change-staging.ts` holds the apply-now candidate in memory plus an
 on-disk marker (`config.inflight.json`, atomic write). The candidate holds the
 restart-requiring fields AND what routing derives from them: the capture mode

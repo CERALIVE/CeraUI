@@ -191,6 +191,7 @@ export function classifyConfigChangeDispatchError(
 
 export type ApplyNowGate = {
 	readonly isStreamLive: () => boolean;
+	readonly liveProgram?: CerastreamBackend["liveProgram"];
 	/** The running stream's engine takes a live `picture_shape`; absent means it does not. */
 	readonly takesPictureShape?: () => boolean;
 	readonly prepareCaptureSelectionClear?: () => Promise<void>;
@@ -253,14 +254,22 @@ export function createApplyNowGate(
 	};
 }
 
-const productionGate = createApplyNowGate(
-	{
-		snapshot: getStreamSessionSnapshot,
-		changeConfig: changeStreamSessionConfig,
+const productionGate: ApplyNowGate = {
+	liveProgram: () => {
+		const program = getStreamingBackend().liveProgram();
+		if (program && getStreamSessionSnapshot().state !== "streaming")
+			return { caps: program.caps, encode: program.encode };
+		return program;
 	},
-	() => getStreamingBackend().refreshCapabilities(),
-	() => getStreamingBackend().takesPictureShape(),
-);
+	...createApplyNowGate(
+		{
+			snapshot: getStreamSessionSnapshot,
+			changeConfig: changeStreamSessionConfig,
+		},
+		() => getStreamingBackend().refreshCapabilities(),
+		() => getStreamingBackend().takesPictureShape(),
+	),
+};
 
 let activeGate: ApplyNowGate = productionGate;
 

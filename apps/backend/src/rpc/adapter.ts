@@ -16,6 +16,8 @@ import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { logger, logRedact } from "../helpers/logger.ts";
 import { isRuntimeConfigAvailable } from "../modules/config.ts";
 import { stopFollow } from "../modules/device-logs/follow.ts";
+import { replayAuthenticatedUsbDevices } from "../modules/devices/usb-devices-wire.ts";
+import { usbHistoryStatus } from "../modules/devices/usb-monitor.ts";
 import { SHARING_DIAG_EVENT } from "../modules/network/sharing-diag/status.ts";
 import { getAudioOffActive } from "../modules/streaming/audio-mix-status.ts";
 import {
@@ -181,7 +183,14 @@ export async function handleORPCMessage(
 
 		// Handle post-login actions
 		if (label === "auth.login" && (result as { success: boolean })?.success) {
-			sendInitialStatusToClient(ws);
+			try {
+				sendInitialStatusToClient(ws);
+			} catch {
+				// Login already replied. A failed push is not an RPC failure.
+				logger.error("rpc: post-login initial hydration failed", {
+					module: "rpc.adapter",
+				});
+			}
 		}
 	} catch (error) {
 		const validation = extractValidationDetails(error);
@@ -223,11 +232,13 @@ export async function handleORPCMessage(
 				error: {
 					// logRedact keeps a secret-shaped message from leaking to the client.
 					message: String(logRedact(rawMessage)),
-					code: updateStartupPending
-						? error.code
-						: isValidation
-							? "VALIDATION_ERROR"
-							: "INTERNAL_ERROR",
+					code:
+						updateStartupPending ||
+						(error instanceof ORPCError && error.code === "UNAUTHORIZED")
+							? error.code
+							: isValidation
+								? "VALIDATION_ERROR"
+								: "INTERNAL_ERROR",
 					...(updateStartupPending ? { retryable: true } : {}),
 					...(fields.length > 0 ? { fields } : {}),
 					...(stage ? { stage } : {}),
@@ -251,7 +262,19 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 		...streamStopRestartStatus(),
 		audio_off_active: streaming ? getAudioOffActive() : undefined,
 	} satisfies StatusResponseMessage);
-	const initialStatus = buildInitialStatus();
+	let initialStatus: ReturnType<typeof buildInitialStatus>;
+	try {
+		initialStatus = buildInitialStatus();
+	} catch (error) {
+		const fallback = replayAuthenticatedUsbDevices(usbHistoryStatus());
+		if (
+			ws.data.isAuthenticated &&
+			(fallback.usb_devices !== undefined || fallback.usb_events !== undefined)
+		) {
+			sendToClient(ws, "status", fallback);
+		}
+		throw error;
+	}
 
 	sendToClient(ws, "config", configMessage(initialStatus.config));
 	rememberConfigSent(initialStatus.config);
@@ -264,7 +287,10 @@ function sendInitialStatusToClient(ws: AppWebSocket): void {
 	if (initialStatus.relays) {
 		sendToClient(ws, "relays", initialStatus.relays);
 	}
-	sendToClient(ws, "status", initialStatus.status);
+	sendToClient(ws, "status", {
+		...replayAuthenticatedUsbDevices(initialStatus.status),
+		...usbHistoryStatus(),
+	});
 	sendToClient(ws, "netif", initialStatus.netif);
 	sendToClient(ws, "uplinks", initialStatus.uplinks);
 	sendToClient(ws, "uplink-steering", initialStatus.uplinkSteering);

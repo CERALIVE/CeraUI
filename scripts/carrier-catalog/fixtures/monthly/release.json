@@ -1,0 +1,8 @@
+{
+	"channel": "android17-qpr2-release",
+	"newChannels": ["android18-release"],
+	"revision": "1111111111111111111111111111111111111111",
+	"date": "2026-12-30",
+	"remove": "    mccmnc: \"52507\"\n",
+	"sha256": "afaad1e2e6e729f620a61cb250789c7c080a974b9c48548d656bf2b44d15110a"
+}

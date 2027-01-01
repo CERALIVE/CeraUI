@@ -34,7 +34,7 @@
  *   - `active_encode.frames_emitted` + `pipeline_playing` (Todo 19, schema 0.7.0) →
  *     `getActiveEncodeLiveness()`, the truthful frame-advancement signal the health
  *     rollup consumes (a monotonic counter increasing across two consecutive status
- *     heartbeats = advancing; a flat counter = a stalled encode). Idle/legacy → the
+ *     heartbeats = advancing; a flat counter for a frame interval = stalled). Idle/legacy → the
  *     cache is cleared/absent so the fields simply stay undefined.
  *
  * WHAT CLEARS THE CACHES — a SESSION boundary, never a CONNECTION blip.
@@ -138,9 +138,8 @@ export interface ActiveEncodeLiveness {
 	/** The last-reported cumulative egress-buffer counter. */
 	framesEmitted: number | undefined;
 	/**
-	 * Whether the counter INCREASED between the two most recent `status` events
-	 * carrying it. `undefined` until two such events have been observed (the
-	 * single-read window at stream start).
+	 * Whether the counter increased. An early repeat during frame flow keeps
+	 * the previous verdict, including `undefined` on the first reading.
 	 */
 	framesAdvancing: boolean | undefined;
 	/** Whether the pipeline was in GStreamer PLAYING on the last `status` event. */
@@ -159,9 +158,7 @@ export interface ActiveEncodeLiveness {
  * one with no `active_encode`, so a bare/legacy heartbeat never clobbers a known
  * value. Each field is independently optional (a legacy engine omits both).
  */
-export function readLivenessFromEvent(
-	msg: unknown,
-): { framesEmitted?: number; pipelinePlaying?: boolean } | undefined {
+export function readLivenessFromEvent(msg: unknown) {
 	if (typeof msg !== "object" || msg === null) return undefined;
 	const params = (msg as { params?: unknown }).params;
 	if (typeof params !== "object" || params === null) return undefined;
@@ -170,7 +167,15 @@ export function readLivenessFromEvent(
 	if (typeof ae !== "object" || ae === null) return undefined;
 	const frames = (ae as { frames_emitted?: unknown }).frames_emitted;
 	const playing = (ae as { pipeline_playing?: unknown }).pipeline_playing;
-	const out: { framesEmitted?: number; pipelinePlaying?: boolean } = {};
+	const fps = "framerate" in ae ? ae.framerate : undefined;
+	const out: {
+		framesEmitted?: number;
+		pipelinePlaying?: boolean;
+		framerate?: number;
+	} = {};
+	if (typeof fps === "number" && Number.isFinite(fps) && fps >= 1) {
+		out.framerate = fps;
+	}
 	if (typeof frames === "number" && Number.isFinite(frames) && frames >= 0) {
 		out.framesEmitted = frames;
 	}
@@ -192,6 +197,7 @@ export function framesAdvancedBetween(
 }
 
 let cachedLiveness: ActiveEncodeLiveness | undefined;
+let countSinceMs = 0;
 
 /**
  * The live session's frame-liveness telemetry, or `undefined` when no `status`
@@ -223,10 +229,19 @@ function ingestLiveness(msg: unknown, now: number = Date.now()): void {
 	if (live === undefined) return;
 	const previousCount = cachedLiveness?.framesEmitted;
 	const framesEmitted = live.framesEmitted ?? previousCount;
+	// Camera transitions can arrive between frames. Anchor to the first sight
+	// of this count, not the last status, so a burst cannot hide a stall.
+	if (framesEmitted !== previousCount) countSinceMs = now;
+	const earlyRepeat =
+		cachedLiveness?.produced &&
+		live.framesEmitted === previousCount &&
+		live.framerate !== undefined &&
+		now >= countSinceMs &&
+		now - countSinceMs < 1_000 / live.framerate;
 	const framesAdvancing =
-		live.framesEmitted !== undefined
-			? framesAdvancedBetween(previousCount, live.framesEmitted)
-			: cachedLiveness?.framesAdvancing;
+		live.framesEmitted === undefined || earlyRepeat
+			? cachedLiveness?.framesAdvancing
+			: framesAdvancedBetween(previousCount, live.framesEmitted);
 	const pipelinePlaying =
 		live.pipelinePlaying ?? cachedLiveness?.pipelinePlaying;
 	cachedLiveness = {

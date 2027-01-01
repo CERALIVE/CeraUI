@@ -78,8 +78,8 @@ The backend accepts only one message format per direction:
 {
   "id": "req_42_1717430000000",
   "error": {
-    "message": "Unauthorized",
-    "code": "INTERNAL_ERROR"
+    "message": "Authentication required",
+    "code": "UNAUTHORIZED"
   }
 }
 ```

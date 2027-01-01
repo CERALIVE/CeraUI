@@ -161,7 +161,8 @@ export default defineConfig({
     ? ciWebServers
     : [
         {
-          command: 'bun run --filter frontend dev',
+          // Only real local runs need the production assets, not --list discovery.
+          command: 'bun run --filter frontend build && bun run --filter frontend dev',
           port: DEV_PORT,
           reuseExistingServer: false,
           timeout: 120_000,

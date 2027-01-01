@@ -64,6 +64,8 @@ import type {
 	LogRetention,
 	LogStorage,
 	LogStorageOutput,
+	ModemApnHelpInput,
+	ModemApnHelpOutput,
 	ModemBandsInput,
 	ModemBandsOutput,
 	ModemCapabilitiesOutput,
@@ -172,7 +174,11 @@ import { nextBackoffDelay } from "./backoff";
 import { parseServerPing, shouldForceCloseHalfOpen } from "./half-open";
 import { createHeartbeatTracker, HEARTBEAT_THRESHOLD_MS } from "./heartbeat";
 import { NotSentError, RpcError, type RpcErrorEnvelope } from "./rpc-error";
-import { CallTimeoutError, RPC_CALL_TIMEOUT_MS } from "./rpc-timeouts";
+import {
+	CallTimeoutError,
+	LIVE_APPLY_TIMEOUT_MS,
+	RPC_CALL_TIMEOUT_MS,
+} from "./rpc-timeouts";
 import { nextSocketEpoch } from "./socket-epoch.svelte";
 
 export class ConnectionResetError extends Error {
@@ -667,13 +673,6 @@ const PROCEDURE_TIMEOUT_MS: Readonly<Record<string, number>> = {
 	"logs.clearAll": 210_000,
 };
 
-/**
- * A live Apply answers once the engine settled it: at most 82 s on the device,
- * then a few more to look up its receipt. Giving up earlier would report a
- * change as failed that still goes through.
- */
-const LIVE_APPLY_TIMEOUT_MS = 95_000;
-
 function callTimeout(path: string[], input: unknown): number | undefined {
 	const procedure = path.join(".");
 	if (
@@ -814,6 +813,10 @@ export interface TypedRPC {
 	};
 	modems: {
 		getAll: () => Promise<unknown>;
+		getApnHelp: (input: ModemApnHelpInput) => Promise<ModemApnHelpOutput>;
+		getRadioHealth: () => Promise<
+			Record<string, import("@ceraui/rpc/schemas").RadioHealth>
+		>;
 		configure: (input: ModemConfigInput) => Promise<ModemConfigOutput>;
 		scan: (input: ModemScanInput) => Promise<ModemScanOutput>;
 		unlockSim: (input: SimUnlockInput) => Promise<SimUnlockOutput>;

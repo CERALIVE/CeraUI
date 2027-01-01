@@ -58,15 +58,13 @@ mkdir -p "$TEMP_DIR"
 
 echo "📂 Preparing distribution files..."
 
-# Copy all distribution files
-cp -r dist/* "$TEMP_DIR/" 2>/dev/null || true
+cp -r dist/ceralive dist/public "$TEMP_DIR/"
+bash "$BUILD_REPO_ROOT/scripts/build/copy-deployment.sh" "$TEMP_DIR"
+bash "$BUILD_REPO_ROOT/scripts/build/stage-carriers.sh" "$TEMP_DIR"
 
 # The build identity the bundle names on its socket, installed beside the backend.
 assert_bundle_build_id "$TEMP_DIR/public"
 printf '%s\n' "$CERAUI_BUILD_ID" > "$TEMP_DIR/build-id"
-
-# Remove temporary directories from the package
-rm -rf "$TEMP_DIR"/compressed "$TEMP_DIR"/belabox-* 2>/dev/null || true
 
 # Create installation script
 cat > "$TEMP_DIR/install.sh" << 'EOF'
@@ -113,6 +111,11 @@ cp -r public/* "$DESTDIR/var/www/ceralive/"
 # UI page's build with.
 cp build-id "$DESTDIR/opt/ceralive/build-id"
 
+for file in usr/share/ceralive/carriers/v1.json usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt; do
+    install -d -m0755 "$DESTDIR/${file%/*}"
+    install -m0644 -T "$file" "$DESTDIR/$file"
+done
+
 # Install configuration
 echo "⚙️  Installing configuration..."
 mkdir -p "$DESTDIR/etc/ceralive"
@@ -151,29 +154,43 @@ set -e
 echo "🗑️  Uninstalling CeraUI system..."
 
 # Check if running as root
-if [[ $EUID -ne 0 ]]; then
+DESTDIR="${DESTDIR:-}"
+if [[ -z "$DESTDIR" && $EUID -ne 0 ]]; then
    echo "❌ This script must be run as root (use sudo)"
    exit 1
 fi
 
 # Stop and disable service
-systemctl stop ceralive.service 2>/dev/null || true
-systemctl disable ceralive.service 2>/dev/null || true
+if [[ -z "$DESTDIR" ]]; then
+    systemctl stop ceralive.service 2>/dev/null || true
+    systemctl disable ceralive.service 2>/dev/null || true
+fi
 
 # Remove systemd files
-rm -f /etc/systemd/system/ceralive.service
-rm -f /etc/systemd/system/ceralive.socket
+rm -f "$DESTDIR/etc/systemd/system/ceralive.service"
+rm -f "$DESTDIR/etc/systemd/system/ceralive.socket"
 
 # Remove udev rules
-rm -f /etc/udev/rules.d/98-ceralive-audio.rules
-rm -f /etc/udev/rules.d/99-ceralive-check-usb-devices.rules
+rm -f "$DESTDIR/etc/udev/rules.d/98-ceralive-audio.rules"
+rm -f "$DESTDIR/etc/udev/rules.d/99-ceralive-check-usb-devices.rules"
 
 # Remove binary and scripts
-rm -f /usr/local/bin/ceralive
-rm -f /usr/local/bin/override-ceralive.sh
-rm -f /usr/local/bin/reset-to-default.sh
+rm -f "$DESTDIR/usr/local/bin/ceralive"
+rm -f "$DESTDIR/usr/local/bin/override-ceralive.sh"
+rm -f "$DESTDIR/usr/local/bin/reset-to-default.sh"
+rm -f "$DESTDIR/usr/share/ceralive/carriers/v1.json"
+rm -f "$DESTDIR/usr/share/doc/ceralive-device/carriers/THIRD_PARTY_NOTICES.txt"
 
 # Remove web files
+if [[ -n "$DESTDIR" ]]; then
+    # Only remove archive members in a shared staging root.
+    shopt -s globstar nullglob
+    for file in public/**; do
+        [[ -d "$file" ]] || rm -f "$DESTDIR/var/www/ceralive/${file#public/}"
+    done
+    rm -f "$DESTDIR/opt/ceralive/build-id"
+    exit 0
+fi
 rm -rf /var/www/ceralive
 
 # Remove configuration (ask user)
@@ -218,6 +235,7 @@ cat > "$TEMP_DIR/build-info.json" << EOF
     "Systemd service files (ceralive.service)",
     "Udev rules for hardware detection",
     "Installation and uninstallation scripts",
+    "Offline carrier examples and third-party notices",
     "Configuration files"
   ]
 }
@@ -248,6 +266,7 @@ This package was built using advanced optimization techniques:
 - \`*.service\`, \`*.socket\` - Systemd service files
 - \`*.rules\` - Udev rules for hardware detection
 - \`config.json\` - Default configuration
+- \`usr/share/\` - Offline carrier examples and third-party notices
 - \`install.sh\` - Automated installation script
 - \`uninstall.sh\` - Automated uninstallation script
 

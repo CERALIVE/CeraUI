@@ -16,6 +16,10 @@
  *  - …but EMPTY AND UNTOUCHED IS A THIRD THING, and conflating it with the second
  *    is how a partial save drops a bound the operator never looked at. See
  *    {@link diffUsagePolicyWireFields}.
+ *  - WHAT THE DEVICE STORES AND WHAT THE OPERATOR TYPED ARE TWO FACTS. One open
+ *    form can send several saves whose answers come late or out of order, so the
+ *    first is tracked per bound in {@link KnownUsagePolicy} and the second is
+ *    only ever read off the form.
  */
 
 /** The dialog's editable representation. Empty string means "not set". */
@@ -115,24 +119,176 @@ export function toUsagePolicyWireFields(
  * what separates "still empty because nobody typed here" from "emptied on
  * purpose": only the second is a `null`, and only the seeded baseline can tell
  * them apart.
+ *
+ * A baseline of `undefined` is a bound nobody can vouch for, because a save sent
+ * it and has no answer. It is stated again rather than assumed.
  */
 export function diffUsagePolicyWireFields(
-	seeded: UsagePolicyForm,
+	seeded: Readonly<Record<UsagePolicyBound, string | undefined>>,
 	current: UsagePolicyForm,
 ): UsagePolicyWireFields | undefined {
 	if (isThresholdInvalid(current.thresholdGb)) return undefined;
 	const day = parseCycleDay(current.cycleDay);
 	if (day === INVALID) return undefined;
 
-	const dayTouched = current.cycleDay.trim() !== seeded.cycleDay.trim();
-	const thresholdTouched =
-		current.thresholdGb.trim() !== seeded.thresholdGb.trim();
-
 	return {
-		...(dayTouched ? { data_usage_cycle_day: day } : {}),
-		...(thresholdTouched
+		...(differs(seeded.cycleDay, current.cycleDay)
+			? { data_usage_cycle_day: day }
+			: {}),
+		...(differs(seeded.thresholdGb, current.thresholdGb)
 			? { data_usage_threshold_bytes: parseThresholdBytes(current.thresholdGb) }
 			: {}),
+	};
+}
+
+export type UsagePolicyBound = keyof UsagePolicyForm;
+
+function differs(stored: string | undefined, value: string): boolean {
+	return stored === undefined || stored.trim() !== value.trim();
+}
+
+/**
+ * What one open form knows about a bound the device stores.
+ *
+ * Saves are answered one by one and in any order, so each unanswered save is kept
+ * by number. Refusing one says nothing about another that may still have landed.
+ */
+interface KnownBound {
+	/** The last value the device vouched for, before any unanswered save. */
+	readonly settled: string;
+	/** The save that reported `settled`. An older receipt is not news. */
+	readonly asOf: number;
+	/** Saves that sent this bound and have no answer. Each may have stored it. */
+	readonly unanswered: readonly number[];
+	/** The newest receipt, held while a later save that sent this bound is unanswered. */
+	readonly receipt?: {
+		readonly save: number;
+		readonly sent: string;
+		readonly stored: string;
+	};
+}
+export type KnownUsagePolicy = Readonly<Record<UsagePolicyBound, KnownBound>>;
+
+function eachBound<T>(
+	read: (bound: UsagePolicyBound) => T,
+): Record<UsagePolicyBound, T> {
+	return { cycleDay: read("cycleDay"), thresholdGb: read("thresholdGb") };
+}
+
+/** A form just read from the device. Answers to saves before `asOf` are not its. */
+export function knownFromForm(
+	form: UsagePolicyForm,
+	asOf: number,
+): KnownUsagePolicy {
+	return eachBound((bound) => ({
+		settled: form[bound],
+		asOf,
+		unanswered: [],
+	}));
+}
+
+function storedBound(known: KnownBound): string | undefined {
+	return known.unanswered.length === 0 ? known.settled : undefined;
+}
+
+export function storedBounds(
+	known: KnownUsagePolicy,
+): Record<UsagePolicyBound, string | undefined> {
+	return eachBound((bound) => storedBound(known[bound]));
+}
+
+/** Does the operator have an edit here that the device is not known to hold? */
+export function hasBoundEdit(
+	known: KnownUsagePolicy,
+	form: UsagePolicyForm,
+	bound: UsagePolicyBound,
+): boolean {
+	return differs(storedBound(known[bound]), form[bound]);
+}
+
+/** The save numbered `save` sent `change`, so those bounds are unknown until it is answered. */
+export function knownAfterSend(
+	known: KnownUsagePolicy,
+	change: UsagePolicyWireFields,
+	save: number,
+): KnownUsagePolicy {
+	const sent = (bound: KnownBound) => ({
+		...bound,
+		unanswered: [...bound.unanswered, save],
+	});
+	return {
+		cycleDay:
+			change.data_usage_cycle_day === undefined
+				? known.cycleDay
+				: sent(known.cycleDay),
+		thresholdGb:
+			change.data_usage_threshold_bytes === undefined
+				? known.thresholdGb
+				: sent(known.thresholdGb),
+	};
+}
+
+/**
+ * The save numbered `save` was answered. `stored` is the device's full snapshot
+ * after it, or absent when the device refused it and so stored nothing.
+ */
+export function knownAfterAnswer(
+	known: KnownUsagePolicy,
+	form: UsagePolicyForm,
+	answer: {
+		readonly save: number;
+		readonly sent: UsagePolicyForm;
+		readonly stored?: UsagePolicyForm | undefined;
+	},
+): { readonly known: KnownUsagePolicy; readonly form: UsagePolicyForm } {
+	const { save, sent, stored } = answer;
+	const answered = eachBound((bound) => {
+		const before = known[bound];
+		if (stored === undefined) {
+			const unanswered = before.unanswered.filter((order) => order !== save);
+			return settleBound({ ...before, unanswered }, form[bound]);
+		}
+		if (save < (before.receipt?.save ?? before.asOf)) {
+			return { known: before, value: form[bound] };
+		}
+		const receipt = { save, sent: sent[bound], stored: stored[bound] };
+		return settleBound({ ...before, receipt }, form[bound]);
+	});
+	return {
+		known: eachBound((bound) => answered[bound].known),
+		form: eachBound((bound) => answered[bound].value),
+	};
+}
+
+/**
+ * Act on the held receipt once no later save could have replaced what it says.
+ *
+ * A bound without an edit follows the device in BOTH places, the form and the
+ * baseline. Moving only one of them would make an untouched bound look edited,
+ * and the next save would write it. An edit stays on the form, and only the
+ * baseline under it moves.
+ *
+ * The exception is a bound the form showed as not set. The operator never saw the
+ * value reported now, so emptying the field again is undoing, not clearing.
+ */
+function settleBound(
+	known: KnownBound,
+	value: string,
+): { readonly known: KnownBound; readonly value: string } {
+	const { receipt } = known;
+	if (!receipt || known.unanswered.some((save) => save > receipt.save)) {
+		return { known, value };
+	}
+	const stored = storedBound(known);
+	const follows = !differs(stored, value) || value === receipt.sent;
+	const neverShown = stored === "" && !follows;
+	return {
+		known: {
+			settled: neverShown ? "" : receipt.stored,
+			asOf: receipt.save,
+			unanswered: [],
+		},
+		value: follows ? receipt.stored : value,
 	};
 }
 

@@ -147,6 +147,22 @@ also covers its component tree, including component-local TypeScript configs;
 therefore a change to an inherited compiler option invalidates the affected
 cache before packaging.
 
+### Compressed SPA files [EXISTS; host-tested]
+
+The production frontend build writes a gzip copy (`<file>.gz`) beside every text
+file of 1 KiB or more in `dist/public` (`apps/frontend/vite.compress.ts`), after
+the service worker is generated, so the copies are not in its precache list. The
+backend sends the copy when the client accepts gzip and does not prefer the
+plain file. An explicit gzip refusal takes precedence over a wildcard. Byte
+ranges use the plain file. If the client refuses every available version,
+the backend returns `406 Not Acceptable` with `Cache-Control: no-store`.
+Both versions carry `Vary: Accept-Encoding` when a compressed copy exists.
+
+Files under `assets/` with Vite's eight-character hash suffix are served as
+immutable for a year. Everything else, `index.html` and `sw.js` included, is
+served with `no-cache`, so the HTTP cache must revalidate before reuse. The copies
+add about 1.2 MB to the installed SPA.
+
 ## Versioning
 
 CeraUI uses **Calendar Versioning (CalVer)** with automatic version detection.
@@ -375,8 +391,14 @@ bun run test:build-check-shape
 
 ### Prerequisites
 
+Use Node.js 26 and Bun 1.5.0 from the CeraUI checkout root. Debian packaging
+also needs Ruby, its development headers, a C/C++ toolchain and FPM. Use an
+isolated build environment: gem installation changes it and the full build
+replaces `dist/`. Choose one target architecture. Building is not installation
+on a device or publication. See [release jobs](#jobs) for CI requirements.
+
 ```bash
-# Node.js 24
+# Node.js 26
 node --version
 
 # Bun (package manager + backend compilation)
@@ -528,5 +550,13 @@ executes the built message functions for every shipped locale, comparing against
 the catalogs with deterministic interpolation inputs. Missing keys or mismatched
 text fail the build; source-only registry tests are not a substitute. See the
 [guard's coverage and layout contract](../scripts/ci/NOTIFICATION-BUNDLE.md).
-This does not prove deployed static-file or browser-cache provenance. No labels
-or translations change, so EN/es-419 user documentation is unaffected.
+This does not prove deployed static-file or browser-cache provenance.
+
+The device build uses `apps/frontend/vite.locale.ts` to share the ordered
+message keys across languages. Each language has one hashed JavaScript file.
+The app loads the selected language and shell keys together, then registers
+the service worker for a complete offline installation. Check the generated
+manifest with `bun apps/frontend/scripts/check-precache.mjs`. The initial-route
+budget counts HTML-linked JavaScript, not every file awaited before mount.
+`locale-transfer.spec.ts` checks actual page requests separately from the
+worker installation and update checks in `locale-offline.spec.ts`.

@@ -243,4 +243,27 @@ describe("a refused radio write is never reported as saved", () => {
 		});
 		expect(getModem(2)?.network_type.active).toBe("5g4g3g");
 	});
+
+	// "write_failed" covers two writes, so the dialog must not say nothing changed.
+	test("a refused mode leaves the new APN stored", async () => {
+		const outcome = await applyModemConfig(
+			{ ...MSG, autoconfig: false, apn: "new.apn" },
+			deps(false),
+		);
+
+		expect(outcome).toEqual({ ok: false, reason: "write_failed" });
+		expect(getModem(2)?.config?.apn).toBe("new.apn");
+		expect(getModem(2)?.network_type.active).toBe("5g4g");
+	});
+
+	test("a failed APN write can still leave the new mode applied", async () => {
+		const outcome = await applyModemConfig(
+			{ ...MSG, autoconfig: false, apn: "new.apn" },
+			{ ...deps(true), writeConnection: async () => false },
+		);
+
+		expect(outcome).toEqual({ ok: false, reason: "write_failed" });
+		expect(getModem(2)?.config?.apn).toBe("");
+		expect(getModem(2)?.network_type.active).toBe("5g4g3g");
+	});
 });

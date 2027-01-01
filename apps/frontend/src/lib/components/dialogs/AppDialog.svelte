@@ -56,6 +56,8 @@
                                footer shows primary + cancel buttons.
   primaryLabel?   string     — primary button text (default: dialogs.save).
   primaryDisabled? boolean   — disable the primary button.
+  primaryReason?  string    : why the primary button waits, above the buttons and always
+                               in view (additive).
   primaryLoading? boolean    — show an in-flight spinner on the primary button and
                                disable it while an RPC is awaiting (additive; off by default).
   secondaryLabel? string     — cancel/close button text.
@@ -95,6 +97,7 @@ interface Props {
 	onPrimary?: () => void;
 	primaryLabel?: string;
 	primaryDisabled?: boolean;
+	primaryReason?: string | undefined;
 	primaryLoading?: boolean;
 	secondaryLabel?: string;
 	onSecondary?: () => void;
@@ -118,6 +121,7 @@ let {
 	onPrimary,
 	primaryLabel,
 	primaryDisabled = false,
+	primaryReason,
 	primaryLoading = false,
 	secondaryLabel,
 	onSecondary,
@@ -156,6 +160,7 @@ function closeAutoFocus(event: Event): void {
 const isDesktop = new MediaQuery(DESKTOP_CHROME_QUERY);
 
 const Icon = $derived(icon);
+const reasonId = $props.id();
 
 let primaryButton = $state<HTMLButtonElement | null>(null);
 let cancelButton = $state<HTMLButtonElement | null>(null);
@@ -241,17 +246,31 @@ const fullscreenSurfaceClass = 'inset-0 max-h-none max-w-none rounded-none ring-
 	<!-- Footer -->
 	{#if !hideFooter}
 		<div
-			class="bg-muted/40 flex shrink-0 flex-col-reverse gap-2 border-t px-5 py-4 sm:flex-row sm:justify-end"
+			class={[
+				'bg-muted/40 flex shrink-0 flex-col-reverse gap-2 border-t px-5 py-4 sm:flex-row sm:justify-end',
+				primaryReason && 'sm:flex-wrap',
+			]}
 			style="padding-bottom: max(1rem, env(safe-area-inset-bottom));"
 			data-app-dialog-footer
 		>
 			{#if actions}
 				{@render actions()}
 			{:else if onPrimary}
+				{#if primaryReason}
+					<p
+						class="text-muted-foreground order-last w-full text-sm sm:order-first"
+						data-testid="app-dialog-primary-reason"
+						id={reasonId}
+						role="status"
+					>
+						{primaryReason}
+					</p>
+				{/if}
 				<Button bind:ref={cancelButton} class="sm:min-w-24" onclick={handleCancel} variant="outline">
 					{secondaryLabel ?? m["dialogs.cancel"]()}
 				</Button>
 				<Button
+					aria-describedby={primaryReason ? reasonId : undefined}
 					bind:ref={primaryButton}
 					class="sm:min-w-24"
 					disabled={primaryDisabled || primaryLoading}

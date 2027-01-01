@@ -84,8 +84,10 @@ import { recordReceiverSelection } from "../../modules/remote/remote-relays.ts";
 import { reportActiveProfile } from "../../modules/remote-control/active-profile-reporter.ts";
 import {
 	followLiveVideo,
+	launchedStreamToken,
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
+	runningSize,
 } from "../../modules/streaming/armed-stream-marker.ts";
 import {
 	getAudioDevices,
@@ -116,16 +118,19 @@ import {
 	setPendingAudioFollowAsrc,
 } from "../../modules/streaming/auto-audio.ts";
 import { isBluetoothAudioSourceId } from "../../modules/streaming/bluetooth-audio.ts";
+import { isSameCamera } from "../../modules/streaming/camera-identity.ts";
 import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { mapCerastreamError } from "../../modules/streaming/cerastream-error-mapping.ts";
 import { hasStartRpcCode } from "../../modules/streaming/cerastream-start-attempt.ts";
 import {
 	COMPOSITION_RUNNING_UNKNOWN_ERROR,
+	COMPOSITION_SAME_CAMERA_ERROR,
 	compositionResidueShouldClear,
 	isCompositionSupported,
 	resolveCompositionWrite,
 } from "../../modules/streaming/composition.ts";
 import {
+	type CompositionGrant,
 	compositionRevision,
 	compositionWriteGrant,
 	noteCompositionWrite,
@@ -150,6 +155,7 @@ import {
 	captureWritePending,
 	duringInputSwitch,
 	getStagedConfigChange,
+	type InflightConfigMarker,
 	stageConfigChange,
 } from "../../modules/streaming/config-change-staging.ts";
 import { validatePersistedPipeline } from "../../modules/streaming/config-migration.ts";
@@ -164,6 +170,11 @@ import {
 } from "../../modules/streaming/encoder.ts";
 import { isGatewayActive } from "../../modules/streaming/gateway-availability.ts";
 import { getStreamHealth } from "../../modules/streaming/health.ts";
+import {
+	judgeSwitch,
+	type LayoutSwitch,
+} from "../../modules/streaming/layout-swap.ts";
+import { liveProgramChange } from "../../modules/streaming/live-program-output.ts";
 import {
 	choiceAfterSwitch,
 	fitDeviceModeToPick,
@@ -192,7 +203,9 @@ import {
 	identifyPick,
 	identifySecondCamera,
 	isPickElsewhere,
+	layoutWithMain,
 	locateSecondCamera,
+	noteCameraInUse,
 	noteSourceSelectionWrite,
 	publishSourcesIfChanged,
 	type ResolveSourceRoutingResult,
@@ -452,8 +465,11 @@ export const streamingStartProcedure = authedProcedure
 						saved.composition,
 						saved.source,
 					);
-					// As the engine refuses a second camera that is not there.
-					if (saved.composition === undefined)
+					// As the engine refuses a second camera that is not there, or is the main one.
+					if (
+						saved.composition === undefined ||
+						saved.composition.secondary_input_id === bootstrap?.id
+					)
 						throw new StreamStartFailure({
 							...typedStartFailure(
 								attemptId,
@@ -486,15 +502,15 @@ export const streamingStartProcedure = authedProcedure
 									camera?.id !== bootstrap.id ||
 									camera.stableId !== bootstrap.stableId ||
 									camera.pipelineId !== bootstrap.pipelineId ||
-									camera.devicePath !== bootstrap.devicePath
+									camera.devicePath !== bootstrap.devicePath ||
+									!noteSourceSelectionWrite(camera.id, {
+										stableId: camera.stableId ?? null,
+									})
 								)
 									throw new Error(
 										"Start camera selection changed; retry with current settings",
 									);
 								Object.assign(current, bootstrapRouting);
-								noteSourceSelectionWrite(camera.id, {
-									stableId: camera.stableId ?? null,
-								});
 							};
 				const video: StartVideo = {
 					saved,
@@ -1115,7 +1131,6 @@ export const setConfigProcedure = liveWriteProcedure
 		}
 		const effectiveOrientation = orientationChoice.orientation;
 		const orientationAsked = input.source_orientation !== undefined;
-		delete input.source_orientation;
 
 		// A fresh oriented format pick can identify a legacy selection. Never
 		// infer that identity from a carried format or replace an existing anchor.
@@ -1162,6 +1177,66 @@ export const setConfigProcedure = liveWriteProcedure
 			}
 			input.pipeline = routed.pipeline;
 		}
+
+		// The pair as this save leaves it, judged before anything is written or staged. As in the
+		// engine, one camera named for both is refused, and a pick changes the places on air
+		// only alone. A next-start format can name the saved source as well.
+		const applies = changesRunningStream(input);
+		const picked = bindFormat && !applies ? config.source : input.source;
+		const stableId = picked && resolveSelectionAnchor(picked, sourcesSnapshot);
+		const edit = input.composition_patch ?? input.composition_rect;
+		const named =
+			input.composition_patch?.secondary_input_id ??
+			input.composition?.secondary_input_id;
+		// A layout alone leaves the saved main camera. When nothing tells which one that is, it is saved.
+		const main = config.source_stable_id;
+		const second = named && resolveSelectionAnchor(named, sourcesSnapshot);
+		const isTwice = picked
+			? named === picked
+			: named !== undefined &&
+				(main && second
+					? isSameCamera(main, second)
+					: main === second && named === config.source);
+		const layout =
+			!picked || named || input.composition === null
+				? "keep"
+				: layoutWithMain(config, { id: picked, stableId }, sourcesSnapshot);
+		if (
+			layout === "refuse" ||
+			isTwice ||
+			(typeof layout === "object" && applies && edit)
+		)
+			return {
+				success: false,
+				error: COMPOSITION_SAME_CAMERA_ERROR,
+				applied: {},
+			};
+
+		const program = liveProgramChange(input, config, sourcesSnapshot, {
+			target: sourceOfSave(input, config, sourcesSnapshot),
+			inputMode: effectiveInputMode,
+			orientation: effectiveOrientation,
+		});
+		if (typeof program === "object") return dispatchStagedChange(program, {});
+		// A delayed temporary edit must never enter the native or idle save path.
+		const refusal = program === "native" ? undefined : program;
+		if (refusal || input.temporary_output_for !== undefined) {
+			const reason = refusal ?? "live_session_mismatch";
+			logger.warn("setConfig: live output refused before dispatch", {
+				module: "streaming",
+				reason,
+			});
+			return {
+				success: false,
+				error: reason,
+				applied: {},
+				// The UI tells the person what to change when it is the mode itself.
+				...(reason !== DEVICE_MODE_UNSUPPORTED_ERROR && {
+					configChange: { result: "rejected" as const, reason },
+				}),
+			};
+		}
+		delete input.source_orientation;
 
 		// Validate pipeline overrides at save time (QW-I)
 		const overridePipelineId = input.pipeline ?? config.pipeline;
@@ -1217,13 +1292,19 @@ export const setConfigProcedure = liveWriteProcedure
 		// ladder switch that makes the combo illegal. A pick that only leaves the
 		// format of the camera before asks for no size: the saved one is fitted below.
 		if (
-			input.resolution !== undefined ||
-			input.framerate !== undefined ||
-			(modeChanged && input.input_mode !== undefined)
+			program !== "native" &&
+			(input.resolution !== undefined ||
+				input.framerate !== undefined ||
+				(modeChanged && input.input_mode !== undefined))
 		) {
 			const verdict = verifySaveDeviceMode(
 				{
 					sourceId: sourceOfSave(input, config, sourcesSnapshot)?.id,
+					pipeline: overridePipelineId,
+					videoCodec:
+						input.video_codec === undefined
+							? config.video_codec
+							: input.video_codec,
 					resolution: input.resolution ?? config.resolution,
 					framerate: input.framerate ?? config.framerate,
 					// A mode SWITCH re-validates the persisted axes against the ladder
@@ -1560,13 +1641,15 @@ export const setConfigProcedure = liveWriteProcedure
 			config.selected_video_input = input.selected_video_input;
 		// A resolved source overwrites selected_video_input verbatim (undefined
 		// clears a stale capture input) and persists the operator's source id.
-		if (sourceRouting !== undefined) {
-			config.source = input.source;
+		if (sourceRouting !== undefined)
 			config.selected_video_input = sourceRouting.selected_video_input;
-			noteSourceSelectionWrite(input.source, sourcesSnapshot);
-		} else if (marker === undefined && bindFormat) {
-			noteSourceSelectionWrite(config.source, sourcesSnapshot);
-		}
+		if (
+			marker === undefined &&
+			picked !== undefined &&
+			!noteSourceSelectionWrite(picked, sourcesSnapshot)
+		)
+			// Judged above with the same settings and list, so this is a fault.
+			throw new Error("A judged source was not saved");
 		// Written even when it resolves to `undefined`: that is the CLEAR, and it is
 		// what stops a mode chosen for one camera governing the next one. A staged
 		// change carries any new mode in its candidate instead.
@@ -1731,71 +1814,94 @@ export const setConfigProcedure = liveWriteProcedure
 
 		if (stagesComposition && compositionRevision(getConfig()) !== expected)
 			return STALE_COMPOSITION;
-		const backend = shouldUseMocks() ? undefined : getStreamingBackend();
-		const receiptKey = backend?.changeReceiptKey(marker.attemptId);
-		if (
-			(backend?.requiresChangeReceipt() && !receiptKey) ||
-			!stageConfigChange(marker, undefined, receiptKey)
-		)
-			return { success: false, applied, configChange: { result: "busy" } };
-		const staged = marker.candidate;
-		let keepSavedComposition = false;
-		const outcome = await finishLiveConfigChange(
-			marker.attemptId,
-			await getApplyNowGate()
-				.dispatch(changeConfigDelta(staged), marker.attemptId)
-				.catch(async (error: unknown) => {
-					const kept = getStagedConfigChange()?.receipt;
-					if (kept === undefined) {
-						await finishLiveConfigChange(marker.attemptId, { result: "busy" });
-						throw error;
-					}
-					return {
-						result: "rollback_failed",
-						attemptId: kept.key.attempt_id,
-						reason: "engine_connection_lost",
-					} as const;
-				}),
-			() => {
-				keepSavedComposition =
-					stagesComposition && compositionRevision(getConfig()) !== expected;
-				return { keepSavedComposition, grant: compositionGrant };
-			},
-		);
-
-		if (outcome.result !== "applied") {
-			// Only Applied can write these fields. A refusal says nothing about
-			// which settings are on air or whether the stream has ended.
-			return {
-				success: outcome.result === "reverted",
-				applied,
-				configChange: outcome,
-			};
-		}
-
-		if (keepSavedComposition) return STALE_COMPOSITION;
-		const persisted = getConfig();
-		if (staged.composition !== undefined)
-			applied.composition = persisted.composition ?? null;
-		// Post-clamp echo for the staged half, same rule as the merge above.
-		if (staged.resolution !== undefined)
-			applied.resolution = persisted.resolution;
-		if (staged.framerate !== undefined) applied.framerate = persisted.framerate;
-		if (staged.picture_shape !== undefined)
-			applied.picture_shape = persisted.picture_shape;
-		if (staged.video_codec !== undefined)
-			applied.video_codec = persisted.video_codec;
-		if (staged.input_mode !== undefined) {
-			applied.input_mode = persisted.input_mode;
-			applied.pipeline = persisted.pipeline;
-		}
-		if (staged.source !== undefined) {
-			applied.source = persisted.source;
-			applied.pipeline = persisted.pipeline;
-			applied.selected_video_input = persisted.selected_video_input;
-		}
-		return { success: true, applied, configChange: outcome };
+		return dispatchStagedChange(marker, applied, {
+			expected,
+			compositionGrant,
+		});
 	});
+
+async function dispatchStagedChange(
+	marker: InflightConfigMarker,
+	applied: NonNullable<StreamingSetConfigOutput["applied"]>,
+	composition?: { expected: string; compositionGrant: CompositionGrant },
+): Promise<StreamingSetConfigOutput> {
+	const stagesComposition = marker.candidate.composition !== undefined;
+	const backend = shouldUseMocks() ? undefined : getStreamingBackend();
+	const receiptKey = backend?.changeReceiptKey(marker.attemptId);
+	if (
+		(backend?.requiresChangeReceipt() && !receiptKey) ||
+		!stageConfigChange(marker, undefined, receiptKey)
+	)
+		return { success: false, applied, configChange: { result: "busy" } };
+	const staged = marker.candidate;
+	const write = {
+		keepSavedComposition: false,
+		grant: composition?.compositionGrant ?? {},
+	};
+	const outcome = await finishLiveConfigChange(
+		marker.attemptId,
+		await getApplyNowGate()
+			.dispatch(changeConfigDelta(staged), marker.attemptId)
+			.catch(async (error: unknown) => {
+				const kept = getStagedConfigChange()?.receipt;
+				if (kept === undefined) {
+					await finishLiveConfigChange(marker.attemptId, { result: "busy" });
+					throw error;
+				}
+				return {
+					result: "rollback_failed",
+					attemptId: kept.key.attempt_id,
+					reason: "engine_connection_lost",
+				} as const;
+			}),
+		() => {
+			write.keepSavedComposition =
+				stagesComposition &&
+				compositionRevision(getConfig()) !== composition?.expected;
+			return write;
+		},
+	);
+
+	if (outcome.result !== "applied") {
+		// Only Applied can write these fields. A refusal says nothing about
+		// which settings are on air or whether the stream has ended.
+		return {
+			success: outcome.result === "reverted",
+			applied,
+			configChange: outcome,
+		};
+	}
+
+	if (write.keepSavedComposition) return STALE_COMPOSITION;
+	if (marker.liveOutput) {
+		if (staged.resolution !== undefined)
+			applied.resolution = marker.liveOutput.resolution;
+		if (staged.framerate !== undefined)
+			applied.framerate = marker.liveOutput.framerate;
+		return { success: true, applied, configChange: outcome };
+	}
+	const persisted = getConfig();
+	if (staged.composition !== undefined)
+		applied.composition = persisted.composition ?? null;
+	// Post-clamp echo for the staged half, same rule as the merge above.
+	if (staged.resolution !== undefined)
+		applied.resolution = persisted.resolution;
+	if (staged.framerate !== undefined) applied.framerate = persisted.framerate;
+	if (staged.picture_shape !== undefined)
+		applied.picture_shape = persisted.picture_shape;
+	if (staged.video_codec !== undefined)
+		applied.video_codec = persisted.video_codec;
+	if (staged.input_mode !== undefined) {
+		applied.input_mode = persisted.input_mode;
+		applied.pipeline = persisted.pipeline;
+	}
+	if (staged.source !== undefined) {
+		applied.source = persisted.source;
+		applied.pipeline = persisted.pipeline;
+		applied.selected_video_input = persisted.selected_video_input;
+	}
+	return { success: true, applied, configChange: outcome };
+}
 
 /**
  * Persist device-wide source visibility (test-pattern hide) — config-only, no
@@ -1923,6 +2029,10 @@ export const listDevicesProcedure = authedProcedure
  * selected_video_input}`; an id that is not a known source is skipped with one
  * debug log (the live switch itself already succeeded).
  *
+ * While a layout waits for its main camera, `change` has both cameras of the resulting pair
+ * from before the engine was asked, and exactly those are saved. A stream that has ended or
+ * been replaced since does not save them, and the switch then counts as failed.
+ *
  * (2) Deferred auto-audio follow. cerastream's `switch-audio` drives only the two
  * pre-built graph legs, so a live device-keyed audio follow is not possible today
  * (TD-live-audio-follow) — the follow APPLIES AT NEXT START (T5's launch-time
@@ -1933,13 +2043,17 @@ export const listDevicesProcedure = authedProcedure
 export function applySwitchInputFollow(
 	requestedId: string,
 	result: SwitchInputOutput,
+	change?: LayoutSwitch,
 ): SwitchInputOutput {
 	if (!result.success) return result;
+	if (change !== undefined && change.stream !== launchedStreamToken())
+		return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
 
 	const inputId = result.active_input ?? requestedId;
-	const { sources } = streamingProcedureDeps.getSourcesMessage();
+	const { sources } = change ?? streamingProcedureDeps.getSourcesMessage();
 	const config = getConfig();
-	const stableId = resolveSelectionAnchor(inputId, sources) ?? null;
+	const stableId =
+		change?.stableId ?? resolveSelectionAnchor(inputId, sources) ?? null;
 	const chosen = choiceAfterSwitch(stableId ?? undefined);
 	const routed = resolveSourceRouting(
 		inputId,
@@ -1953,23 +2067,40 @@ export function applySwitchInputFollow(
 			"switchInput: switched input is not a known source; skipping durable persistence + audio follow",
 			{ input_id: inputId, error: routed.error },
 		);
-		return result;
+		return { ...result, source_saved: false };
 	}
 
-	config.source = inputId;
+	if (change !== undefined) {
+		noteCameraInUse(change.stableId, change.usbPort);
+		const { secondary_input_id, secondary_stable_id } = change.composition;
+		if (config.composition)
+			config.composition = {
+				...config.composition,
+				secondary_input_id,
+				secondary_stable_id,
+			};
+	}
+	const pick = { id: inputId, stableId: stableId ?? undefined };
+	const layout =
+		change?.composition ?? layoutWithMain(runningSize() ?? {}, pick, sources);
+	// The engine acknowledged this input and nothing else of the switch: the pipeline
+	// it runs stays as launched. The marker follows before config.json.
+	if (getIsStreaming())
+		followLiveVideo(
+			{
+				selected_video_input: inputId,
+				...(typeof layout === "object" && { composition: layout }),
+			},
+			{ source: inputId, stableId },
+		);
+	// Refused, the saved pair stays, and only the stream's record follows.
+	if (!noteSourceSelectionWrite(inputId, change ? { stableId } : sources))
+		return { ...result, source_saved: false };
 	config.pipeline = routed.pipeline;
 	config.input_mode = chosen.input_mode;
 	// This governs disk only. The running camera can differ.
 	config.source_orientation = chosen.source_orientation;
 	config.selected_video_input = routed.selected_video_input;
-	noteSourceSelectionWrite(inputId, sources);
-	// The engine acknowledged this input and nothing else of the switch: the pipeline
-	// it runs stays as launched. The marker follows before config.json.
-	if (getIsStreaming())
-		followLiveVideo(
-			{ selected_video_input: inputId },
-			{ source: inputId, stableId },
-		);
 	fitDeviceModeToSwitch(streamingProcedureDeps.getSourcesMessage().sources);
 	saveConfig();
 	broadcastConfig(config);
@@ -1990,6 +2121,12 @@ export const switchInputProcedure = liveWriteProcedure
 	.input(switchInputInputSchema)
 	.output(switchInputOutputSchema)
 	.handler(async ({ input }) => {
+		const stopped = {
+			success: false,
+			error: SWITCH_INPUT_ERRORS.NOT_STREAMING,
+		};
+		// Another browser can have stopped the stream since, and picked another camera.
+		if (!getIsStreaming()) return stopped;
 		const backend = getStreamingBackend();
 		try {
 			const result = await duringInputSwitch(() =>
@@ -1998,9 +2135,14 @@ export const switchInputProcedure = liveWriteProcedure
 					listTargets: () => backend.listSwitchTargets(),
 					switchTarget: (id) =>
 						backend.switchInput({ input_id: id, mode: "manual" }),
-					legacySwitch: async (id) =>
-						applySwitchInputFollow(id, await deviceRegistry.switchInput(id)),
+					legacySwitch: async (id) => {
+						const switched = await deviceRegistry.switchInput(id);
+						return getIsStreaming()
+							? applySwitchInputFollow(id, switched)
+							: stopped;
+					},
 					captureFollow: applySwitchInputFollow,
+					judgeSwitch,
 					now: () => performance.now(),
 				}),
 			);

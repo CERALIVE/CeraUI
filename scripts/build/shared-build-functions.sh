@@ -155,6 +155,18 @@ get_backend_hash() {
     hash_build_inputs backend
 }
 
+# Input hashes choose a build. Separately bind every emitted path and byte,
+# including precompressed companions, to the frontend that populated the cache.
+hash_frontend_output() (
+    set -o pipefail
+    [[ ! -L "$1" ]] || return 1
+    cd "$1" || return 1
+    local special
+    special=$(find . ! -type d ! -type f -print -quit) || return 1
+    [[ -z "$special" ]] || return 1
+    find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --zero -- | sha256sum
+)
+
 # Check if frontend cache is valid
 is_frontend_cache_valid() {
     if [ ! -f "$FRONTEND_CACHE/hash.txt" ] || [ ! -d "$FRONTEND_CACHE/public" ]; then
@@ -193,8 +205,17 @@ build_frontend_only() {
     echo "🎨 Building frontend (architecture independent)..."
 
     if is_frontend_cache_valid; then
+        # Replace rather than merge into a deployment-supplied public tree.
+        rm -rf dist/public || return 1
+        cp -r "$FRONTEND_CACHE/public" dist/ || return 1
+        local restored
+        if ! restored=$(hash_frontend_output dist/public) ||
+            [[ ! -f "$FRONTEND_CACHE/output.sha256" || "$restored" != "$(<"$FRONTEND_CACHE/output.sha256")" ]]; then
+            log_error "Frontend cache content mismatch"
+            rm -rf dist/public
+            return 1
+        fi
         echo "✅ Frontend cache valid - reusing existing build"
-        cp -r "$FRONTEND_CACHE/public" dist/
         bun "$BUILD_REPO_ROOT/scripts/ci/notification-bundle.ts" || return $?
         return 0
     fi
@@ -207,10 +228,12 @@ build_frontend_only() {
     )
 
     # Cache the result
+    rm -f "$FRONTEND_CACHE/hash.txt"
     rm -rf "$FRONTEND_CACHE/public"
+    hash_frontend_output dist/public > "$FRONTEND_CACHE/output.sha256" || return 1
     cp -r dist/public "$FRONTEND_CACHE/"
-    get_frontend_hash > "$FRONTEND_CACHE/hash.txt"
     printf '%s\n' "${CERAUI_BUILD_ID:-}" > "$FRONTEND_CACHE/build-id.txt"
+    get_frontend_hash > "$FRONTEND_CACHE/hash.txt"
 
     echo "✅ Frontend built and cached"
 }
@@ -240,7 +263,7 @@ build_backend_only() {
     fi
 
     # Always copy deployment files (they rarely change, and this ensures consistency)
-    cp -r ./deployment/* ./dist/
+    bash "$BUILD_REPO_ROOT/scripts/build/copy-deployment.sh" dist
 }
 
 # Smart build function that uses caching
@@ -528,7 +551,7 @@ smart_build_monitored() {
 export -f get_version get_commit get_build_date get_architecture get_ceraui_version
 export -f get_git_hash build_input_paths hash_build_inputs get_frontend_hash get_backend_hash
 export -f compute_build_id ensure_build_id assert_bundle_build_id
-export -f is_frontend_cache_valid is_backend_cache_valid
+export -f is_frontend_cache_valid is_backend_cache_valid hash_frontend_output
 export -f build_frontend_only build_backend_only smart_build smart_build_monitored
 export -f clean_cache cache_status
 export -f log_info log_success log_warning log_error log_step

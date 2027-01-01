@@ -84,6 +84,7 @@ import {
 	deviceStableId,
 	hasOtherNumber,
 	hasTwin,
+	isSameCamera,
 	usbDeviceOfNumber,
 	usbPort,
 	usbPortOfNumber,
@@ -98,6 +99,7 @@ import {
 	type CaptureDegradedSnapshot,
 	getSelectedCaptureDegraded,
 } from "./capture-degraded.ts";
+import { compositionResidueShouldClear } from "./composition.ts";
 import { captureWritePending } from "./config-change-staging.ts";
 import { fromEngineDevice } from "./devices.ts";
 import { cameraClosings, releasesV4l2Node } from "./held-devices.ts";
@@ -109,6 +111,8 @@ import {
 import { getEffectiveHardware } from "./pipelines.ts";
 import {
 	buildInputModes,
+	capturePipeline,
+	offeredCapturePipelines,
 	resolveSelectedInputMode,
 } from "./source-capture-modes.ts";
 import { getConfiguredEngine } from "./streaming-engine.ts";
@@ -140,9 +144,6 @@ const VIRTUAL_SOURCE_ID = "test";
  * They are suppressed in EVERY state, not merely when a device bridges to them —
  * a permanent phantom is exactly what the locked one-row-per-camera decision
  * removes. The no-devices empty state is the picker's single generic message.
- *
- * `v4l_mjpeg` is the starkest case: NO device kind bridges to it at all, so it
- * can never be replaced by a concrete row and is a phantom by construction.
  *
  * HDMI, network ingest and the test pattern are deliberately NOT here: each
  * names a real, always-present port or capability of the board itself, so a
@@ -347,11 +348,16 @@ function buildCaptureEntry(
 	context: CaptureEntryContext,
 ): StreamSource {
 	const inputModes = buildInputModes(device, context.offeredPipelineIds);
-	const selectedInputMode = resolveSelectedInputMode(device, inputModes);
+	// Generic can open the JPEG family but not the scalar H.26x family.
+	const v4l = inputModes.find(
+		(mode) => pipelineId === "v4l_mjpeg" && mode.pipelineId === pipelineId,
+	);
+	const selectedInputMode =
+		v4l?.inputMode ?? resolveSelectedInputMode(device, inputModes);
 	return {
 		id: device.input_id,
 		pipelineId,
-		modes: device.caps !== undefined ? groupDeviceCaps(device.caps) : [],
+		modes: v4l?.modes ?? groupDeviceCaps(device.caps ?? []),
 		...(inputModes.length > 0 ? { inputModes } : {}),
 		...(selectedInputMode !== undefined ? { selectedInputMode } : {}),
 		...(degradedFor(device, context.degraded) ?? {}),
@@ -678,7 +684,7 @@ export function buildSources(input: BuildSourcesInput): StreamSource[] {
 	// still proves the engine offers that pipeline, which is exactly the question
 	// a mode family has to answer to be publishable.
 	const captureContext: CaptureEntryContext = {
-		offeredPipelineIds: new Set(coarseByPipeline.keys()),
+		offeredPipelineIds: offeredCapturePipelines(input.sources),
 		degraded: input.degraded,
 	};
 
@@ -713,8 +719,13 @@ export function buildSources(input: BuildSourcesInput): StreamSource[] {
 			});
 			continue;
 		}
-		const bridged = deviceKindToPipelineId(device.kind);
-		if (bridged === undefined) continue;
+		const bridged = capturePipeline(device, captureContext.offeredPipelineIds);
+		if (bridged === undefined) {
+			const scalar = deviceKindToPipelineId(device.kind);
+			if (scalar !== undefined)
+				unofferedCaptures.push(buildUnofferedCaptureEntry(device, scalar));
+			continue;
+		}
 		const coarse = coarseByPipeline.get(bridged);
 		if (coarse === undefined) {
 			// Dropping an engine-classified capture device here is what made a real,
@@ -839,7 +850,9 @@ export function deriveEngineRouting(
 	if (source === undefined) return undefined;
 	if (
 		source.origin === "capture" &&
-		(source.kind === "raw_video" || source.kind === "unknown")
+		(source.kind === "raw_video" ||
+			source.kind === "unknown" ||
+			(source.kind === "mjpeg" && !source.available))
 	)
 		return undefined;
 	if (source.origin === "capture") {
@@ -1015,16 +1028,21 @@ export function isNumberTaken(stableId: string): boolean {
 	return engineRows(stableId).some((row) => takerOfNumber(row) !== undefined);
 }
 
-/** Whether a camera has another number by now than in the engine's list. */
+/**
+ * Whether a camera has another number by now than in the engine's list. During a stream its
+ * ID there is the number it had first, and only its path has the one it came back under.
+ * Once the stream has ended that ID opens nothing, so it counts until a new list has it.
+ */
 export function hasNewNumber(stableId: string): boolean {
 	const listed = engineDeviceCache.filter(listedByEngine);
-	return engineRows(stableId).some(({ input_id, physical_group_id: port }) =>
+	const key = isComingBack(stableId) ? "input_id" : "device_path";
+	return engineRows(stableId).some(({ [key]: id, physical_group_id: port }) =>
 		hasOtherNumber(
-			input_id,
+			id,
 			port,
 			listed
 				.filter((other) => other.physical_group_id === port)
-				.map((other) => other.input_id),
+				.map((other) => other[key]),
 		),
 	);
 }
@@ -1052,6 +1070,30 @@ export function hasMoved(stableId: string): boolean {
 		})
 	);
 }
+
+/** Whether the engine's list after the last plug event is still to come. */
+export const isListDue = (): boolean => owedHotplug !== undefined;
+
+/**
+ * The identity of the camera that has a number in the engine. Its status names a camera by
+ * the number alone, so this takes the engine's own list, and only while nothing speaks
+ * against that: no plugged in or pulled camera is still to be listed, and the kernel has no
+ * other camera on the number.
+ */
+export function provenCamera(id: string): string | undefined {
+	if (isListDue()) return undefined;
+	const stableId = engineDeviceCache.find(
+		(row) => row.input_id === id && listedByEngine(row),
+	)?.stable_id;
+	return stableId && !hasMoved(stableId) ? stableId : undefined;
+}
+
+/**
+ * The camera with the number of one that is away. The engine has given it the place of that
+ * one, unless that one is listed too.
+ */
+export const placeTaker = (away: string, number: string): string | undefined =>
+	engineRows(away).length > 0 ? undefined : provenCamera(number);
 
 /**
  * `cameraClosings` at the engine's last list that had each camera, by its identity.
@@ -1222,29 +1264,92 @@ let sourceSelectionToken = 0;
 let engineViewSelectionToken = 0;
 
 /**
- * Record that the OPERATOR has just written `config.source`. Every call site
- * that persists a stated selection — `streaming.setConfig`, the `start` path's
- * `updateConfig`, and the durable live `switchInput` follow — must call this, or
- * the reconciler may still overrule that selection from a stale view.
+ * What a layout becomes when this camera is its main one. A camera that has the second place
+ * gives that to the main one from before, whose entry goes over as it was. So neither is
+ * there twice, and none is lost. Without an identity the second place has the camera at its
+ * number, as at a Start.
+ *
+ * "keep": the camera is not known to have the second place. "refuse": it has, and nothing
+ * can take it. On an engine without layouts that is no reason, and the saved one goes.
+ */
+export function layoutWithMain(
+	{
+		source,
+		source_stable_id: main,
+		composition,
+	}: Pick<RuntimeConfig, "source" | "source_stable_id" | "composition">,
+	{
+		id,
+		stableId,
+	}: { readonly id: string; readonly stableId: string | undefined },
+	sources: readonly StreamSource[],
+): SavedComposition | "keep" | "refuse" | undefined {
+	const originOf = (number: string | undefined) =>
+		sources.find((row) => row.id === number)?.origin ?? "capture";
+	if (composition === undefined || originOf(id) !== "capture") return "keep";
+	const isMain = main !== undefined && currentStableId(main) === stableId;
+	const { secondary_input_id, secondary_stable_id } = composition;
+	const second =
+		secondary_stable_id ?? resolveSelectionAnchor(secondary_input_id, sources);
+	const isSecond =
+		isNamed(second) && stableId !== undefined
+			? isSameCamera(second, stableId)
+			: id === secondary_input_id;
+	if (isMain || !isSecond) return "keep";
+	if (
+		source === undefined ||
+		originOf(source) !== "capture" ||
+		(main === undefined && source === id)
+	)
+		return compositionResidueShouldClear(getLastCapabilities())
+			? undefined
+			: "refuse";
+	return {
+		...composition,
+		secondary_input_id: source,
+		secondary_stable_id: main,
+	};
+}
+
+/**
+ * Write the main camera that the OPERATOR has just chosen to `config.source`. Every call
+ * site that persists a stated selection — `streaming.setConfig`, an applied live change,
+ * and the durable live `switchInput` follow — must call this and not write it before:
+ * the camera that is replaced can get the second place of the layout, and the reconciler
+ * may otherwise still overrule that selection from a stale view. False when the pair stays
+ * as it was, because the layout would have this camera twice.
  * An applied transaction supplies the anchor resolved from its operator snapshot;
  * commit and recovery must never re-resolve that pick from a later device view.
  */
 export function noteSourceSelectionWrite(
 	sourceId?: string,
 	sources?: readonly StreamSource[] | { readonly stableId: string | null },
-): void {
+): boolean {
 	sourceSelectionToken += 1;
-	if (sourceId === undefined) return;
+	if (sourceId === undefined) return true;
 	// This identity is the operator's word, known or not. A late one is not to replace it.
 	if (sources !== undefined && "stableId" in sources)
 		latePicks.delete(sourceId);
 	// A selection with no stable identity writes `undefined`, which CLEARS the
 	// previous device's anchor — leaving it would let a retired camera govern the
 	// resolution of a pick it has nothing to do with.
-	getConfig().source_stable_id =
+	const stableId =
 		sources !== undefined && "stableId" in sources
 			? (sources.stableId ?? undefined)
 			: identifyPick(sourceId, sources ?? getSourcesMessage().sources);
+	const config = getConfig();
+	const layout = layoutWithMain(
+		config,
+		{ id: sourceId, stableId },
+		sources !== undefined && !("stableId" in sources)
+			? sources
+			: getSourcesMessage().sources,
+	);
+	if (layout === "refuse") return false;
+	if (layout !== "keep") config.composition = layout;
+	config.source = sourceId;
+	config.source_stable_id = stableId;
+	return true;
 }
 
 /**
@@ -1347,6 +1452,13 @@ function identityOfPick(
 	})?.stable_id;
 }
 
+/** Starts the identity of a camera that was unplugged before a list named it. */
+const UNPLUGGED = "unplugged:";
+
+/** Whether a saved identity can be the one of a camera. */
+export const isNamed = (stableId: string | undefined): stableId is string =>
+	stableId !== undefined && !stableId.startsWith(UNPLUGGED);
+
 /**
  * Save the identity of a camera picked without one, from the first list that has it,
  * also for the running stream.
@@ -1367,7 +1479,7 @@ function completePicks(): void {
 		if (pick.stableId !== undefined) continue;
 		const isGone =
 			pick.left === "unnamed" && pick.usbDevice && !pick.isNameless;
-		const stable_id = isGone ? `unplugged:${id}` : identityOfPick(id, pick);
+		const stable_id = isGone ? `${UNPLUGGED}${id}` : identityOfPick(id, pick);
 		if (stable_id === undefined) continue;
 		pick.stableId = stable_id;
 		noteCameraInUse(stable_id, usbPort(pick.usbDevice));
@@ -1700,9 +1812,13 @@ const sessionSeenDeviceSnapshots = new Map<string, LastSeenDevice>();
 
 /** A bridgeable-video snapshot for a device, or `undefined` for a non-candidate
  *  (audio, or a kind with no pipeline bridge — never a lost-row candidate). */
-function snapshotFromDevice(device: CaptureDevice): LastSeenDevice | undefined {
+function snapshotFromDevice(
+	device: CaptureDevice,
+	offered: ReadonlySet<string>,
+): LastSeenDevice | undefined {
 	if (device.media_class !== "video") return undefined;
-	const pipelineId = deviceKindToPipelineId(device.kind);
+	const pipelineId =
+		capturePipeline(device, offered) ?? deviceKindToPipelineId(device.kind);
 	if (pipelineId === undefined) return undefined;
 	const port = usbPort(device.physical_group_id);
 	return {
@@ -1911,8 +2027,9 @@ function mergeLastSeenLru(
 // The persisted list is written via the atomic config path only when it changes.
 function recordObservedDevices(devices: readonly CaptureDevice[]): void {
 	const snapshots: LastSeenDevice[] = [];
+	const offered = offeredCapturePipelines(getLastCapabilities()?.sources ?? []);
 	for (const device of devices) {
-		const snapshot = snapshotFromDevice(device);
+		const snapshot = snapshotFromDevice(device, offered);
 		if (snapshot === undefined) continue;
 		// Two rows with one identity can be two cameras, the other one not listed by the
 		// engine yet. Then this port may not be the one of the camera everything saved is about.

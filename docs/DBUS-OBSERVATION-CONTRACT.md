@@ -103,8 +103,8 @@ requires — a `0` signal and an unobserved signal are different facts.
 **`config` is NOT folded here.** It is the NetworkManager-owned profile and the
 D-Bus observation path is fail-closed read-only against ModemManager only
 (`dbus-audit-transport.ts`); manufacturing a profile from MM data would be a
-guess. Absent `config` renders `no_sim: true` on the wire, which is why the fold
-carries `simVisibility` truthfully through `simLockRequired` instead.
+guess. The wire producer joins the profile separately. A missing profile
+alone does not establish `no_sim: true`; the SIM may still need a profile.
 
 A modem object the tree cannot fully describe — no `Modem` interface, no `net`
 port in `Modem.Ports`, or a path with no trailing integer — is SKIPPED rather
@@ -141,7 +141,7 @@ Every fold result is diffed against the published one and classified:
 |---|---|---|
 | **structural** | a key added or removed; `mmState`, `registration.status`, `simLockRequired`, `availabilityReason`, `ifname`, `activeNetworkType` changed; any authority-state change | **IMMEDIATE** — publish on this turn |
 | **cosmetic** | ONLY `signal`, `operatorName`, `cellInfo`, `dataUsage`, `supportedNetworkTypes` changed | **COALESCED** — 150 ms trailing timer (`COALESCE_MS`, inside the 100-250 ms band); a further cosmetic change inside the window extends nothing and re-uses the pending timer |
-| **none** | folds are deep-equal | no publish at all |
+| **none** | folds are deep-equal and no urgent notice change | no publish at all |
 
 A structural change that lands while a cosmetic timer is pending cancels the
 timer and publishes immediately — the operator sees the plug event and the new
@@ -311,6 +311,41 @@ The rule that DOES hold, stated so the next reader does not re-add one:
   carried into a settling merge at all, which is what actually bounds the merge.
 
 ---
+
+## Copied APN notice
+
+`config.apn_copied` is optional evidence from
+[profile creation](../apps/backend/docs/agents/a-modem-save-spends-a-reconnect-only-when-it-must.md#new-sim-profiles-exists),
+not a ModemManager property. `showsCopiedApn` checks the raw view before
+mmcli supplies the wire ICCID. A joined ICCID cannot prove its own origin.
+
+- Check every accepted observation before publication coalescing. A change
+  from the last published notice triggers immediate publication even if the
+  radio fields are unchanged. During
+  creation, retain readings starting just before the modem read and replay
+  changes before saving the row. Only a live listing counts as having seen
+  the modem, not a retained row from the last service. Once listed, removal
+  from a complete roster ends the notice even if the modem returns.
+- Require the same interface and matching physical key where bound. A live
+  SIM absence or different ICCID on that modem ends the notice. A different
+  port, interface or primary SIM path ends it once the service knows the
+  copy or its roster is complete. A stale, ambiguous or incomplete view
+  cannot show the notice. Missing proof alone need not erase it.
+- The original service can prove the SIM by primary object path when the
+  raw ICCID is absent. After an observed owner change only the same raw
+  ICCID can establish the new service's authority for this copy. A bus error
+  may fall back to mmcli only for a service that made or proved the copy.
+  A client error alone does not erase the origin of a new copy. If the
+  error interrupts a restarted service before its roster settles, a new
+  copy needs the card number as proof. With the bus backend inactive,
+  mmcli uses the matching local row.
+
+The notice can therefore return after uncertainty. It can also stay missing
+when the bus never supplies an ICCID after restart or reports an old slot
+during creation. A restart missed entirely cannot be distinguished from
+continuous service. Refresh reads the card number again even on a reused
+path. A confirmed change clears the old profile and notice. Save checks
+the card independently before writing.
 
 ## SMS ports follow the observer epoch
 

@@ -38,15 +38,31 @@ import {
 
 import { logger } from "../../helpers/logger.ts";
 import { pollWithBackoff } from "../../helpers/retry.ts";
+import { getDbusModemCache } from "../cellular/dbus-modem-cache.ts";
 import {
 	type NetworkManagerConnection,
 	nmConnAdd,
 } from "../network/network-manager.ts";
-import { getGsmConnections, resetGsmConnections } from "./gsm-connections.ts";
+import { isLifecycleHeld } from "../streaming/lifecycle-admission.ts";
+import { isRecoveryPending } from "../streaming/recovery-barrier.ts";
+import { currentLaunchProof } from "../streaming/stream-launch-guard.ts";
+import {
+	bindCopyPort,
+	copyEndedWhileMade,
+	noteCopyOrigin,
+} from "./apn-copy.ts";
+import {
+	type GsmConnections,
+	getGsmConnections,
+	gsmConnections,
+	resetGsmConnections,
+	withGsmProfiles,
+} from "./gsm-connections.ts";
 import {
 	defaultGsmReconcileDeps,
 	reconcileDuplicateGsmProfiles,
 } from "./gsm-duplicate-reconcile.ts";
+import { chooseNewProfile } from "./gsm-new-profile.ts";
 import {
 	type ModemId,
 	type ModemInfo,
@@ -63,6 +79,7 @@ import {
 } from "./mmcli.ts";
 import { isHimiUfiRouter, modemHardwareName } from "./modem-identity.ts";
 import { sanitizeModemConfigForNetworkManager } from "./modem-nm-config.ts";
+import type { BusReading } from "./modem-wire-adapters.ts";
 import {
 	getModem,
 	type Modem,
@@ -72,9 +89,15 @@ import {
 } from "./modems-state.ts";
 import { modemStableKeyForId } from "./mutation-identity.ts";
 import { withJournaledModemMutation } from "./mutation-lease.ts";
-import { deriveSimPresence } from "./sim-presence.ts";
+import { deriveSimPresence, isSimObjectPath } from "./sim-presence.ts";
+import {
+	getRadioRegistrationObservation,
+	isRoamingRegistration,
+	recordRadioRegistration,
+} from "./state/radio-registration.ts";
 
 export type { ModemId } from "./mmcli.ts";
+export { getRadioRegistrationObservation };
 
 /** Keep raw modem transport reads in the registration owner. */
 export async function readModemRegistrationState(
@@ -111,19 +134,19 @@ const MMCLI_RETRY = {
 	maxDelayMs: 2000,
 } as const;
 
-async function getModemConfig(
+function getModemConfig(
+	list: GsmConnections | undefined,
 	modemInfo: ModemInfo,
 	simInfo: SimInfo,
-): Promise<ModemConfig | undefined> {
+): ModemConfig | undefined {
 	const modemId = modemInfo["modem.generic.device-identifier"];
 	const simId = simInfo["sim.properties.iccid"];
 	const operatorId = simInfo["sim.properties.operator-code"];
 
-	const gsmConnections = await getGsmConnections();
-	if (gsmConnections === undefined) return undefined;
+	if (list === undefined) return undefined;
 
-	if (gsmConnections.byDevice[modemId]?.[simId]) {
-		const ci = gsmConnections.byDevice[modemId][simId];
+	if (list.byDevice[modemId]?.[simId]) {
+		const ci = list.byDevice[modemId][simId];
 		logger.debug(`Found NM connection ${ci.uuid} for modem ${modemId}`);
 		return {
 			conn: ci.uuid,
@@ -136,9 +159,14 @@ async function getModemConfig(
 		};
 	}
 
-	if (operatorId && gsmConnections.byOperator[operatorId]) {
-		// Copy the settings from an existing config for the same operator
-		const ci = gsmConnections.byOperator[operatorId];
+	// What such a list lacks may exist, so nothing may be created from it.
+	if (list.contradictory) return undefined;
+
+	if (operatorId && list.byOperator[operatorId]) {
+		// Late setup journals the proposal's APN and username, not its password.
+		// chooseNewProfile reads logins afresh and uses only the proposal's
+		// roaming and network lock as fallbacks for creation.
+		const ci = list.byOperator[operatorId];
 		return {
 			autoconfig: ci.autoconfig === true,
 			apn: ci.apn,
@@ -176,7 +204,9 @@ function buildModemStatus(
 	// `number`, so coerce here to honor the `z.number()` contract — otherwise
 	// `modemSignal()`'s `Number.isFinite` gate drops every modem's signal.
 	const signal = Number(modemInfo["modem.generic.signal-quality.value"]);
-	const roaming = modemInfo["modem.3gpp.registration-state"] === "roaming";
+	const roaming = isRoamingRegistration(
+		modemInfo["modem.3gpp.registration-state"],
+	);
 	const connection = modem.is_scanning
 		? "scanning"
 		: modemInfo["modem.generic.state"];
@@ -303,22 +333,59 @@ async function addConnectionForModem(
 	const uuid = await nmConnAdd(nmConfig);
 	if (uuid) {
 		config.conn = uuid;
-		logger.debug(`Created NM connection ${uuid} for ${modemId}`, config);
+		logger.debug("Created modem connection");
 	}
 }
 
-/** Registration and late SIM resolution share profile selection and enforcement. */
+/** Registration and late SIM resolution share profile selection and enforcement.
+ * Runs inside `withGsmProfiles`: what it reads still holds when it writes. */
 async function resolveModemProfile(
-	modemInfo: ModemInfo,
-	simInfo: SimInfo,
+	{ modemInfo, simInfo, since }: ReadyModemSim,
 	isCurrent: () => boolean = () => true,
-): Promise<ModemConfig | undefined> {
-	const config = await getModemConfig(modemInfo, simInfo);
-	if (!isCurrent()) return undefined;
+	mayEditExisting = true,
+): Promise<Pick<Modem, "config" | "apnCopy"> | undefined> {
+	const look = async () => {
+		const list = await getGsmConnections();
+		return { list, found: getModemConfig(list, modemInfo, simInfo) };
+	};
+	const lookAgain = () => {
+		resetGsmConnections();
+		return look();
+	};
+	const warm = gsmConnections !== undefined;
+	let { list, found } = await look();
+	// Only a list read in this turn can show that a profile does not exist.
+	if (warm && !found?.conn) ({ list, found } = await lookAgain());
+	if (list === undefined || found === undefined || !isCurrent())
+		return undefined;
+	const iccid = simInfo["sim.properties.iccid"];
+	let chosen = found.conn
+		? { config: found, copied: false }
+		: await chooseNewProfile(list, found, {
+				device: modemInfo["modem.generic.device-identifier"],
+				sim: iccid,
+				home: simInfo["sim.properties.operator-code"] ?? "",
+				// A login goes only into a profile tied to this modem and active card.
+				certain:
+					modemInfo["modem.generic.device-identifier"].trim() !== "" &&
+					simInfo["sim.properties.active"] !== "no",
+			});
+	if (chosen === undefined) {
+		// Adopt it from the ordinary list: Save finds its duplicates there.
+		({ found } = await lookAgain());
+		if (found?.conn) chosen = { config: found, copied: false };
+	}
+	if (chosen === undefined || !isCurrent()) return undefined;
+	const { config, copied } = chosen;
 	// A matching profile must never be replaced by a newly created clone.
 	if (config && !config.conn) {
 		await addConnectionForModem(modemInfo, simInfo, config);
-	} else if (config?.conn) {
+		if (copied && config.conn) {
+			const apnCopy = { iccid, uuid: config.conn, apn: config.apn };
+			noteCopyOrigin(apnCopy, since);
+			return { config, apnCopy };
+		}
+	} else if (config.conn && mayEditExisting) {
 		const enforced = sanitizeModemConfigForNetworkManager({ ...config });
 		const result = await reconcileDuplicateGsmProfiles(
 			modemInfo["modem.generic.device-identifier"],
@@ -339,91 +406,172 @@ async function resolveModemProfile(
 		);
 		if (result.pruned > 0) resetGsmConnections();
 	}
-	return config;
+	return { config };
+}
+
+/** Save a row with its new copy, unless the bus already showed otherwise. */
+function saveNewRow(id: ModemId, modem: Modem) {
+	if (modem.apnCopy && copyEndedWhileMade(modem.apnCopy, id, modem))
+		delete modem.apnCopy;
+	setModem(id, modem);
 }
 
 export interface ReadyModemSim {
 	readonly modemInfo: ModemInfo;
 	readonly simInfo: SimInfo;
+	/** The newest bus reading before ModemManager was asked. */
+	readonly since?: BusReading;
+}
+
+export function modemNetworkInterface(info: ModemInfo) {
+	return info["modem.generic.ports"]
+		.find((port) => port.endsWith(" (net)"))
+		?.replace(/ \(net\)$/, "");
 }
 
 /** A SIM object alone does not prove its ICCID is readable (e.g. PIN locked). */
 export async function readReadyModemSim(
 	id: ModemId,
+	diagnostics?: "private",
 ): Promise<ReadyModemSim | "unreadable" | undefined> {
-	const modemInfo = await mmGetModem(id);
+	const since = getDbusModemCache().latest();
+	const modemInfo = await mmGetModem(id, diagnostics);
 	if (modemInfo === undefined) return undefined;
 	const simId = modemInfo["modem.generic.sim"]?.match(
 		/^\/org\/freedesktop\/ModemManager1\/SIM\/(\d+)$/,
 	)?.[1];
 	if (simId === undefined) return "unreadable";
-	const simInfo = await mmGetSim(Number(simId));
+	const simInfo = await mmGetSim(Number(simId), diagnostics);
 	if (simInfo === undefined) return undefined;
 	if (!simInfo["sim.properties.iccid"]?.trim()) return "unreadable";
-	return { modemInfo, simInfo };
+	return { modemInfo, simInfo, since };
 }
 
 /**
  * Runs outside the update lock. All profile effects use the existing journaled
  * modem-config path, whose identity lease spans arming, writes and retirement.
+ *
+ * A modem without a USB path has no `stableKey` and so no lease. It may only get
+ * its first profile here; one that already exists is found again, never edited.
+ *
+ * `owed`: this card's first registration got no profile. Like that registration,
+ * it may be given one in any modem state.
  */
 export async function resolveLateModemConfig(
 	id: ModemId,
-	stableKey: string,
+	stableKey: string | undefined,
 	sim: ReadyModemSim,
 	isCurrent: () => boolean,
+	owed = false,
 ): Promise<"pending" | "attempted" | "resolved"> {
+	// A lease lets its owner finish. Without one, give way to a recovery or stream.
+	const mayWrite = () =>
+		isCurrent() &&
+		modemStableKeyForId(id) === stableKey &&
+		(stableKey !== undefined ||
+			!(
+				isRecoveryPending() ||
+				isLifecycleHeld() ||
+				currentLaunchProof()?.held
+			));
+	const sameCard = (
+		now: ReadyModemSim | "unreadable" | undefined,
+	): now is ReadyModemSim =>
+		now !== undefined &&
+		now !== "unreadable" &&
+		modemNetworkInterface(now.modemInfo) === getModem(id)?.ifname &&
+		now.modemInfo["modem.generic.device-identifier"] ===
+			sim.modemInfo["modem.generic.device-identifier"] &&
+		now.modemInfo["modem.generic.sim"] === sim.modemInfo["modem.generic.sim"] &&
+		now.simInfo["sim.properties.iccid"] === sim.simInfo["sim.properties.iccid"];
+	const stateOf = (now: ReadyModemSim) => now.modemInfo["modem.generic.state"];
+	const mayCreate = (now: ReadyModemSim) =>
+		owed || /^(?:registered|connected)$/.test(stateOf(now));
 	if (!isCurrent() || modemStableKeyForId(id) !== stableKey) return "pending";
-	resetGsmConnections();
-	const before = await getModemConfig(sim.modemInfo, sim.simInfo);
+	const before = getModemConfig(
+		await withGsmProfiles(() => {
+			resetGsmConnections();
+			return getGsmConnections();
+		}),
+		sim.modemInfo,
+		sim.simInfo,
+	);
 	if (before === undefined || !isCurrent()) return "pending";
-	const guarded = await withJournaledModemMutation(
-		stableKey,
-		"modem-config",
-		{
-			apn: before.apn,
-			username: before.username,
-			roaming: before.roaming,
-			network: before.network,
-			autoconfig: before.autoconfig,
-			network_type: getModem(id)?.network_type.active ?? "",
-		},
-		async (mutation) => {
-			const fresh = await readReadyModemSim(id);
-			if (
-				!isCurrent() ||
-				modemStableKeyForId(id) !== stableKey ||
-				fresh === undefined ||
-				fresh === "unreadable" ||
-				fresh.modemInfo["modem.generic.state"] !== "registered" ||
-				fresh.modemInfo["modem.generic.device-identifier"] !==
-					sim.modemInfo["modem.generic.device-identifier"] ||
-				fresh.simInfo["sim.properties.iccid"] !==
-					sim.simInfo["sim.properties.iccid"]
-			)
-				return { confirmed: true, value: undefined };
-			await mutation.markExecuting();
-			if (!isCurrent()) return { confirmed: true, value: undefined };
+	// A connected replacement may already own a profile. Reassociate it
+	// without entering the write path or restarting a working data session.
+	if (
+		before.conn &&
+		(stableKey === undefined ||
+			sim.modemInfo["modem.generic.state"] === "connected")
+	) {
+		const now = await readReadyModemSim(id);
+		const modem = getModem(id);
+		if (
+			!isCurrent() ||
+			!sameCard(now) ||
+			!modem ||
+			modemStableKeyForId(id) !== stableKey ||
+			modem.sim_object !== sim.modemInfo["modem.generic.sim"] ||
+			modem.device_identifier !==
+				sim.modemInfo["modem.generic.device-identifier"] ||
+			(modem.iccid && modem.iccid !== sim.simInfo["sim.properties.iccid"])
+		)
+			return "pending";
+		setModem(id, {
+			...modem,
+			config: before,
+			iccid: sim.simInfo["sim.properties.iccid"],
+			sim_network: sim.simInfo["sim.properties.operator-name"] || "Unknown",
+			home_network: sim.simInfo["sim.properties.operator-code"],
+		});
+		return "resolved";
+	}
+	const create = () =>
+		withGsmProfiles(async () => {
+			// The card can change, or a recovery begin, while this turn waits.
+			const now = await readReadyModemSim(id);
+			if (!mayWrite() || !sameCard(now) || !mayCreate(now)) return undefined;
 			// Re-read after admission: NM may have created a matching profile meanwhile.
 			resetGsmConnections();
-			const config = await resolveModemProfile(
-				fresh.modemInfo,
-				fresh.simInfo,
-				() => isCurrent() && modemStableKeyForId(id) === stableKey,
-			);
-			return { confirmed: true, value: config };
-		},
-	);
+			// A connected modem may get a new profile, but never an edited one.
+			const mayEdit = stableKey !== undefined && stateOf(now) !== "connected";
+			return resolveModemProfile(now, mayWrite, mayEdit);
+		});
+	const guarded =
+		stableKey !== undefined
+			? await withJournaledModemMutation(
+					stableKey,
+					"modem-config",
+					{
+						apn: before.apn,
+						username: before.username,
+						roaming: before.roaming,
+						network: before.network,
+						autoconfig: before.autoconfig,
+						network_type: getModem(id)?.network_type.active ?? "",
+					},
+					async (mutation) => {
+						const fresh = await readReadyModemSim(id);
+						if (!mayWrite() || !sameCard(fresh) || !mayCreate(fresh))
+							return { confirmed: true, value: undefined };
+						await mutation.markExecuting();
+						return { confirmed: true, value: await create() };
+					},
+				)
+			: { ok: true as const, value: await create() };
 	if (!guarded.ok || !isCurrent()) return "pending";
-	const config = guarded.value;
+	const profile = guarded.value;
 	const modem = getModem(id);
-	if (config === undefined || modem === undefined) return "pending";
-	if (!config.conn) return "attempted";
-	setModem(id, {
+	if (profile === undefined || modem === undefined) return "pending";
+	if (!profile.config?.conn) return "attempted";
+	if (profile.apnCopy) bindCopyPort(profile.apnCopy, stableKey);
+	saveNewRow(id, {
 		...modem,
-		config,
+		...profile,
+		sim_object: sim.modemInfo["modem.generic.sim"],
 		iccid: sim.simInfo["sim.properties.iccid"],
 		sim_network: sim.simInfo["sim.properties.operator-name"] || "Unknown",
+		home_network: sim.simInfo["sim.properties.operator-code"],
 	});
 	return "resolved";
 }
@@ -624,14 +772,16 @@ async function registerModem(id: number) {
 	}
 
 	// Get all the required info for the modem
+	const since = getDbusModemCache().latest();
 	const modemInfo = await mmGetModemWithRetry(id);
+	const registrationCapturedAt = Date.now();
 	if (!modemInfo) {
 		logger.error(`Failed to get modem info for modem ${id}`);
 		return;
 	}
 
 	let simInfo: SimInfo | undefined;
-	let config: ModemConfig | undefined;
+	let profile: Awaited<ReturnType<typeof resolveModemProfile>>;
 	if (modemInfo["modem.generic.sim"]) {
 		const simId = modemInfo["modem.generic.sim"].match(
 			/\/org\/freedesktop\/ModemManager1\/SIM\/(\d+)/,
@@ -642,20 +792,13 @@ async function registerModem(id: number) {
 
 			// If a SIM is present, try to find a matching NM connection or create one
 			if (simInfo?.["sim.properties.iccid"]?.trim()) {
-				config = await resolveModemProfile(modemInfo, simInfo);
+				const ready = { modemInfo, simInfo, since };
+				profile = await withGsmProfiles(() => resolveModemProfile(ready));
 			}
 		}
 	}
 
-	// Find the network interface name
-	let ifname: string | undefined;
-	for (const port of modemInfo["modem.generic.ports"]) {
-		const pattern = / \(net\)$/;
-		if (port.match(pattern)) {
-			ifname = port.replace(pattern, "");
-			break;
-		}
-	}
+	const ifname = modemNetworkInterface(modemInfo);
 	if (!ifname) {
 		logger.error(`Failed to find the network interface for modem ${id}`);
 		return;
@@ -705,6 +848,9 @@ async function registerModem(id: number) {
 		ifname: ifname,
 		name: hwName,
 		sim_network: simNetwork,
+		sim_object: modemInfo["modem.generic.sim"],
+		device_identifier: modemInfo["modem.generic.device-identifier"],
+		home_network: simInfo?.["sim.properties.operator-code"],
 		...(model !== undefined ? { model } : {}),
 		...(manufacturer !== undefined ? { manufacturer } : {}),
 		network_type: networkType,
@@ -712,14 +858,18 @@ async function registerModem(id: number) {
 		...(simPresence !== "unknown" ? { sim_presence: simPresence } : {}),
 		...(ownNumbers !== undefined ? { own_numbers: ownNumbers } : {}),
 		...(iccid ? { iccid } : {}),
-		...(config !== undefined ? { config } : {}),
+		...profile,
 	};
 
 	modem.status = buildModemStatus(modemInfo, modem);
 	const simLock = buildSimLock(modemInfo);
 	if (simLock.state === "present") modem.sim_lock = simLock.lock;
 
-	setModem(id, modem);
+	recordRadioRegistration(modem, {
+		value: modemInfo["modem.3gpp.registration-state"],
+		capturedAt: registrationCapturedAt,
+	});
+	saveNewRow(id, modem);
 }
 
 /** Register a modem, swallowing failures so a single bad modem can't break the batch. */
@@ -727,12 +877,9 @@ export async function registerModemSafe(id: ModemId): Promise<void> {
 	try {
 		logger.debug("Trying to register modem", id);
 		await registerModem(id);
-		logger.debug(
-			"Registered modem",
-			JSON.stringify(getModem(id), undefined, 2),
-		);
-	} catch (err) {
-		logger.error(`Failed to register modem ${id}: ${String(err)}`);
+		if (getModem(id)) logger.debug("Registered modem", { id });
+	} catch {
+		logger.error(`Failed to register modem ${id}`);
 	}
 }
 
@@ -743,18 +890,65 @@ export async function registerModemSafe(id: ModemId): Promise<void> {
  * make the cached previous snapshot point at the same (now-updated) object and
  * the diff would be empty.
  */
-export async function refreshModemStatus(id: ModemId): Promise<void> {
+export async function refreshModemStatus(
+	id: ModemId,
+	renames?: Map<ModemId, string>,
+): Promise<void> {
 	if (!getModem(id)) {
 		return;
 	}
 
 	const modemInfo = await mmGetModemWithRetry(id);
+	const registrationCapturedAt = Date.now();
 	// Late SIM resolution can update configuration while this read is in flight.
 	const modem = getModem(id);
 	if (!modemInfo || !modem) {
 		return;
 	}
 
-	const updated = mergeRefreshedModem(modem, modemInfo);
+	const path = modemInfo["modem.generic.sim"];
+	const device = modemInfo["modem.generic.device-identifier"];
+	const replaced =
+		(modem.device_identifier !== undefined &&
+			device !== modem.device_identifier) ||
+		(modem.sim_object !== undefined &&
+			path !== modem.sim_object &&
+			isSimObjectPath(path)) ||
+		deriveSimPresence(modemInfo) === "absent";
+	// ModemManager can reuse both object numbers after a missed restart.
+	// A missing reading is not evidence of a different card.
+	const sim =
+		isSimObjectPath(path) && (replaced || (modem.sim_object && modem.iccid))
+			? await mmGetSim(Number(path.slice(path.lastIndexOf("/") + 1)), "private")
+			: undefined;
+	if (getModem(id) !== modem) return;
+	const iccid = sim?.["sim.properties.iccid"]?.trim();
+	let current = modem;
+	if (replaced || (iccid && iccid !== modem.iccid)) {
+		const {
+			iccid: _old,
+			home_network: _home,
+			config: _profile,
+			apnCopy: _copy,
+			...retained
+		} = modem;
+		current = {
+			...retained,
+			sim_network: sim?.["sim.properties.operator-name"] ?? "",
+			home_network: sim?.["sim.properties.operator-code"],
+			...(iccid ? { iccid } : {}),
+		};
+	}
+	const updated = mergeRefreshedModem(current, modemInfo);
+	// Ask again on the next poll if udev had no path for this name.
+	const ifname = modemNetworkInterface(modemInfo);
+	if (ifname && (ifname !== current.ifname || !modemStableKeyForId(id)))
+		renames?.set(id, ifname);
+	updated.device_identifier = device;
+	if (isSimObjectPath(path) || replaced) updated.sim_object = path;
+	recordRadioRegistration(updated, {
+		value: modemInfo["modem.3gpp.registration-state"],
+		capturedAt: registrationCapturedAt,
+	});
 	setModem(id, updated);
 }

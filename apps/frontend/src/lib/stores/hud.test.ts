@@ -1499,6 +1499,21 @@ describe("modemSignal — frontend defense against string wire values", () => {
 // ============================================
 
 describe("interfaceFingerprints — keyed by ifname across sources", () => {
+	it("distinguishes a fresh zero from a replay on same-address twins", () => {
+		const idle = { tp: 0, enabled: true, ip: "192.168.8.100" };
+		const samples = (at: number) =>
+			interfaceFingerprints(undefined, undefined, {
+				eth1: { ...idle, sampledAt: at },
+				enx0c5b8f279a64: { ...idle, sampledAt: 0 },
+			});
+		const first = trackInterfaceFreshness(new Map(), samples(0), T0);
+		expect(staleInterfaceIds(first, T0 + 5100).size).toBe(0);
+		const next = trackInterfaceFreshness(first, samples(5000), T0 + 5100);
+		expect(staleInterfaceIds(next, T0 + 11000)).toEqual(
+			new Set(["enx0c5b8f279a64"]),
+		);
+		expect(staleInterfaceIds(next, T0 + 16100).size).toBe(2);
+	});
 	it("produces one entry per interface, keyed by ifname", () => {
 		const fps = interfaceFingerprints(
 			{ m1: makeModem({ ifname: "wwan0" }) } as ModemList,

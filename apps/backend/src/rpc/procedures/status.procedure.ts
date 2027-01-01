@@ -23,7 +23,10 @@ import {
 	buildRelaysMsg,
 	getRelays,
 } from "../../modules/remote/remote-relays.ts";
-import { getActiveEncodeStatus } from "../../modules/streaming/active-encode-status.ts";
+import {
+	getActiveEncodeStatus,
+	getProgramSession,
+} from "../../modules/streaming/active-encode-status.ts";
 import {
 	deriveAudioSources,
 	getAudioDevices,
@@ -43,6 +46,7 @@ import {
 import { getLastCapabilities } from "../../modules/streaming/capabilities.ts";
 import { getDevicesMessage } from "../../modules/streaming/devices.ts";
 import { getEngineBitrateStatus } from "../../modules/streaming/engine-bitrate-status.ts";
+import { getLayoutSwitch } from "../../modules/streaming/layout-swap.ts";
 import { buildBondMapping } from "../../modules/streaming/link-mapping-report.ts";
 import { linkTelemetryStatus } from "../../modules/streaming/link-telemetry.ts";
 import { automaticStartPending } from "../../modules/streaming/operator-stop-intent.ts";
@@ -119,6 +123,8 @@ export const getStatusProcedure = authedProcedure
 			...linkTelemetryStatus(),
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
+			program_session: getProgramSession(),
+			layout_switch: getLayoutSwitch(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,
@@ -140,7 +146,11 @@ export const getRelaysProcedure = authedProcedure
 	});
 
 /**
- * Build initial status message for new connections
+ * Build initial status message for new connections.
+ *
+ * The USB tree is not in this object and not in `getStatus`. The authenticated
+ * adapter replays the cached tree onto the browser status push, because a
+ * later unchanged poll does not broadcast it again.
  */
 export function buildInitialStatus() {
 	const config = getConfig();
@@ -175,6 +185,8 @@ export function buildInitialStatus() {
 			bond_mapping: buildBondMapping(),
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
+			program_session: getProgramSession(),
+			layout_switch: getLayoutSwitch(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,

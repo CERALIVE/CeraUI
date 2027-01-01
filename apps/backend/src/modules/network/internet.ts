@@ -119,22 +119,10 @@ export async function httpGet(options: HttpGetOptions) {
 			headers: headers || {},
 		});
 
-		if (timeoutId) {
-			clearTimeout(timeoutId);
-		}
-
-		let body = "";
-		if (response.body) {
-			body = await response.text();
-		}
-
+		const body = response.body ? await response.text() : "";
 		return { code: response.status, body };
-	} catch (error) {
-		if (timeoutId) {
-			clearTimeout(timeoutId);
-		}
-
-		throw error;
+	} finally {
+		if (timeoutId) clearTimeout(timeoutId);
 	}
 }
 

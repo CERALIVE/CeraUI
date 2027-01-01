@@ -25,6 +25,7 @@ function fixture(roster = targets) {
 		legacySwitch,
 		switchTarget,
 		captureFollow,
+		judgeSwitch: () => "send",
 		now: () => 0,
 	};
 	return { deps, legacySwitch, switchTarget, captureFollow };

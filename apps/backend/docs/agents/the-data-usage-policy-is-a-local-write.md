@@ -23,7 +23,7 @@ mutation-freedom contract; nothing here goes near it.
   `@ceralive/modem-control@1.0.0`, so while `package.json` pinned the `0.2.0`
   floor this module resolved it through a lazy `import()` plus a structural probe
   and answered a typed `usage_policy_unsupported` refusal when the pinned release
-  did not publish it. The pin is now `1.3.0` EXACTLY, so `tsc` and `bun install`
+  did not publish it. The pin is now `1.4.0` EXACTLY, so `tsc` and `bun install`
   answer that at build and install time — both strictly stronger than a
   `typeof === "function"` check, which can only report the gap after a write has
   been attempted. `isUsagePolicySupported()` is therefore constant, and it stays a
@@ -49,7 +49,9 @@ mutation-freedom contract; nothing here goes near it.
   ID_PATH falls back to the legacy id — worse, but still stable within a boot, and
   the alternative is no policy at all.
 - **The write runs OUTSIDE the modem lock and only after the radio config landed**,
-  so a save that failed at the radio never leaves a meter bound half-changed. It is
+  so a save that failed at the radio never leaves a meter bound half-changed. The
+  reverse can happen: `usage_policy_write_failed` means the connection settings are
+  stored, and the dialog tells the operator that. It is
   stamped onto the wire by an injected projector dep, so a status-only partial
   broadcast stays status-only.
 - **The cache exists because the wire build is synchronous**
@@ -65,4 +67,3 @@ survived a `systemctl restart`. Coverage: `tests/modem-usage-policy.test.ts` (wh
 drives the REAL pinned package throughout, and asserts that the exact pin
 GUARANTEES the write the wire advertises). Frontend half:
 `apps/frontend/src/main/dialogs/modem-usage-policy.ts`.
-

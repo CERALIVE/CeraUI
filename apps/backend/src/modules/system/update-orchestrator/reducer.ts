@@ -83,7 +83,8 @@ function clockAtAttemptStart(
 	clock: OrchestratorScheduleClock,
 	now: number,
 ): OrchestratorScheduleClock {
-	return { ...clock, lastAttemptAt: now };
+	const { lastFailureReason: _previous, ...rest } = clock;
+	return { ...rest, lastAttemptAt: now };
 }
 
 export function reduceOrchestrator(
@@ -249,28 +250,25 @@ function reduceChecking(
 			);
 		}
 		case "CHECK_FAILED": {
-			const clockPatch =
-				event.kind === "packages"
-					? {
-							packageCheck: clockAfterFailure(
-								state.packageCheck,
-								event.now,
-								event.rateLimited,
-								event.nextAttemptAt,
-							),
-						}
-					: {
-							osCheck: clockAfterFailure(
-								state.osCheck,
-								event.now,
-								event.rateLimited,
-								event.nextAttemptAt,
-							),
-						};
+			const packages = event.kind === "packages";
+			const clock = clockAfterFailure(
+				packages ? state.packageCheck : state.osCheck,
+				event.now,
+				event.rateLimited,
+				event.nextAttemptAt,
+			);
+			const reason = event.reason;
+			const explained: OrchestratorScheduleClock =
+				(packages &&
+					(reason === "first_party_held_back" ||
+						reason === "removals_required")) ||
+				(!packages && reason === "signature_invalid")
+					? { ...clock, lastFailureReason: reason }
+					: clock;
 			return enter(state, event.now, {
 				phase: "idle",
 				failureReason: event.kind === "os" ? event.reason : state.failureReason,
-				...clockPatch,
+				...(packages ? { packageCheck: explained } : { osCheck: explained }),
 			});
 		}
 		default:

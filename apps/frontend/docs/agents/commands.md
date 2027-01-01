@@ -125,10 +125,9 @@ optimizer, filesystem cache, shared components, pure-isolation flip and heuristi
 per-file namespace selection. Storage, full catalog and the teardown wait remain.
 
 ```bash
-bun run dev / build / check / test       # Vite :6173 / dist/ / svelte-check / vitest
+bun run dev / build / check / test       # Vite only :6173 / checkout dist/public/ / svelte-check + test types / Vitest + hardware preflight
 bun run build:federation                  # Vite lib-mode → dist/federation/<ceraui-version>/{encoder,audio,server}.js
 bun run sign:federation                    # (root) SRI + GPG bundle sigs + signed manifest.json (Task 40)
 bun run test:federation-abi                # (root) build + mount the BUILT bundles against host-contract.ts
 # Linting is Biome-only, run from the workspace root: `biome check .` (or `bun run lint`)
 ```
-

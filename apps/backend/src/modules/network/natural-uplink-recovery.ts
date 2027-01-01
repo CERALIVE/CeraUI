@@ -39,6 +39,10 @@ export class NaturalUplinkRecovery {
 		return this.#pending;
 	}
 
+	get confirming(): boolean {
+		return this.#streak !== undefined;
+	}
+
 	get releaseCondition(): DefaultRouteReleaseCondition | undefined {
 		return this.#releaseCondition;
 	}

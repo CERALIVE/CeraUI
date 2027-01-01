@@ -46,10 +46,8 @@ enumerated. The dev provider serializes it back from the fixture through
 does the naming — a provider that echoed the label would prove nothing about the
 derivation.
 
-Frontend half: `apps/frontend/AGENTS.md` → "A cpufreq policy is rendered as the
-thing it governs". Coverage: `tests/collectors-cpufreq.test.ts` — the RK3588
+Frontend half: [a cpufreq policy is rendered as the thing it governs](../../../frontend/docs/agents/conventions.md#conventions). Coverage: `tests/collectors-cpufreq.test.ts` — the RK3588
 3-cluster fixture, the 12-thread x86 fixture, the metadata-absent byte-compat
 lock, and the five non-fabrication legs (unknown part, non-ARM implementer,
 disagreeing CPUs, a CPU `/proc/cpuinfo` never mentioned, an unparseable
 `related_cpus`), all driven against a REAL fixture tree on disk.
-

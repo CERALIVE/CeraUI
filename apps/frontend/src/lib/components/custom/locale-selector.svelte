@@ -1,30 +1,21 @@
 <script lang="ts">
-import { LOCALES, m, setLocale } from '@ceraui/i18n/svelte';
+import type { LocaleCode } from '@ceraui/i18n';
+import { getLocale, LOCALES, m } from '@ceraui/i18n/svelte';
 import { Check, ChevronDown, Globe } from '@lucide/svelte';
 
 import { Button } from '$lib/components/ui/button';
 import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-import { getLocale, setLocale as setLocaleStore } from '$lib/stores/locale.svelte';
+import { switchLocale } from '$lib/i18n/locale-coordinator';
 import { cn } from '$lib/utils';
 
-const initialLocale = getLocale();
-
-let selectedLocale: string = $state(initialLocale.code);
+const selectedLocale = $derived(getLocale());
 let isOpen = $state(false);
 
 const localeName = $derived(LOCALES.find((l) => l.code === selectedLocale)?.name ?? 'English');
 const localeFlag = $derived(LOCALES.find((l) => l.code === selectedLocale)?.flag);
 
-const handleLocaleChange = (value: string) => {
-	// The Paraglide store owns the switch: it applies the runtime locale, drives
-	// the re-render, and syncs <html lang>/<html dir>. Persistence stays with the
-	// frontend's $persist store (unchanged key).
-	const applied = setLocale(value);
-	selectedLocale = applied;
-	const foundLocale = LOCALES.find((l) => l.code === applied);
-	if (foundLocale) {
-		setLocaleStore(foundLocale);
-	}
+const handleLocaleChange = (value: LocaleCode) => {
+	void switchLocale(value);
 	isOpen = false;
 };
 </script>
@@ -55,18 +46,20 @@ const handleLocaleChange = (value: string) => {
 		{/snippet}
 	</DropdownMenu.Trigger>
 
+	<!-- A fractional scrollport can clip the last focused row even at maximum scroll. -->
 	<DropdownMenu.Content
-		class="bg-card w-60 rounded-xl border p-1.5 shadow-xl"
+		class="bg-card flex max-h-[round(down,var(--bits-dropdown-menu-content-available-height),1px)] w-60 flex-col overflow-hidden rounded-xl border p-1.5 shadow-xl"
 		align="end"
+		collisionPadding={1}
 		strategy="fixed"
 	>
-		<div class="px-2 py-1.5">
+		<div class="shrink-0 px-2 py-1.5">
 			<h4 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
 				{m['locale.selectLanguage']()}
 			</h4>
 		</div>
 
-		<div class="max-h-[min(60vh,22rem)] overflow-y-auto pe-0.5">
+		<div class="min-h-0 max-h-[min(60vh,22rem)] overflow-y-auto pe-0.5">
 			{#each LOCALES as localeOption (localeOption.code)}
 				{const isActive = $derived(selectedLocale === localeOption.code)}
 				<DropdownMenu.Item

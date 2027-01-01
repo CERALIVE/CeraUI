@@ -18,7 +18,7 @@ import {
 	notificationExists,
 	notificationRemove,
 } from "../ui/notifications.ts";
-import { runningSize } from "./armed-stream-marker.ts";
+import { hasTemporaryResolution, runningSize } from "./armed-stream-marker.ts";
 import {
 	abandonStagedConfigChange,
 	type CompositionCommit,
@@ -111,7 +111,11 @@ function finish(
 ): void {
 	settleReceiptedConfigChange(marker, outcome);
 	removePendingNotice();
-	if (outcome.installed && outcome.write?.keepSavedComposition !== true)
+	if (
+		outcome.installed &&
+		!marker.liveOutput &&
+		outcome.write?.keepSavedComposition !== true
+	)
 		noteIdleConfigSave(marker.candidate);
 	if (outcome.installed && outcome.sizeUnread) return;
 	// Cleanup only; never a prerequisite for admitting Stop or Start.
@@ -235,7 +239,8 @@ export async function recoverConfigChangeReceipt(
 /** Whether applying `fields` moves the size the engine locked for the stream. */
 function movesLockedSize(fields: InflightConfigMarker["candidate"]): boolean {
 	return (
-		fields.picture_shape !== undefined ||
+		(fields.picture_shape !== undefined &&
+			(fields.resolution != null || !hasTemporaryResolution())) ||
 		(fields.resolution != null && runningSize()?.locked_size !== undefined)
 	);
 }
@@ -258,7 +263,11 @@ export async function finishLiveConfigChange(
 				write,
 				outcome.lockedSize,
 			);
-			if (saved !== undefined && !write.keepSavedComposition)
+			if (
+				saved !== undefined &&
+				!marker?.liveOutput &&
+				!write.keepSavedComposition
+			)
 				noteIdleConfigSave(saved);
 		} else if (
 			marker?.attemptId === stageId &&
@@ -280,7 +289,9 @@ export async function finishLiveConfigChange(
 				// reply that does was lost, only the receipt still has it. A failed read
 				// is not a lost size: the receipt stays unacknowledged for a later one.
 				const sizeOwed =
-					outcome.lockedSize === undefined && movesLockedSize(marker.candidate);
+					!marker.liveOutput &&
+					outcome.lockedSize === undefined &&
+					movesLockedSize(marker.candidate);
 				const receipt = sizeOwed ? await lookup(key) : undefined;
 				const sizeUnread =
 					sizeOwed && (receipt === undefined || receipt.status === "pending");
@@ -293,7 +304,9 @@ export async function finishLiveConfigChange(
 							: outcome.lockedSize,
 					sizeUnread,
 				});
-				return sizeUnread ? outcome : { ...outcome, confirmation: "saved" };
+				return sizeUnread || marker.liveOutput
+					? outcome
+					: { ...outcome, confirmation: "saved" };
 			}
 			case "reverted":
 				finish(marker, key, { installed: false });
@@ -335,7 +348,9 @@ export async function finishLiveConfigChange(
 						? {
 								result: "applied",
 								attemptId: key.attempt_id,
-								confirmation: "saved",
+								...(marker.liveOutput
+									? {}
+									: { confirmation: "saved" as const }),
 							}
 						: {
 								result: terminal.phase,

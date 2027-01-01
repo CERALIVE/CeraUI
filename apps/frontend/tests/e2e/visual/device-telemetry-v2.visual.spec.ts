@@ -6,7 +6,7 @@ import type { Page, WebSocketRoute } from "@playwright/test";
 
 import { mockIslandLoadAt } from "../../../src/lib/streaming/encoder-load-island-mock";
 import { expect, test } from "../fixtures/index.js";
-import { EVIDENCE_DIR, ensureAuthenticated, navigateTo } from "../helpers/index.js";
+import { EVIDENCE_DIR, ensureAuthenticated, navigateTo, openLiveDetails } from "../helpers/index.js";
 
 /**
  * @visual evidence + the C5 density gate for device-telemetry-v2.
@@ -98,7 +98,7 @@ test.describe("@visual device telemetry v2", () => {
 		pageWs = null;
 		streaming = false;
 
-		await page.routeWebSocket(isBackendSocket, (ws) => {
+		await page.routeWebSocket((url) => isBackendSocket(url) && url.pathname === "/ws", (ws) => {
 			pageWs = ws;
 			const server = ws.connectToServer();
 			ws.onMessage((m) => server.send(m));
@@ -108,6 +108,7 @@ test.describe("@visual device telemetry v2", () => {
 					const frame = JSON.parse(text) as { status?: Record<string, unknown> };
 					if (frame?.status && streaming) {
 						frame.status.is_streaming = true;
+						frame.status.stream_lifecycle = "streaming";
 						ws.send(JSON.stringify(frame));
 						return;
 					}
@@ -396,7 +397,8 @@ test.describe("@visual device telemetry v2", () => {
 
 	test("live cockpit — the fourth ENCODER cell", { tag: "@visual" }, async ({ page }) => {
 		streaming = true;
-		await push(page, { status: { is_streaming: true } });
+		expect(pageWs, "authenticated RPC socket").not.toBeNull();
+		await push(page, { status: { is_streaming: true, stream_lifecycle: "streaming" } });
 
 		for (const [label, viewport] of [
 			["kiosk-1024x600", KIOSK],
@@ -406,7 +408,22 @@ test.describe("@visual device telemetry v2", () => {
 			await navigateTo(page, "live");
 			await push(page, { "encoder-load": ENCODER_PERCENT });
 
-			const cell = page.getByTestId("telemetry-encoder");
+			const details = page.getByTestId("telemetry-card").locator("[data-live-details]");
+			const summary = details.locator(":scope > summary");
+			const cell = details.getByTestId("telemetry-encoder");
+			await expect(page.getByTestId("telemetry-encoder")).toHaveCount(1);
+			await expect(cell.getByTestId("encoder-cores")).toHaveAttribute("data-precision", "percent");
+			// Wait for the media query to settle before deciding whether to click.
+			if (viewport.width === MOBILE.width) {
+				await expect(summary).toBeVisible();
+				await expect(details).toHaveJSProperty("open", false);
+				await expect(cell).toBeAttached();
+				await expect(cell).toBeHidden();
+				await openLiveDetails(page);
+			} else {
+				await expect(summary).toBeHidden();
+			}
+			await expect(details).toHaveJSProperty("open", true);
 			await expect(cell).toBeVisible({ timeout: 15_000 });
 			await expect(cell.getByTestId("encoder-cores")).toHaveAttribute(
 				"data-density",

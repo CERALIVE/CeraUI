@@ -1,7 +1,7 @@
 {
 	"name": "ceralive-workspace",
 	"private": true,
-	"version": "2026.12.2",
+	"version": "2027.1.0",
 	"description": "Monorepo workspace containing CeraUI frontend and CeraLive backend",
 	"type": "module",
 	"repository": {
@@ -19,7 +19,7 @@
 		"dev:modem-pin-locked": "MOCK_SCENARIO=modem-pin-locked dotenv -e .env.development -- mprocs",
 		"dev:bt-mic-paired": "MOCK_SCENARIO=bt-mic-paired dotenv -e .env.development -- mprocs",
 		"build": "bun run --filter backend build",
-		"postbuild": "cp -r ./deployment/* ./dist/",
+		"postbuild": "bun scripts/carrier-catalog/verify.ts --public dist/public && bash scripts/build/copy-deployment.sh dist",
 		"build:frontend": "bun run --filter frontend build",
 		"build:federation": "bun run --filter frontend build:federation",
 		"test:federation": "bun run build:federation && bun test scripts/federation-assets.test.mjs",
@@ -30,6 +30,7 @@
 		"test": "bun run --filter @ceraui/rpc test && bun run --filter @ceraui/i18n test && bun run --filter @ceraui/srtla-send test && bun run --filter @ceraui/cerastream test && bun run --filter frontend test && bun run --filter backend test",
 		"test:build-check-shape": "bun test ./scripts/ci/build-check-shape.test.mjs ./scripts/ci/publish-release-guard.test.mjs ./scripts/ci/visual-pr.test.mjs ./scripts/ci/visual-container.test.mjs ./scripts/ci/journal-conformance.test.mjs ./scripts/ci/bundle-report.test.mjs ./scripts/ci/pr-timing.test.mjs ./scripts/ci/e2e-receipts.test.mjs ./scripts/ci/e2e-plan.test.mjs ./scripts/ci/run-e2e-lane.test.mjs ./scripts/tailwind-variants.test.mjs",
 		"test:journal-conformance": "bash apps/backend/test-harness/journal-conformance/run.sh",
+		"test:apt-partial-resume": "bash scripts/ci/apt-partial-resume.sh",
 		"test:release-package-contracts": "bash scripts/build/release-package-contracts.sh",
 		"test:service-contract": "bash scripts/ci/run-service-contract.sh",
 		"check:tech-debt": "bun scripts/check-tech-debt.mjs",

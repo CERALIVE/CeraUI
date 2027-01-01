@@ -148,8 +148,8 @@ export const POWER_UNAVAILABLE_OPERATIONS: readonly PowerUnavailableOperation[] 
  * more thing for ten catalogs to drift on. The two arms that DO reach an
  * operator are the two this surface exists for.
  *
- * `unknown` is the one that carries weight: the device accepted the write and
- * never echoed it back, so nothing about the bearer can be asserted in either
+ * `unknown` is the one that carries weight: nothing confirmed the write, whether
+ * or not the device answered, so nothing about the bearer can be asserted in either
  * direction. `refused` would claim the previous settings are intact and
  * `applied` would claim the new ones are.
  */

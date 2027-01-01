@@ -66,9 +66,10 @@ afterEach(async () => {
 	await rm(directory, { recursive: true, force: true });
 });
 
-async function expectEthernetParity() {
+async function expectEthernetParity(sampledAt = 0) {
 	expect(netIfBuildMsg().eth9).toEqual({
 		ip: "192.0.2.2",
+		sampledAt,
 		tp: 0,
 		enabled: true,
 		tx_bps: 0,
@@ -143,7 +144,7 @@ for (const state of [
 				: [2_000]) {
 				scan.clock.now = now;
 				if (now !== 2_000) processIfconfigOutput(output);
-				await expectEthernetParity();
+				await expectEthernetParity(now === 2_000 ? 0 : now);
 			}
 		} finally {
 			scan.release();

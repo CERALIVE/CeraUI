@@ -76,8 +76,11 @@ function recordInternetConnectivity(reachable: boolean): void {
 let updateGwInFlight: Promise<boolean> | undefined;
 let updateGwLastRun = 0;
 let updateGwQueue = true;
+let maintenanceDelay = UPDATE_GW_INT;
+let defaultWasReachable = false;
 
 export function queueUpdateGw() {
+	maintenanceDelay = UPDATE_GW_INT;
 	updateGwQueue = true;
 	void updateGwWrapper();
 }
@@ -151,10 +154,12 @@ export async function updateGw(
 		return "unknown" as const;
 	});
 	const defaultReachable = defaultObservation === true;
+	if (defaultReachable && !defaultWasReachable)
+		logger.info("Internet reachable via the default route");
+	defaultWasReachable = defaultReachable;
 	if (defaultReachable) {
 		if (!fromCache) deps.validateDns();
 
-		logger.info("Internet reachable via the default route");
 		recordInternetConnectivity(true);
 		notificationRemove(NO_INTERNET_NOTIFICATION);
 	}
@@ -331,7 +336,7 @@ export function updateGwWrapper(
 
 	// Rate limit
 	const ts = getms();
-	const to = updateGwLastRun + UPDATE_GW_INT;
+	const to = updateGwLastRun + maintenanceDelay;
 	if (!force && ts < to) return Promise.resolve(false);
 
 	// Proceeding, update status
@@ -347,11 +352,15 @@ export function updateGwWrapper(
 			return false;
 		})
 		.then((result) => {
-			if (
-				!result ||
-				(deps.routeRunner && naturalUplinkRecovery(deps.routeRunner).pending)
-			)
-				updateGwQueue = true;
+			const recovery =
+				deps.routeRunner && naturalUplinkRecovery(deps.routeRunner);
+			// Only slow background failback. A new wake, failure or healthy
+			// recovery sample needs the ordinary fast cadence.
+			maintenanceDelay =
+				!updateGwQueue && result && recovery?.pending && !recovery.confirming
+					? Math.min(maintenanceDelay * 2, 16_000)
+					: UPDATE_GW_INT;
+			if (!result || recovery?.pending) updateGwQueue = true;
 			return result;
 		})
 		.finally(() => {

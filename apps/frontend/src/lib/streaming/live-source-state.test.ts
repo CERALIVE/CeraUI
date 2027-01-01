@@ -256,9 +256,9 @@ describe("canOfferLiveSourceSwitch — never disagrees with the alert", () => {
 		expect(canOfferLiveSourceSwitch(RODE_RENUMBERED, 1, false)).toBe(false);
 	});
 
-	// The load-bearing invariant: the alert copy says "switch to another source to
-	// keep your stream alive", so whenever it is on screen and a target exists, the
-	// affordance MUST be reachable. Exhaustive over the whole input space.
+	// The load-bearing invariant: switching is the way out of a lost source, so
+	// whenever the alert is on screen and a target exists, the affordance MUST be
+	// reachable. Exhaustive over the whole input space.
 	it("INVARIANT: alert + ≥2 capture sources ⇒ the switch card is always offered", () => {
 		const runningSources: (StreamSource | undefined)[] = [
 			undefined,

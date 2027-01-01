@@ -82,6 +82,25 @@ function mount(
 	};
 }
 
+it.each([
+	["system", "signature_invalid", "verify the signature"],
+	["packages", "first_party_held_back", "locked to its current version"],
+	["packages", "removals_required", "remove installed packages"],
+] as const)(
+	"explains %s %s from the last check only",
+	async (surface, reason, copy) => {
+		const view = mount(surface, {
+			...oldClock,
+			lastSuccessAt: null,
+			consecutiveFailures: 2,
+			lastFailureReason: reason,
+		});
+		expect(screen.getByText(copy, { exact: false })).toBeTruthy();
+		await view.changeClock(oldClock);
+		expect(screen.queryByText(copy, { exact: false })).toBeNull();
+	},
+);
+
 describe.each(["system", "packages"] as const)(
 	"%s mounted schedule",
 	(surface) => {

@@ -182,6 +182,9 @@ export const PICTURE_SHAPE_FEATURE = 'picture-shape' as const;
  */
 export const SOURCE_ORIENTATION_FEATURE = 'source-orientation' as const;
 
+/** Live encoded resolution and framerate changes keep the serving camera. */
+export const LIVE_PROGRAM_OUTPUT_FEATURE = 'live-program-output' as const;
+
 /**
  * Named engine features `get-capabilities` advertises in `features`. This is the
  * fail-closed negotiation contract: CeraUI sends a new out-of-schema field ONLY
@@ -215,6 +218,7 @@ export const ENGINE_FEATURES = [
 	PREPARE_START_FENCE_FEATURE,
 	PICTURE_SHAPE_FEATURE,
 	SOURCE_ORIENTATION_FEATURE,
+	LIVE_PROGRAM_OUTPUT_FEATURE,
 ] as const;
 
 /** Engine binary name (systemd-owned; CeraUI never spawns it — ADR-0005). */

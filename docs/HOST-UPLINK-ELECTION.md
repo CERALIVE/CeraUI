@@ -2,6 +2,13 @@
 
 Status: **source/CI implementation; not hardware-qualified**.
 
+While a working preferred route covers an unhealthy default, maintenance
+checks back off from two seconds to at most sixteen. A topology wake, a
+failed repair or a healthy recovery sample restores the two-second interval.
+Explicit checks bypass that delay. Identical consecutive reachability results
+do not repeat in System Logs. The recovery evidence and dwell requirements
+are unchanged.
+
 ## Update-specific transport selector (Todo 33; fixture-proven)
 
 `modules/system/update-transport/` supplies a separate, stateless choice for a

@@ -44,6 +44,7 @@ import {
 	shouldMockNetwork,
 } from "../../mocks/providers/network.ts";
 import { isRuntimeConfigAvailable } from "../config.ts";
+import { startUsbDeviceMonitoring } from "../devices/usb-monitor.ts";
 import { isMappableEntry } from "../streaming/bind-map.ts";
 import { isBondLinkMappable, peekBondKeys } from "../streaming/bond-entry.ts";
 // Type-only: erased at build time, so it adds no runtime edge back into
@@ -733,6 +734,7 @@ function syncNetifState(): void {
 			up: i.enabled,
 			tp: i.tp,
 			txb: i.txb,
+			...(i.sampledAt !== undefined && { sampledAt: i.sampledAt }),
 			error: i.error,
 		};
 	}
@@ -947,6 +949,7 @@ export function initNetworkInterfaceMonitoring() {
 	setInterval(() => {
 		void refreshUnclaimedAdapterState();
 	}, UNCLAIMED_ADAPTER_POLL_INTERVAL_MS);
+	return startUsbDeviceMonitoring();
 }
 
 /**
@@ -1152,6 +1155,7 @@ function publishIfconfigEntries(
 				tp = txBytes - previous.txb;
 			}
 
+			const complete = Boolean(txBytesMatch && rxBytesMatch);
 			const elapsedMs =
 				previous?.sampledAt !== undefined ? now - previous.sampledAt : 0;
 			const txBps = computeInterfaceRate(txBytes, previous?.txb, elapsedMs);
@@ -1176,12 +1180,17 @@ function publishIfconfigEntries(
 				...(ipv6 && { ipv6 }),
 				...(inetAddr !== undefined ? { ip: inetAddr } : {}),
 				...(netmask !== undefined ? { netmask } : {}),
-				txb: txBytes,
-				rxb: rxBytes,
-				sampledAt: now,
-				tx_bps: txBps,
-				rx_bps: rxBps,
-				tp,
+				// Never advance half the baseline or mark a cached rate as a new read.
+				txb: complete ? txBytes : (previous?.txb ?? 0),
+				rxb: complete ? rxBytes : (previous?.rxb ?? 0),
+				...(complete
+					? { sampledAt: now }
+					: previous?.sampledAt !== undefined && {
+							sampledAt: previous.sampledAt,
+						}),
+				tx_bps: complete ? txBps : (previous?.tx_bps ?? 0),
+				rx_bps: complete ? rxBps : (previous?.rx_bps ?? 0),
+				tp: complete ? tp : (previous?.tp ?? 0),
 				enabled,
 				error,
 				...(usb ? { usb } : {}),
@@ -1528,6 +1537,7 @@ type NetworkInterfaceResponseMessage = {
 		ipv6Eligible?: boolean;
 		error?: string;
 		same_subnet_group?: string;
+		sampledAt?: number;
 		tx_bps?: number;
 		rx_bps?: number;
 		dongle?: DongleMarker | null;
@@ -1569,6 +1579,9 @@ export function netIfBuildMsg() {
 				}),
 			...(networkInterface.ip !== undefined ? { ip: networkInterface.ip } : {}),
 			tp: networkInterface.tp,
+			...(networkInterface.sampledAt !== undefined && {
+				sampledAt: networkInterface.sampledAt,
+			}),
 			enabled: isBondCandidate(i, networkInterface),
 			...(networkInterface.tx_bps !== undefined
 				? { tx_bps: networkInterface.tx_bps }

@@ -61,8 +61,13 @@ export function requestDialog(
 	context?: LogsDialogContext,
 ): void {
 	singleton.set({ target, context });
-	void import("$lib/stores/navigation-lazy").then(({ navigateToDestination }) =>
-		navigateToDestination("settings"),
+	// Compare the stored proxy: navigation can cancel or replace this request
+	// while the helper is loading.
+	const request = singleton.requested;
+	void import("$lib/stores/navigation-lazy").then(
+		({ navigateToDestination }) => {
+			if (singleton.requested === request) navigateToDestination("settings");
+		},
 	);
 }
 

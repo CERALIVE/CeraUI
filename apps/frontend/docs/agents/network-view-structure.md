@@ -2,6 +2,11 @@
 
 ## NETWORK VIEW STRUCTURE [EXISTS]
 
+For devices sending `netif.sampledAt`, the HUD compares the device's counter
+sample per interface, not the traffic volume. A new sample refreshes an idle
+row. Replaying one does not. Two missed five-second polls plus a second of
+slack mark the reading stale. Disconnect and older-device rules are unchanged.
+
 The destination uses a compact card/row rhythm. Ethernet states bond membership
 once, in `BondToggle`, rather than repeating it as Connected/Off beside the IP.
 `NetworkView` still applies the shared marker-plus-modem-claim handover before
@@ -10,6 +15,15 @@ filter. A consolidated `usb_modem_net` interface keeps its name and address in
 the owning Cellular row's mounted Details body (`modem-net-interface`). The
 default mock scenario now supplies the same marker as production. Every disabled
 dongle-control reason remains inline, including on the touch kiosk.
+
+At the wide desktop breakpoint (`lg`, 1024 px and up), `NavigationRenderer.svelte`
+uses 48 px of bottom padding instead of 96 px only on Network in the default
+LCD layout. All seven sections keep their spacing. Touch mode, e-ink, mono,
+the mobile dock and the install banner keep their usual clearance.
+
+Each Wi-Fi row has one Details disclosure. The interface name is always
+inside it. A reported capability block follows as a static section, including
+the country action when applicable. Each radio opens independently.
 
 The Network destination deliberately separates operator identity from transient
 enumeration detail. `WifiSection.svelte` derives one `modeView` per radio and

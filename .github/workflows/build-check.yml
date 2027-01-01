@@ -226,6 +226,12 @@ jobs:
         working-directory: CeraUI
         run: bun run test:journal-conformance
 
+      - name: Verify interrupted APT downloads on Debian trixie
+        working-directory: CeraUI
+        env:
+          APT_RESUME_RUNNER: ${{ runner.environment }}
+        run: bun run test:apt-partial-resume
+
   setup-e2e:
     name: E2E setup (package deps, browser cache, frontend build)
     needs: changes
@@ -896,6 +902,14 @@ jobs:
         working-directory: CeraUI
         run: bun install --frozen-lockfile
 
+      - name: Derive the ARM64 bundle identity
+        if: matrix.arch == 'arm64'
+        working-directory: CeraUI
+        run: |
+          source scripts/build/shared-build-functions.sh
+          ensure_build_id
+          echo "CERAUI_BUILD_ID=$CERAUI_BUILD_ID" >> "$GITHUB_ENV"
+
       - name: Build backend for ${{ matrix.arch }}
         working-directory: CeraUI
         run: bun run build:backend
@@ -905,6 +919,24 @@ jobs:
       - name: Build frontend
         working-directory: CeraUI
         run: bun run build:frontend
+
+      # Keep the clean pair before the guard rebuilds dist/public with a test .env.
+      - name: Stage the ARM64 build
+        if: matrix.arch == 'arm64'
+        working-directory: CeraUI
+        shell: bash
+        run: |
+          source scripts/build/shared-build-functions.sh
+          assert_bundle_build_id dist/public
+          test -s dist/public/index.html
+          readelf -h dist/ceralive | grep -E 'Machine:[[:space:]]+AArch64$'
+          out="$RUNNER_TEMP/ceraui-arm64"
+          mkdir "$out"
+          cp -r dist/ceralive dist/public "$out/"
+          GIT_MASTER=1 git rev-parse --verify HEAD > "$out/COMMIT"
+          echo "$CERAUI_BUILD_ID" > "$out/build-id"
+          cd "$out"
+          find ceralive public COMMIT build-id -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
 
       - name: Guard — poisoned .env cannot leak into the production bundle
         working-directory: CeraUI
@@ -929,6 +961,15 @@ jobs:
           ls -la dist/
           test -f dist/ceralive || (echo "Backend binary not found" && exit 1)
           test -d dist/public || (echo "Frontend build not found" && exit 1)
+
+      - name: Upload the ARM64 build
+        if: matrix.arch == 'arm64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ceraui-arm64
+          path: ${{ runner.temp }}/ceraui-arm64/
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Build Summary
         run: |

@@ -2,10 +2,15 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { wifiInterfaceSchema } from "@ceraui/rpc/schemas";
 import * as mockService from "../mocks/mock-service.ts";
 import { getConfig } from "../modules/config.ts";
+import { mockUsbDevicesWire } from "../modules/devices/usb-devices-wire.ts";
 import * as dns from "../modules/network/dns.ts";
 import { getRemoteWebSocket, initRemote } from "../modules/remote/remote.ts";
-import { StatusSchema } from "../modules/remote-control/protocol.ts";
 import {
+	PROTOCOL_VERSION,
+	StatusSchema,
+} from "../modules/remote-control/protocol.ts";
+import {
+	relayStatusToGateway,
 	resetStatusRelay,
 	setControlChannel,
 } from "../modules/remote-control/status-relay.ts";
@@ -134,6 +139,46 @@ async function authenticateRemote(): Promise<StubRemoteSocket> {
 	socket.emit("message", Buffer.from('{"remote":{"auth/encoder":true}}'));
 	return socket;
 }
+
+test("both remote transports send exactly the non-USB status bytes", async () => {
+	const remote = await authenticateRemote();
+	remote.sent.length = 0;
+	const sent: string[] = [];
+	setControlChannel({
+		isConnected: () => true,
+		sendFrame(frame) {
+			sent.push(JSON.stringify(frame));
+			return true;
+		},
+	});
+	const cid = "00000000-0000-4000-8000-000000000006";
+	spyOn(crypto, "randomUUID").mockReturnValue(cid);
+	const status = {
+		is_streaming: false,
+		first: "preserved",
+		nested: { count: 2 },
+	};
+	const usb_devices = mockUsbDevicesWire();
+	const camera = usb_devices.nodes.find((n) => n.kind === "capture");
+	if (!camera) throw new Error("missing synthetic capture");
+	camera.product = "Camera SN 123456789012 AA:BB:CC:DD:EE:01";
+	const local = { ...status, usb_devices };
+	const original = structuredClone(local);
+	remote.send(JSON.stringify({ status: local, id: "keep-id" }));
+	expect(await relayStatusToGateway("status", local, 9)).toBe(true);
+	expect(remote.sent).toEqual([JSON.stringify({ status, id: "keep-id" })]);
+	expect(sent).toEqual([
+		JSON.stringify({
+			v: PROTOCOL_VERSION,
+			kind: "status",
+			type: "status",
+			cid,
+			seq: 9,
+			payload: status,
+		}),
+	]);
+	expect(local).toStrictEqual(original);
+});
 
 for (const hybrid of [false, true]) {
 	const mode = hybrid ? "concurrent" : "exclusive";

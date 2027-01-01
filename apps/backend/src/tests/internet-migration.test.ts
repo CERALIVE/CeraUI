@@ -38,6 +38,29 @@ function mockFetch(impl: (input: unknown, init?: RequestInit) => Response) {
 }
 
 describe("httpGet — fetch-backed HTTP probe", () => {
+	test("the deadline still applies after headers while the body is stalled", async () => {
+		mockFetch(
+			(_, init) =>
+				new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							init?.signal?.addEventListener(
+								"abort",
+								() => controller.error(new Error("body aborted")),
+								{ once: true },
+							);
+						},
+					}),
+				),
+		);
+		await expect(
+			httpGet({ host: "localhost", port: 1936, timeout: 25 }),
+		).rejects.toThrow("body aborted");
+		mockFetch(() => new Response("ready"));
+		expect(
+			await httpGet({ host: "localhost", port: 1936, timeout: 1000 }),
+		).toEqual({ code: 200, body: "ready" });
+	});
 	test("happy: builds http URL from host+path and returns { code, body }", async () => {
 		const spy = mockFetch(() => new Response("hello", { status: 200 }));
 

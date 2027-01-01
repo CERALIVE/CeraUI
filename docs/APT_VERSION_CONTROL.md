@@ -71,13 +71,14 @@ This means a rebuild of the same tagged version still wins over an older build, 
 from `PROTOCOL_VERSION` in `packages/cerastream/src/constants.ts`. The build
 requires exactly one declaration and checks the finished package's `Depends`
 for the exact `cerastream-ipc-<major>` entry. APT can upgrade both packages together.
-To roll back to engine 2026.12.0 or older, restore a compatible `ceralive-device`
-first or in the same transaction. Package updates have no automatic slot rollback.
+Engine 2027.1.0 declares `Breaks: ceralive-device (<< 2027.1.0)` because an
+older CeraUI can report a live stream as stopped. Upgrade or roll back both
+packages in one transaction. Package updates have no automatic slot rollback.
 
 Engine 2026.12.0 itself is refused: with it, the wrong one of two cameras with the
 same serial number can go on air. Publish the newer engine before this package.
-On a device, use `apt install ./file.deb` or install the new engine first, because
-`dpkg -i` reports the error only after replacing the old CeraUI files.
+On a device, wait until both packages are available and use
+`apt install --no-remove cerastream ceralive-device` rather than `dpkg -i`.
 
 The systemd minimum remains 257. Both stable and beta release builds check
 that floor in the arm64 and amd64 `Depends` fields before artifact upload

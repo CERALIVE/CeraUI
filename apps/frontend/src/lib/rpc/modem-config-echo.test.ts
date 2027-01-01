@@ -146,6 +146,21 @@ describe("modemConfigEchoMatches — auto APN", () => {
 		).toBe(true);
 	});
 
+	it("does NOT confirm on the old manual settings when the device supports automatic APN", () => {
+		expect(
+			modemConfigEchoMatches(
+				sentAuto,
+				echoFor(sentAuto, { autoconfig: false, autoconfig_supported: true }),
+			),
+		).toBe(false);
+		expect(
+			modemConfigEchoMatches(
+				sentAuto,
+				echoFor(sentAuto, { autoconfig: true, autoconfig_supported: true }),
+			),
+		).toBe(true);
+	});
+
 	it("still requires the active network type / roaming / network to match", () => {
 		expect(modemConfigEchoMatches(sentAuto, echoFor(sentAuto, {}, "4g"))).toBe(
 			false,
@@ -153,5 +168,49 @@ describe("modemConfigEchoMatches — auto APN", () => {
 		expect(
 			modemConfigEchoMatches(sentAuto, echoFor(sentAuto, { roaming: true })),
 		).toBe(false);
+	});
+});
+
+describe("modemConfigEchoMatches — usage policy", () => {
+	const GB = 1024 ** 3;
+	const matches = (
+		sent: Partial<ModemConfigSent>,
+		usagePolicy: ModemConfigEcho["usagePolicy"],
+	) =>
+		modemConfigEchoMatches(
+			{ ...sentManual, ...sent },
+			{ ...echoFor(sentManual), usagePolicy },
+		);
+	const stored = { supported: true, cycle_day: 17, threshold_bytes: 10 * GB };
+
+	it("does NOT confirm a changed bound while the old one is stored", () => {
+		expect(matches({ data_usage_threshold_bytes: 20 * GB }, stored)).toBe(
+			false,
+		);
+		expect(matches({ data_usage_cycle_day: 3 }, stored)).toBe(false);
+		expect(matches({ data_usage_cycle_day: 3 }, undefined)).toBe(false);
+	});
+
+	it("confirms once every bound that was sent is stored", () => {
+		const sent = {
+			data_usage_cycle_day: 17,
+			data_usage_threshold_bytes: 10 * GB,
+		};
+		expect(matches(sent, stored)).toBe(true);
+		expect(matches({ ...sent, data_usage_cycle_day: 3 }, stored)).toBe(false);
+	});
+
+	it("reads a cleared bound as one the device no longer reports", () => {
+		const cleared = { data_usage_threshold_bytes: null };
+		expect(matches(cleared, stored)).toBe(false);
+		expect(matches(cleared, { supported: true, cycle_day: 17 })).toBe(true);
+		expect(
+			matches({ data_usage_threshold_bytes: 0 }, { supported: true }),
+		).toBe(false);
+	});
+
+	it("does not wait for a bound that was not sent", () => {
+		expect(matches({}, stored)).toBe(true);
+		expect(matches({ data_usage_cycle_day: 17 }, stored)).toBe(true);
 	});
 });

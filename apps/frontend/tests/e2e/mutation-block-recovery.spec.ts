@@ -125,8 +125,10 @@ test('an unplugged dongle moves to the top of the Cellular card and can be marke
 	await action(page, DONGLE, 'gone').click();
 	await expect(confirmation(page)).toBeVisible();
 	const rows = await page.getByTestId('modem-row').count();
+	wire.radioUpdate();
 	wire.device.set(DONGLE, { present: false });
 	wire.unplug(DONGLE);
+	wire.radioUpdate();
 	await expect(page.getByTestId('modem-row')).toHaveCount(rows - 1);
 	await expect(confirmation(page)).toBeVisible();
 	await page.getByTestId('mutation-block-confirm-action').press('Enter');

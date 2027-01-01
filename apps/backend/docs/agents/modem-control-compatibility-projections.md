@@ -4,7 +4,7 @@
 
 Todo 29 moved the frozen Todo-17 pure-logic set behind the published
 `@ceralive/modem-control` package without raising CeraUI's install floor above
-`0.2.0`. **The pin is now `1.3.0` EXACTLY**, and the three probes that
+`0.2.0`. **The pin is now `1.4.0` EXACTLY**, and the three probes that
 floor forced — the SMS port, the usage-policy setter, the band catalog — are
 STATIC imports with no runtime fallback left.
 
@@ -12,7 +12,7 @@ STATIC imports with no runtime fallback left.
 unfinished cutover. It is already a static namespace import, so it is not a lazy
 `import()`; and two of its names — `hilinkConnectionBody` and `vidPidOf` — are
 exported by NO release, which `modem-control-skew-matrix.test.ts` pins and the
-installed 1.3.0 confirms. Their local implementations are PERMANENT, so deleting
+1.3.0 cutover confirmed. Their local implementations are PERMANENT, so deleting
 the seam would delete the implementation. Each of the 14 MIGRATE modules asks for
 its package function through it and keeps its own as the answer when the package
 has none. Public CeraUI exports, wire fields, parser outcomes, and refusal
@@ -35,7 +35,7 @@ therefore remains consumer-owned rather than moving into modem-stack.
 
 `tests/modem-control-projections.test.ts` is the committed boundary gate. It
 asserts all 14 modules use the named seam, every projection imports against the
-exact `1.3.0` pin (asserted as a bare version, never a range — a resolved release
+exact `1.4.0` pin (asserted as a bare version, never a range — a resolved release
 missing the statically-imported exports must fail at import rather than degrade),
 direct `dbus|mmcli|qmicli|goform|hilink` references
 remain inside the Todo-17 ledger allowlist, and stream-active admission preserves
@@ -43,7 +43,7 @@ the refusal vocabulary. Never add a direct modem transport/model/dialect path
 outside that allowlist; add package consumption through a named projection
 instead. Never replace the registry pin with `link:` or `file:`.
 
-`@ceralive/modem-control@1.3.0` also exports the frozen
+The 1.3.0 cutover introduced this contract. `@ceralive/modem-control@1.4.0` exports the frozen
 `MODEM_OPERATION_IDS` array from the existing root entry point. The frontend
 parity gate resolves the backend's exact installed package, reads that registry
 from emitted JavaScript without importing the D-Bus runtime graph, and holds the
@@ -63,4 +63,3 @@ plus unsupported and malformed responses. This is deliberately read-only.
 Although 1.3.0 also exports `buildRuntimeCompositionSetCommand` and
 `RUNTIME_COMPOSITION_SET_REGISTRY`, CeraUI consumes neither; adding package-backed
 composition writes is a separate feature requiring its own safety review.
-

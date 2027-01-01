@@ -1,19 +1,20 @@
 import { describe, expect, it } from "bun:test";
 
 import {
-	BASE_LOCALE,
 	directionFor,
 	isSupportedLocale,
 	LOCALES,
+	type LocaleCode,
 	resolveInitialLocale,
 	RTL_LANGUAGES,
 } from "../src/locale-lifecycle.js";
 
 describe("locale constants", () => {
 	it("ships the ten catalog locales", () => {
-		expect(LOCALES.map((entry) => entry.code).sort()).toEqual(
-			["ar", "de", "en", "es", "fr", "hi", "ja", "ko", "pt-BR", "zh"].sort(),
-		);
+		const codes: LocaleCode[] = [
+			"ar", "de", "en", "es", "fr", "hi", "ja", "ko", "pt-BR", "zh",
+		];
+		expect(LOCALES.map((entry) => entry.code).sort()).toEqual(codes.sort());
 	});
 
 	it("keeps the pre-migration RTL list as the direction source", () => {
@@ -39,9 +40,20 @@ describe("startup locale priority", () => {
 		expect(resolved).toEqual({ locale: "de", source: "navigator" });
 	});
 
-	it("matches a region-tagged locale whole before its base subtag", () => {
-		expect(resolveInitialLocale(undefined, "pt-BR").locale).toBe("pt-BR");
-		expect(resolveInitialLocale(undefined, "pt-PT").locale).toBe(BASE_LOCALE);
+	it.each([
+		["pt-BR", "pt-BR"],
+		["pt-PT", "pt-BR"],
+		["pt-AO", "pt-BR"],
+		["pt", "pt-BR"],
+		["es-419", "es"],
+		["es-MX", "es"],
+		["en-GB", "en"],
+		["zh-Hant-TW", "zh"],
+	] as const)("matches browser language %s to %s", (browser, locale) => {
+		expect(resolveInitialLocale(undefined, browser)).toEqual({
+			locale,
+			source: "navigator",
+		});
 	});
 
 	it("falls back to en when neither input names a shipped locale", () => {

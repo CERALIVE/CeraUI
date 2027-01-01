@@ -140,7 +140,7 @@ Each was surfaced by the owning todo's own work and deliberately left unfixed.
   `HudBar.svelte:642`). `HudBar.test.ts:532` already reaches for
   `previousElementSibling`, so the asymmetry is known to the suite.
 - **Why deferred:** the compact strip is under a hard 4-fact scope
-  (`CeraUI/AGENTS.md` → HUD 4-fact scope); adding a word costs horizontal budget at
+  ([HUD 4-fact scope](agents/device-first-source-model-go-live-card.md#hud-4-fact-scope)); adding a word costs horizontal budget at
   375 px, which is exactly what todo 26 had just reclaimed.
 - **Exit condition:** the limit is comprehensible without the surrounding sheet at
   375 px — either a word label that fits, or an `aria-label` plus a documented
@@ -185,8 +185,8 @@ Each was surfaced by the owning todo's own work and deliberately left unfixed.
   yields a row that renders a second `bond-toggle` for the same physical unit.
 - **Why deferred:** the row is load-bearing for the isolated-dongle surface, and
   suppressing it collides with the marker-plus-roster-claim rule in
-  `apps/backend/AGENTS.md` → "AN ISOLATED DONGLE IS SURFACED WITHOUT ENTERING THE
-  BOND". Todo 25 was explicitly barred from changing that rule.
+  [an isolated dongle is surfaced without entering the bond](../apps/backend/docs/agents/an-isolated-dongle-is-surfaced-without-entering-the-bond.md#an-isolated-dongle-is-surfaced-without-entering-the-bond-partial--reader-only-the-producer-is-retired).
+  Todo 25 was explicitly barred from changing that rule.
 - **Exit condition:** one physical unit renders exactly one bond toggle, with the
   frozen 49-testid inventory updated in the same change and the isolated-dongle
   honesty band still present.
@@ -296,8 +296,8 @@ command. Registering them there would mean inventing markers for work that has n
 
 ### DF-14 — SRTLA, the control WebSocket and pairing still pick a family implicitly
 
-- **What:** the per-run address-family verdict (`apps/backend/AGENTS.md` → APT REACHES
-  THE REPOSITORY OVER THE FAMILY THAT WORKS) is scoped to apt, and the gateway family
+- **What:** the per-run address-family verdict ([APT reaches the repository over the family that works](../apps/backend/docs/agents/apt-reaches-the-repository-over-the-family-that-works-per.md#apt-reaches-the-repository-over-the-family-that-works-per-run-exists))
+  is scoped to apt, and the gateway family
   race is scoped to default-route election. Three other outbound paths still take
   whatever the resolver and the routing table hand them: the SRTLA sender's own
   endpoint resolution, the device→hub control WebSocket, and the platform pairing POST.
@@ -749,3 +749,67 @@ The full table, evidence and the fixed findings are in
   desktop and mobile projects; on the desktop project they fail against the unchanged todo 38
   components, as do the component tests whose titles begin "hands focus" in
   `RawLogsTab.test.ts` and `EventsTab.test.ts`.
+
+## 8. Left out of the USB devices page (PR #999)
+
+### DF-40: No "Where the ports are" drawing in the USB devices dialog
+
+- **Origin:** Paul Golmann's PR #797 drew the port edge of the ROCK 5B+ and marked which
+  sockets were in use. PR #999 shipped the page without it.
+- **Where the old work is:** commit `42877397`,
+  `apps/frontend/src/main/network/DevicesPortEdge.svelte`, with its
+  `network.devices.where*` messages in all ten catalogs.
+- **Why it was left out:** which Linux port belongs to which physical socket has not been
+  checked on the boards, so the drawing could point at the wrong socket. It was also drawn
+  for one board inside the screen code, while a new board should only need a data file.
+- **Do it better:**
+  1. Confirm the socket of every port on the ROCK 5B+ and the Orange Pi 5 Plus first.
+  2. Keep the layout in each board's port file, so one component draws any board.
+  3. Draw nothing for a board or socket that has not been confirmed.
+  4. Do not rely on colour alone to show which socket is in use, and check the phone width,
+     the small kiosk screen and right-to-left.
+  5. Measure the bundle. The existing limit does not go up for this.
+- **Owner:** the CeraUI maintainer.
+- **Exit condition:** both boards show a drawing that matches a check on the real hardware,
+  an unconfirmed board shows none, and browser tests cover both cases.
+
+### DF-41: Verify USB history with physical connections before release (resolved)
+
+- **Origin:** review of Recent changes. Synthetic tests now cover short hub outlet
+  visits, missing root speed, renumbering and staggered USB 3 hub halves.
+  Renumbering alone did not split a row: another drop before a scan, a change
+  in visible roots or an unrecognized host could also be involved.
+- **Where:** `apps/backend/src/modules/devices/usb-history.ts` and
+  `apps/backend/src/modules/cellular/udev-monitor.ts`.
+- **Resolved:** on December 30, 2026, the maintainer accepted the ROCK 5B+
+  hub results as sufficient. No further hardware test is required.
+- **ROCK 5B+:** the checks covered a card reader in all four USB-A sockets
+  and a Pocket 3 camera connecting and disconnecting. An external USB 3 hub
+  with two modems reconnected twice in the upper blue socket (both USB 2
+  and USB 3 halves) and once in the other upper socket. One brief modem
+  storage connection had no measured speed.
+- **Orange Pi 5 Plus:** the checks covered the reader, Pocket 3, receivers
+  and an FX30 in storage mode. No external hub return was recorded on this
+  board. Its blue sockets share an onboard hub.
+- **Replay:** replaying the recorded events on main produced no false,
+  duplicate or missing counts after the scans settled on either board.
+- **Limits:** the replay did not exercise rare monitor restarts. A scan
+  can see a short connection before the monitor exits. A delayed notification
+  after restart can count it twice.
+  Conversely, if a controller reuses the same number, path and model during
+  the gap, a scan can miss a replug. The monitor can report live before it
+  starts listening. Unseen visits and unmeasured speeds cannot be reconstructed.
+
+### DF-42: Check USB labels and confirmed port names after release
+
+- **Origin:** USB devices release checklist, items 11 and 15.
+- **Where:** `packages/i18n/messages/`, `packages/rpc/src/boards/` and the English
+  and es-419 board, System and stream troubleshooting pages on docs.ceralive.tv.
+- **Owner:** the CeraUI maintainer.
+- **Status:** open. System and stream troubleshooting already describe Recent
+  changes in both languages as Planned. Local drafts for both boards use the
+  [dated socket checks](../packages/rpc/README.md#usb-devices-exists) and explain
+  that the Orange Pi's blue sockets share one USB 3 connection.
+- **Exit condition:** as each feature ships, check both languages against the
+  released catalogs, review the Planned badges and verify the port names and
+  Recent changes guidance on the published site.

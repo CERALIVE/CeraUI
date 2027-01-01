@@ -75,5 +75,4 @@ missing feature.
 2. **A PIN2 prompt can never be permanently satisfied**, which is why the UI does
    not intercept the operator with one. That decision and its rationale live in
    `apps/frontend/src/main/NetworkView.svelte` (`openModemConfig`) and
-   `apps/frontend/AGENTS.md` → "A SIM LOCK IS REACHED FROM ITS OWN ROW".
-
+   [a SIM lock is reached from its own row](../../../frontend/docs/agents/a-sim-lock-is-reached-from-its-own-row-never-by-intercept.md#a-sim-lock-is-reached-from-its-own-row-never-by-interception-exists).

@@ -1,0 +1,85 @@
+{
+	"schema": 1,
+	"generatorFormat": 1,
+	"androidChannel": "android17-qpr2-release",
+	"noticesSha256": "6625b384646d7f25ab2f04bb0cf461445f8307ee5cbe468b2d0eabc7aaff44da",
+	"toolsSha256": "ae9948793df6d39761f707f362ad3e63021bd06808a9ffef197781a43eceb1e1",
+	"sources": {
+		"baseline": {
+			"revision": "20250613-2",
+			"revisionDate": "2025-06-13",
+			"url": "https://deb.debian.org/debian/pool/main/m/mobile-broadband-provider-info/mobile-broadband-provider-info_20250613-2_all.deb",
+			"sha256": "1a9917b0696c222363ed66d7e8a192e5d7053e153dbc07115114350ae57e5074",
+			"xmlSha256": "77a3a213c0a805ac8b847c3cabedd02f108733085ee706402afac5e8bbcd8fb2",
+			"copyrightSha256": "b4c78670f3e04b26acb1c22dfe784353a6740925c300a54dde7f9dcfb5e0f7d3",
+			"license": "public-domain",
+			"evidence": "serviceproviders.xml dedication and usr/share/doc/mobile-broadband-provider-info/copyright"
+		},
+		"debian": {
+			"revision": "20261111-1",
+			"revisionDate": "2026-11-11",
+			"url": "https://deb.debian.org/debian/pool/main/m/mobile-broadband-provider-info/mobile-broadband-provider-info_20261111-1_all.deb",
+			"sha256": "68d7297eaea6c88f999b430c127dbc580d88e903b81d24c9c88ca4d9c22217fe",
+			"xmlSha256": "bf8edb77cad4a3473d4c433c41264aad76b104e29a4d5a56e799cc78f740ff8d",
+			"copyrightSha256": "b4c78670f3e04b26acb1c22dfe784353a6740925c300a54dde7f9dcfb5e0f7d3",
+			"license": "public-domain",
+			"evidence": "serviceproviders.xml dedication and usr/share/doc/mobile-broadband-provider-info/copyright"
+		},
+		"apns": {
+			"revision": "b0ec3566e78bd0d60125ed280787ce95a498829e",
+			"revisionDate": "2026-08-27",
+			"url": "https://android.googlesource.com/device/sample/+/b0ec3566e78bd0d60125ed280787ce95a498829e/etc/apns-full-conf.xml?format=TEXT",
+			"sha256": "fad0e10be3f5373639c1c7fc71e6340f2d81df8f50fe3815ff154554bc2e08b9",
+			"license": "Apache-2.0",
+			"evidence": "XML header, Copyright 2006, The Android Open Source Project"
+		},
+		"ids": {
+			"revision": "4fc2038d0f5ef1267c38d9e8348c56eca59bb33a",
+			"revisionDate": "2026-08-28",
+			"url": "https://android.googlesource.com/platform/packages/providers/TelephonyProvider/+/4fc2038d0f5ef1267c38d9e8348c56eca59bb33a/assets/latest_carrier_id/carrier_list.textpb?format=TEXT",
+			"sha256": "0ba067d061829d70ae3f258f4c62819b0d2fdf86919c7b69db8619c9dbc987e4",
+			"license": "Apache-2.0",
+			"evidence": "bp: default_applicable_licenses and telephonyprovider-assets-carrierlist"
+		},
+		"idproto": {
+			"revision": "4fc2038d0f5ef1267c38d9e8348c56eca59bb33a",
+			"revisionDate": "2026-08-28",
+			"url": "https://android.googlesource.com/platform/packages/providers/TelephonyProvider/+/4fc2038d0f5ef1267c38d9e8348c56eca59bb33a/proto/src/carrierId.proto?format=TEXT",
+			"sha256": "5f08a2fdae39cffdb1a854e4cf961fcd2bf1a2f764320cba2b81988f450a267b",
+			"license": "Apache-2.0",
+			"evidence": "Schema header, Copyright (C) 2019 The Android Open Source Project"
+		},
+		"operators": {
+			"revision": "502cb9a33535148f7e486376a33d28a678c60cd2",
+			"revisionDate": "2026-12-29",
+			"url": "https://chromium.googlesource.com/chromiumos/platform2/+/502cb9a33535148f7e486376a33d28a678c60cd2/shill/mobile_operator_db/serviceproviders.textproto?format=TEXT",
+			"sha256": "adbca570ebef1c6c7e222260346e5fad779ec8a89049195ab422de5532e988ed",
+			"license": "BSD-3-Clause",
+			"evidence": "Copyright 2018 The ChromiumOS Authors; bsd"
+		},
+		"opproto": {
+			"revision": "502cb9a33535148f7e486376a33d28a678c60cd2",
+			"revisionDate": "2026-12-29",
+			"url": "https://chromium.googlesource.com/chromiumos/platform2/+/502cb9a33535148f7e486376a33d28a678c60cd2/shill/mobile_operator_db/mobile_operator_db.proto?format=TEXT",
+			"sha256": "688f0f68749b4788a8ee16133a6c66cdd4d40525dca76d8d07840a70a21c98e0",
+			"license": "BSD-3-Clause",
+			"evidence": "Copyright 2018 The ChromiumOS Authors; bsd"
+		},
+		"bp": {
+			"revision": "4fc2038d0f5ef1267c38d9e8348c56eca59bb33a",
+			"revisionDate": "2026-08-28",
+			"url": "https://android.googlesource.com/platform/packages/providers/TelephonyProvider/+/4fc2038d0f5ef1267c38d9e8348c56eca59bb33a/Android.bp?format=TEXT",
+			"sha256": "b06687a25ac3266f16a19f5747d5199ba9586e2a72c86aa7f5845808b76d3458",
+			"license": "Apache-2.0",
+			"evidence": "Android-Apache-2.0 package declaration"
+		},
+		"bsd": {
+			"revision": "502cb9a33535148f7e486376a33d28a678c60cd2",
+			"revisionDate": "2026-12-29",
+			"url": "https://chromium.googlesource.com/chromiumos/platform2/+/502cb9a33535148f7e486376a33d28a678c60cd2/LICENSE?format=TEXT",
+			"sha256": "d20e000b94db73939f262badd4994a6451c7f61ddd192e13c90f48399af2c9c6",
+			"license": "BSD-3-Clause",
+			"evidence": "Root LICENSE including Google LLC nonendorsement"
+		}
+	}
+}

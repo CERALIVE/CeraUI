@@ -9,6 +9,7 @@ import {
 	COMPOSITION_FEATURE,
 	COMPOSITION_GEOMETRY_FEATURE,
 	COMPOSITION_RECT_MIN,
+	LIVE_PROGRAM_OUTPUT_FEATURE,
 	PICTURE_SHAPE_FEATURE,
 	SOURCE_ORIENTATION_FEATURE,
 } from '@ceraui/cerastream/constants';
@@ -61,6 +62,7 @@ export {
 	encoderCapabilitySchema,
 	encoderCapsSchema,
 	failoverRatePolicyInputSchema,
+	LIVE_PROGRAM_OUTPUT_FEATURE,
 	PICTURE_SHAPE_FEATURE,
 	type PictureShape,
 	pictureShapeSchema,
@@ -596,6 +598,15 @@ export const streamingConfigInputSchema = z.object({
 });
 export type StreamingConfigInput = z.infer<typeof streamingConfigInputSchema>;
 
+const streamingConfigPatchSchema = streamingConfigInputSchema.extend({
+	// A patch must not select the legacy default when the caller omitted the protocol.
+	relay_protocol: relayProtocolSchema.unwrap().optional(),
+	// How the selected USB camera captures: saved at once by `setConfig` alone and
+	// sent only at Start and for its idle preview, to an engine that advertises
+	// `source-orientation`. Absent keeps the saved value; `null` clears it.
+	source_orientation: sourceOrientationSchema.nullable().optional(),
+});
+
 /**
  * `setConfig` input plus the apply-now DIRECTIVE. `apply_now` is deliberately
  * NOT a member of `streamingConfigInputSchema`: it is never persisted and never
@@ -603,14 +614,10 @@ export type StreamingConfigInput = z.infer<typeof streamingConfigInputSchema>;
  * Absent/false is the unchanged default — persist now, apply on next start —
  * so no existing caller changes behaviour.
  */
-// How the selected USB camera captures: saved at once by `setConfig` alone and
-// sent only at Start and for its idle preview, to an engine that advertises
-// `source-orientation`. Absent keeps the saved value; `null` clears it.
-const sourceOrientationWriteSchema = sourceOrientationSchema.nullable().optional();
-
-export const streamingSetConfigInputSchema = streamingConfigInputSchema.extend({
-	source_orientation: sourceOrientationWriteSchema,
+export const streamingSetConfigInputSchema = streamingConfigPatchSchema.extend({
 	apply_now: z.boolean().optional(),
+	// Echo status.program_session. Never fall back to a preset save.
+	temporary_output_for: z.uuid().optional(),
 	composition_write: z
 		.object({
 			expected: z.string().min(1).max(96),
@@ -1321,10 +1328,7 @@ export type StreamingStopOutput = z.infer<typeof streamingStopOutputSchema>;
 // carrying an unresolvable `source` is rejected (T3). Absent on success.
 export const streamingSetConfigOutputSchema = z.object({
 	success: z.boolean(),
-	applied: streamingConfigInputSchema
-		.extend({ source_orientation: sourceOrientationWriteSchema })
-		.partial()
-		.optional(),
+	applied: streamingConfigPatchSchema.partial().optional(),
 	error: z.string().optional(),
 	// Present ONLY for an apply-now save: the transaction's terminal outcome.
 	// `success` still reports whether the SAVE was accepted, so a `reverted`
@@ -1547,6 +1551,9 @@ export const switchInputOutputSchema = z.object({
 	// input in Auto mode but the live follow could not be applied now and will be
 	// applied at the next stream start. Additive + optional; absent = no deferral.
 	audio_follow_pending: z.boolean().optional(),
+	// The picture is this input's, but the choice for the next start stays as it was: the saved
+	// layout has this camera already, or CeraUI does not know the input.
+	source_saved: z.literal(false).optional(),
 });
 export type SwitchInputOutput = z.infer<typeof switchInputOutputSchema>;
 

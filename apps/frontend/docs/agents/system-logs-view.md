@@ -1364,10 +1364,10 @@ Backend and wire limits: [device-logs.md](../../../backend/docs/agents/device-lo
 | SL-7 | `apps/frontend/docs/agents/system-logs-critique.md:67` |
 | SL-11 | `apps/frontend/docs/agents/system-logs-critique.md:71` |
 | SL-13 | `apps/frontend/docs/agents/system-logs-critique.md:73` |
-| DF-27 | `docs/DESIGN-FOLLOWUPS.md:495` |
-| DF-30 | `docs/DESIGN-FOLLOWUPS.md:550` |
-| DF-34 | `docs/DESIGN-FOLLOWUPS.md:598` |
-| DF-39 | `docs/DESIGN-FOLLOWUPS.md:691` |
+| DF-27 | [Touch targets fixed; font tracked separately in DF-36](../../../../docs/DESIGN-FOLLOWUPS.md#df-27-undersized-targets-around-system-logs-sl-7-p2) |
+| DF-30 | [Both clear confirmations focus Cancel](../../../../docs/DESIGN-FOLLOWUPS.md#df-30-confirmations-do-not-open-on-cancel-sl-11-p3) |
+| DF-34 | [Successful sequence-gap reload keeps focus when the event survives](../../../../docs/DESIGN-FOLLOWUPS.md#df-34-a-sequence-gap-reload-drops-events-keyboard-focus-sl-16-p2) |
+| DF-39 | [Paging hands focus to the next action or back into the list](../../../../docs/DESIGN-FOLLOWUPS.md#df-39-paging-can-drop-keyboard-focus-when-the-action-changes-or-disappears-todo-38-p3) |
 
 ### Not measured
 

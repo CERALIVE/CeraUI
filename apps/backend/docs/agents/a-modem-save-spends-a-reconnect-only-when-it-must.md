@@ -60,8 +60,8 @@ fields forced it.
   must not start depending on the connect-time diff, or one save would
   re-establish the radio twice.
 
-`modems.configure` now reports what it actually did (`reconnected`, additive-
-optional on `modemConfigOutputSchema`) rather than what the dialog predicted.
+`modems.configure` reports `reconnected: true` only when NetworkManager
+accepted the disconnect, not when a new data session is confirmed.
 The effectful surface is injected through `ModemApplyDeps` /
 `defaultModemApplyDeps` so the decision is provable with no nmcli on the host.
 
@@ -187,4 +187,111 @@ disabled everywhere, the enforce-before-delete ordering, the failed-prune
 fallback, the armed-clone two-pass rule, the foreign-SIM and consolidated-modem
 negatives, and the `applyModemConfig` wiring driven through the REAL procedure) +
 the retargeted policy locks in `tests/modem-config-save-reliability.test.ts`.
+
+## New SIM profiles [EXISTS]
+
+`modem-registration.ts` resolves a NetworkManager profile for a modem and
+readable SIM (ICCID). Only creation calls `gsm-new-profile.ts`. The source is
+saved GSM profiles on this device, never the Help directory, a visited network
+or the last successful connection. Apply the first matching rule:
+
+| Evidence | Action |
+|---|---|
+| Same device identifier and ICCID | Use the selected profile. Do not import settings. If the login read reveals this match, refresh the ordinary index and adopt the match or defer. |
+| No reliable inventory to establish absence | Do not create. A cached miss needs a fresh list. A partial read, shifted columns or conflicting types for one UUID cannot establish absence. |
+| Blank modem identifier, SIM explicitly inactive, Automatic unsupported or extra login read failed | No login transfer. Use the automatic defaults subject to the device capability gate. |
+| Same ICCID on another modem | Prefer that card's own profile. Reuse its storable manual login or use Automatic. Never fall through to another SIM. |
+| Other cards on the SIM's exact five or six digit home operator code | Copy only if every matching profile identifies a SIM and agrees exactly on one storable manual APN, username and password. APN must match `^[A-Za-z0-9._-]{1,64}$`. |
+| No match or any disagreement | Automatic, no saved login. |
+
+One qualifying peer is enough. Preserve leading zeros in the home code.
+Read identity and login together for this creation only. Copy all three
+fields in one add with Automatic off, preserving case, spaces and genuine
+blanks. Never change the source. The target uses password flags 0 with a
+password and 4 without one. Manual means
+`gsm.auto-config=no`. Reject masked passwords and secret flags other than
+0 (stored) or 4 (not required, empty only). For 0, a blank must also be blank
+in the ordinary read and confirmed absent or empty by NetworkManager
+`GetSecrets` against the same owner that resolved the UUID. A refusal is not
+an empty password. Never log the login. The mutation journal can contain a
+username, not a password.
+
+Repeated activation rows count once per UUID at the strongest state. Selection
+prefers activated, then other nonempty states, then idle, breaking ties by
+lowest UUID. Roaming and network lock follow the preferred home profile or
+registration defaults independently. Creation does not request a disconnect
+or reconnect. Normal first activation is separate.
+
+### Profile lock and retries
+
+`gsm-connections.ts` owns one process-wide FIFO queue, `withGsmProfiles`.
+Keep it innermost. Never acquire a modem lease or update lock, nest another
+turn or write the journal inside it. Keep selection and its writes together.
+Save updates the shared index entry after a successful write and enforces
+duplicates before releasing the turn. A Save queued behind another card's
+creation cannot change what that card already copied. Release on error too,
+without retaining the last result. A stuck command can delay other profile
+work for 10 to 60 seconds. This does not lock out another program: an external
+edit or addition after the last read can still change the result or create a
+duplicate.
+
+If first registration could not resolve the list, the next eligible poll
+can attach or create for that same modem, SIM path and ICCID in any modem
+state. A refused `nmcli` add is not such a retry. A later unlock or replacement
+needs a USB path and a registered or connected modem. Recheck identity after
+waiting. The keyed retry uses the modem-config lease and journal; without a
+key only the outstanding first setup may proceed, yielding to recovery,
+lifecycle work and unconfirmed launch. Neither a connected nor a keyless
+retry edits existing profiles or their duplicates.
+
+### Notice and Help
+
+Only a successful copy from **another SIM** sets `config.apn_copied: true`.
+This optional field describes the current profile, not a provider match or
+proof of working data. `apn-copy.ts` tracks the target ICCID, profile UUID
+and APN in memory. A backend restart loses the notice, not the saved values.
+Removal, replacement, a different profile or a successful write changing
+Automatic, APN, username or password ends it. A failed profile write or a
+roaming, operator or radio-only change does not. See the
+[bus visibility rules](../../../../docs/DBUS-OBSERVATION-CONTRACT.md#copied-apn-notice).
+
+`modems.getApnHelp({ device })` is an authenticated read. Check the published
+and internal row, then recheck identity against fresh modem and SIM reads.
+Use only the SIM's home code. `provider-apn.ts` loads the
+[installed examples](../../../../scripts/carrier-catalog/README.md) on demand,
+checks the 128 KiB limit, compiled digest and strict v1 shape, and caches a
+successful load. Missing, unreadable or invalid data, an uncertain target or
+no entry returns `unavailable`. A later explicit request can retry a failed
+load. Only published example fields and plan metadata travel in the answer,
+never a saved login. No new modem wire version or runtime package is required.
+
+Coverage: `apn-copy.test.ts`, `apn-copy-wire.test.ts`, `apn-command-privacy.test.ts`
+and `apn-help-rpc.test.ts` exercise host fixtures, not a carrier or a live
+ModemManager restart.
+
+### Save and scan targets [EXISTS]
+
+If NetworkManager refuses the disconnect, Save checks the connection once
+more. If the link already dropped, Save succeeds without claiming a reconnect.
+If the profile is still active or unreadable, Save reports `write_failed`.
+The profile on disk has changed, but the row keeps the previous connection
+settings so another explicit Save can request the disconnect again.
+
+ModemManager can reuse both the modem number and the SIM path. Refresh
+checks the card number again and drops the old profile and copy notice on
+a confirmed change. Late setup checks the current network interface and
+USB path before taking the replacement modem's lease. It waits if the port
+is unknown or busy and checks the interface again after waiting.
+When interfaces change names, refresh collects the new names across the
+roster and commits the available USB paths together. A missing path leaves
+only that modem without a key and triggers another path read on the next
+poll. If a rename is still ambiguous, defer it and withhold any cached
+path claimed by two registered rows.
+Save checks the registered modem, interface, physical port and card inside
+the profile queue before writing. Scan checks the same facts even when
+profile creation failed, and checks again after a disconnect. These checks
+cannot prevent a physical swap after the last read.
+
+`tests/modem-save-scan.test.ts` and `tests/modem-interface-rebind.test.ts`
+cover these cases with simulated commands.
 

@@ -51,8 +51,7 @@ already disabled them). Three outcomes, one condition.
 Coverage: `CellularSection.routerCellular.test.ts` → "a SIM-less dongle cannot be
 toggled into the bond" (the pure verdict, the DISABLED toggle rendered against a
 netif entry that still reads `enabled: true`, "Excluded" rather than "In Bond",
-and the unknown-slot negative). Backend half: `apps/backend/AGENTS.md` → "…AND A
-SIM-LESS ONE NEVER JOINS THE BOND".
+and the unknown-slot negative). Backend half: [a SIM-less one never joins the bond](../../../backend/docs/agents/an-isolated-dongle-is-surfaced-without-entering-the-bond.md#and-a-sim-less-one-never-joins-the-bond-exists).
 
 ## …AND THE "No SIM" TAG IS ONE COMPONENT [EXISTS]
 
@@ -147,4 +146,3 @@ supersede table) + `CellularSection.routerCellular.test.ts` ("the router link
 badge reports a LINK, not a connection", and the verified-vs-unverified two-row
 comparison). Live board evidence:
 `.omo/notepads/modem-phase-c-quality/evidence/session-amendment-router-badge-clarity.md`.
-

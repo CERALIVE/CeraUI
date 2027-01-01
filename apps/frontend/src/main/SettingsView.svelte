@@ -28,6 +28,7 @@ import {
 	Rocket,
 	ScrollText,
 	SquareTerminal,
+	Usb,
 } from '@lucide/svelte';
 import { type Component, onDestroy } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
@@ -64,6 +65,7 @@ const LogsDialog = lazyDialog(() => import('./dialogs/LogsDialog.svelte'));
 const UpdatesDialog = lazyDialog(() => import('./dialogs/UpdatesDialog.svelte'));
 const PowerDialog = lazyDialog(() => import('./dialogs/PowerDialog.svelte'));
 const VersionsDialog = lazyDialog(() => import('./dialogs/VersionsDialog.svelte'));
+const DevicesDialog = lazyDialog(() => import('./dialogs/DevicesDialog.svelte'));
 const DeviceHealthDialog = lazyDialog(() => import('./dialogs/DeviceHealthDialog.svelte'));
 const OnDeviceDisplaySection = lazyDialog(() => import('./settings/OnDeviceDisplaySection.svelte'));
 const AddonsSection = lazyDialog(() => import('./settings/AddonsSection.svelte'));
@@ -221,6 +223,7 @@ const groups = $derived<Group[]>([
 				desc: m["settings.index.deviceHealthDesc"](),
 				icon: Gauge,
 			},
+			{ key: 'devices', title: m['network.devices.open'](), desc: m['network.devices.lede'](), icon: Usb },
 			{ key: 'power', title: m["settings.index.power"](), desc: m["settings.index.powerDesc"](), icon: Power, destructive: true },
 			{ key: 'versions', title: m["settings.index.versions"](), desc: m["settings.index.versionsDesc"](), icon: Info },
 		],
@@ -245,6 +248,7 @@ let updatesOpen = $state(false);
 let powerOpen = $state(false);
 let versionsOpen = $state(false);
 let deviceHealthOpen = $state(false);
+let devicesOpen = $state(false);
 let displayOpen = $state(false);
 let addonsOpen = $state(false);
 let wifiCountryOpen = $state(false);
@@ -294,6 +298,9 @@ function openEntry(entry: Entry) {
 			return;
 		case 'modemCapabilities':
 			modemCapabilitiesOpen = true;
+			return;
+		case 'devices':
+			devicesOpen = true;
 			return;
 		default:
 			active = entry;
@@ -501,6 +508,7 @@ $effect(() => {
 <LazyDialog dialog={UpdatesDialog} bind:open={updatesOpen} wifiRadioLabel={(ifname: string) => getLinkNames().wifiRadioLabel?.(ifname)} />
 <LazyDialog dialog={PowerDialog} bind:open={powerOpen} />
 <LazyDialog dialog={VersionsDialog} bind:open={versionsOpen} />
+<LazyDialog dialog={DevicesDialog} bind:open={devicesOpen} />
 <LazyDialog dialog={DeviceHealthDialog} bind:open={deviceHealthOpen} />
 <LazyDialog dialog={OnDeviceDisplaySection} bind:open={displayOpen} />
 <LazyDialog dialog={AddonsSection} bind:open={addonsOpen} />

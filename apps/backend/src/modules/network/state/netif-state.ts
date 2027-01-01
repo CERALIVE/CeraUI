@@ -116,6 +116,7 @@ function netifEntryEquals(
 		a.up === b.up &&
 		a.tp === b.tp &&
 		a.txb === b.txb &&
+		a.sampledAt === b.sampledAt &&
 		a.error === b.error
 	);
 }

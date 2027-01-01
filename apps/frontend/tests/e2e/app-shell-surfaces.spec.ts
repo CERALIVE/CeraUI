@@ -4,7 +4,8 @@ import de from '../../../../packages/i18n/messages/de.json' with { type: 'json' 
 import en from '../../../../packages/i18n/messages/en.json' with { type: 'json' };
 import { expect, test } from './fixtures/index.js';
 import { measureHitAreas } from './helpers/hit-area.js';
-import { ensureAuthenticated, setLocale } from './helpers/index.js';
+import { ensureAuthenticated, navigateTo, setLocale } from './helpers/index.js';
+import { settleDestination } from './helpers/modem-containment.js';
 import { isBackendSocket } from './helpers/backend-socket.js';
 import { expectTextFits, probeTextFit } from './helpers/text-fit.js';
 
@@ -530,4 +531,86 @@ test.describe('the install banner beside the stalled auth check', { tag: '@mobil
 		await expect(page.getByTestId('auth-timeout')).toBeVisible();
 		await sweepCentredScreen(page, '[data-testid="auth-timeout"] button', '[data-testid="auth-timeout"]');
 	});
+});
+
+// Network trades only trailing space, never a row, for its desktop height budget.
+test.describe('Network page clearance', { tag: '@desktop-only' }, () => {
+	test('only wide LCD Network uses the shorter page end', async ({ page }) => {
+		await page.setViewportSize({ width: 1280, height: 900 });
+		await page.goto('/');
+		await ensureAuthenticated(page);
+		const wrapper = page.locator('#main-content > div:has([data-testid="destination-content"])');
+		await navigateTo(page, 'network');
+		await settleDestination(page);
+		await expect(page.getByTestId('bluetooth-off')).toBeVisible();
+		await expect(page.getByTestId('pwa-install-banner')).toHaveCount(0);
+		// 20px inside NetworkView plus the 48px destination inset, independent of live notices.
+		await expect.poll(() => page.getByTestId('bluetooth-section').evaluate((section) =>
+			Math.round(document.documentElement.scrollHeight - scrollY - section.getBoundingClientRect().bottom),
+		)).toBe(68);
+		for (const [width, bottom] of [[375, 64], [768, 96], [1023, 96], [1024, 48], [1280, 48]] as const) {
+			await page.setViewportSize({ width, height: 900 });
+			await expect(wrapper).toHaveCSS('padding-bottom', `${bottom}px`);
+		}
+		for (const destination of ['settings', 'live', 'network'] as const) {
+			await navigateTo(page, destination);
+			await settleDestination(page);
+			await expect(wrapper).toHaveCSS('padding-bottom', destination === 'network' ? '48px' : '96px');
+		}
+	});
+
+	for (const [mode, display] of [['touch', 'lcd'], ['default', 'eink'], ['default', 'mono']] as const) {
+		test(`${mode} / ${display} keeps the full desktop inset`, async ({ page }) => {
+			await page.goto(`/?mode=${mode}&display=${display}`);
+			await ensureAuthenticated(page);
+			await navigateTo(page, 'network');
+			await expect(page.locator('html')).toHaveAttribute('data-layout-mode', mode);
+			await expect(page.locator('html')).toHaveAttribute('data-display', display);
+			await expect(page.locator('#main-content > div:has([data-destination="network"])')).toHaveCSS('padding-bottom', '96px');
+		});
+	}
+});
+
+test.describe('Network keyboard access with the install offer', { tag: '@desktop-only' }, () => {
+	// A touch-capable browser offers installation even in the default LCD layout.
+	test.use({ hasTouch: true });
+	for (const [width, height, mode] of [[1280, 900, 'default'], [1024, 600, 'touch'], [375, 812, 'default']] as const) {
+		test(`Tab reaches Bluetooth above the banner at ${width}×${height} (${mode})`, async ({ page }) => {
+			await page.setViewportSize({ width, height });
+			await page.goto(`/?mode=${mode}&display=lcd`);
+			await ensureAuthenticated(page);
+			await navigateTo(page, 'network');
+			await settleDestination(page);
+			await expect(page.locator('html')).toHaveAttribute('data-layout-mode', mode);
+			await expect(page.getByTestId('bluetooth-off')).toBeVisible();
+			const banner = page.getByTestId('pwa-install-banner');
+			const layout = await bannerLayout(page);
+			if (width === 375) expectTabsReachable(layout);
+			else expect(layout.dockTop).toBeUndefined();
+			const reserve = await banner.evaluate((el) => Math.ceil(el.getBoundingClientRect().height));
+			await expect(page.locator('html')).toHaveCSS('padding-bottom', `${reserve}px`);
+
+			// No direct focus or scroll on the target: Tab must bring the whole ring into view.
+			const setup = page.getByTestId('open-hotspot-dialog');
+			await setup.focus();
+			await expect(setup).toBeFocused();
+			await page.keyboard.press('Tab');
+			const control = page.getByTestId('bluetooth-enable');
+			await expect(control).toBeFocused();
+			await expect(control).toHaveAccessibleName(en['network.bluetooth.enableLabel']);
+			await expect.poll(() => control.evaluate((el) => {
+				const box = el.getBoundingClientRect();
+				const top = document.querySelector('header')?.getBoundingClientRect().bottom;
+				const offer = document.querySelector('[data-testid="pwa-install-banner"]')?.getBoundingClientRect();
+				const dock = document.querySelector('[data-testid="dock-nav"]')?.getBoundingClientRect();
+				const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+				return top !== undefined && offer !== undefined && offer.height > 0 &&
+					el.matches(':focus-visible') && el.contains(hit) && box.top - 3 >= top &&
+					box.bottom + 3 <= offer.top && offer.bottom <= (dock?.top ?? innerHeight);
+			})).toBe(true);
+			await expect(banner).toBeVisible();
+			await dismissBanner(page);
+			await expect(page.locator('html')).toHaveCSS('padding-bottom', '0px');
+		});
+	}
 });

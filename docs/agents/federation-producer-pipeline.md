@@ -23,24 +23,14 @@ so the ABI stays 1: a bundle carries its OWN copy of the Paraglide runtime, whos
 active locale is a module-level binding the host cannot otherwise reach, so a host
 that omits it gets the base locale exactly as before. Each entry also calls
 `registerFederationMessages()` (`lib/federation/messages.ts`) at module scope —
-the SPA resolves its message catalog from lazily-imported per-namespace chunks,
+the SPA loads its selected language separately from its lazy namespace keys,
 whereas federation registers the catalog statically via `@ceraui/i18n/eager`.
-`vite.i18n.ts` shares locale dispatch only in the production SPA bundle. It
-compacts argument-free literals and the pinned single-input template shape:
-every locale branch and the fallback must interpolate the same optional named
-property exactly once. Text before and after it is stored separately in locale
-order, including in RTL locales, and the shared renderer uses native JavaScript
-interpolation. Static locale still wins over explicit locale, then runtime
-locale; a missing locale entry uses the original fallback. Unknown module
-shapes, selectors, additional expressions, and unrecognized escapes are left to
-the normal loader. The compactor test executes the built ESM against the pinned
-unoptimized catalog, checks the transformed modules' exports and values, and
-verifies that development and federation do not register the plugin. Generated
-source, lazy namespace imports, and precache membership are unchanged.
+Never install the device language loader in the federation build. The signed
+dialogs must render in any supported language without fetching another file.
 Federation uses an isolated Paraglide `locale-modules` output and full output
 minification; its message imports and locale-runtime shim resolve together through
 `vite.federation-i18n.ts`. The namespaces the dialogs render, in every locale,
-remain inside the signed static graph, and the SPA's direct imports and lazy message-module output are unchanged.
+remain inside the signed static graph.
 Bonded-link copy belongs to the device-only `hud` namespace. Do not put it in
 `networking`, which the hosted dialogs register. Keep device-only CSS rules
 local to their surface when the federation build does not need the utility.

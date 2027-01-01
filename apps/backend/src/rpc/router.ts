@@ -58,12 +58,14 @@ import {
 	configureModemProcedure,
 	decommissionMutationProcedure,
 	getAllModemsProcedure,
+	getApnHelpProcedure,
 	getFccUnlockProcedure,
 	getModemBandsProcedure,
 	getModemCapabilitiesProcedure,
 	getModemGpsProcedure,
 	getModemSmsProcedure,
 	getModemUssdProcedure,
+	getRadioHealthProcedure,
 	getUsbModeOptionsProcedure,
 	listMutationBlocksProcedure,
 	rebaselineMutationProcedure,
@@ -239,6 +241,8 @@ const stableRoutes = {
 
 	modems: base.router({
 		getAll: getAllModemsProcedure,
+		getApnHelp: getApnHelpProcedure,
+		getRadioHealth: getRadioHealthProcedure,
 		configure: configureModemProcedure,
 		scan: scanModemProcedure,
 		unlockSim: unlockSimProcedure,

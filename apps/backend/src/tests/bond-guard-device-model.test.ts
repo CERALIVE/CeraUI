@@ -8,15 +8,25 @@ import {
 	loadConfig,
 	setConfigFilePath,
 } from "../modules/config.ts";
+import { getUsbDevicesWire } from "../modules/devices/usb-devices-wire.ts";
+import * as usb from "../modules/devices/usb-tree.ts";
 import {
 	initNetworkInterfaceMonitoring,
 	setBondDisableGuardContext,
 } from "../modules/network/network-interfaces.ts";
 import {
+	refreshUsbNetMarkers,
+	resetUsbNetMarkers,
+} from "../modules/network/usb-net-scan-state.ts";
+import {
 	type DeviceDetectionDeps,
 	isRealDevice,
 	observeRealDeviceAtBoot,
 } from "../modules/system/device-detection.ts";
+import {
+	constructedTwinDeps,
+	constructedTwins,
+} from "./helpers/constructed-usb-twins.ts";
 
 const readings = ["match", "nonmatch", "absent", "error"] as const;
 type Reading = (typeof readings)[number];
@@ -175,6 +185,11 @@ test("installation and the existing poll honor native provenance and live fences
 	const folder = mkdtempSync(join(tmpdir(), "bond-guard-model-"));
 	const networkConfig = join(folder, "config.json");
 	const interval = spyOn(globalThis, "setInterval");
+	const held = Promise.withResolvers<usb.UsbTree>();
+	const reader = spyOn(usb, "readUsbTree")
+		.mockResolvedValueOnce({ status: "ok", board: null, roots: [] })
+		.mockReturnValue(held.promise);
+	let stopUsb: (() => void) | undefined;
 	const run = spyOn(commands, "run").mockImplementation(
 		() => new Promise<string>(() => {}),
 	);
@@ -193,7 +208,7 @@ test("installation and the existing poll honor native provenance and live fences
 		writeFileSync(networkConfig, "{}");
 		setConfigFilePath(networkConfig);
 		await loadConfig();
-		initNetworkInterfaceMonitoring();
+		stopUsb = initNetworkInterfaceMonitoring();
 		const poll = interval.mock.calls[0]?.[0];
 		if (typeof poll !== "function")
 			throw new Error("Missing existing interface poll");
@@ -214,7 +229,38 @@ test("installation and the existing poll honor native provenance and live fences
 		setBondDisableGuardContext(observer, true);
 		expect(checks).toBe(2);
 		await drain();
+		expect(reader.mock.calls).toEqual([
+			[{ sysfsRoot: "/", onProfile: expect.any(Function) }],
+		]);
+		expect(
+			await refreshUsbNetMarkers(
+				constructedTwins.map((device) => device.ifname),
+				constructedTwinDeps(),
+			),
+		).toBe(true);
+		await drain();
+		expect(reader.mock.calls).toHaveLength(2);
+		const usbPoll = interval.mock.calls.at(-1);
+		if (!usbPoll || typeof usbPoll[0] !== "function")
+			throw new Error("Missing USB poll");
+		expect(usbPoll[1]).toBe(30_000);
+		usbPoll[0]();
+		await drain();
+		expect(reader.mock.calls).toHaveLength(2);
+		expect(getUsbDevicesWire()?.status).toBe("ok");
+		usbPoll[0]();
+		await drain();
+		expect(getUsbDevicesWire()).toEqual({
+			status: "unavailable",
+			board: null,
+			nodes: [],
+		});
 	} finally {
+		stopUsb?.();
+		held.resolve({ status: "ok", board: null, roots: [] });
+		await drain();
+		reader.mockRestore();
+		resetUsbNetMarkers();
 		setBondDisableGuardContext(undefined, false);
 		for (const { value } of interval.mock.results) {
 			if (typeof value === "number") clearInterval(value);
@@ -236,4 +282,5 @@ test("installation and the existing poll honor native provenance and live fences
 			else process.env[key] = value;
 		}
 	}
+	expect(getUsbDevicesWire()).toBeUndefined();
 });

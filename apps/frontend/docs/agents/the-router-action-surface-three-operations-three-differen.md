@@ -83,9 +83,8 @@ its non-vacuity check, and the confirmation/interlock legs). Rule-E proof, four
 mutations, all reddened: hiding a refusal instead of blocking it → 8; offering
 the rewrite without a proven write → 3; dispatching without the confirmation →
 8; giving an unavailability row a pressable affordance → 2. Backend half:
-`apps/backend/AGENTS.md` → …AND THE WRITES IT GATES ARE STAGE B.
+[the writes it gates are stage b](../../../backend/docs/agents/an-isolated-dongle-is-surfaced-without-entering-the-bond.md#and-the-writes-it-gates-are-stage-b-exists).
 
 **Honest status:** fixture-proven only. No subnet rewrite has been run against a
 real dongle, and the auto-restore the confirmation describes is proven against
 recorded replies alone — which is why the confirmation says so on screen.
-

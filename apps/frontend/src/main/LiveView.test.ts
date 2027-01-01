@@ -14,6 +14,7 @@
  * The two cockpits are stubbed to their identifying testids so the switch is
  * asserted without mounting the GoLiveCard/SourceSection subtree.
  */
+import { m } from "@ceraui/i18n/svelte";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import { render } from "@testing-library/svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -122,9 +123,10 @@ describe("LiveView Apply progress", () => {
 		state.lifecycle = "stopping";
 		state.change = { attemptId: "engine-apply", phase: "applying" };
 		const { getByTestId, queryByTestId } = render(LiveView);
-		expect(getByTestId("config-change-applying").getAttribute("role")).toBe(
-			"status",
-		);
+		const banner = getByTestId("config-change-applying");
+		expect(banner.getAttribute("role")).toBe("status");
+		// Many changes restart nothing, and the device does not say which do.
+		expect(banner.textContent?.trim()).toBe(m["network.os.applying"]());
 		expect(queryByTestId("config-change-pending")).toBeNull();
 	});
 });

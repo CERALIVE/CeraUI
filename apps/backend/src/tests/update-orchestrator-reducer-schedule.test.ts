@@ -18,6 +18,11 @@
     (at your option) any later version.
 */
 import { describe, expect, test } from "bun:test";
+import { updateOrchestratorPersistedStateSchema } from "@ceraui/rpc/schemas";
+import {
+	fromPersisted,
+	toPersisted,
+} from "../modules/system/update-orchestrator/persistence.ts";
 import { reduceOrchestrator } from "../modules/system/update-orchestrator/reducer.ts";
 import {
 	initialOrchestratorState,
@@ -27,6 +32,47 @@ import {
 } from "../modules/system/update-orchestrator/types.ts";
 
 describe("update-orchestrator reducer — pure state machine", () => {
+	test("each check owns its explanation across restart and drops it on retry", () => {
+		let state = initialOrchestratorState(0);
+		state = reduceOrchestrator(state, { type: "OS_CHECK_STARTED", now: 1 });
+		state = reduceOrchestrator(state, {
+			type: "CHECK_FAILED",
+			kind: "os",
+			now: 2,
+			nextAttemptAt: 100,
+			reason: "signature_invalid",
+			rateLimited: false,
+		});
+		state = reduceOrchestrator(state, {
+			type: "PACKAGE_CHECK_STARTED",
+			now: 3,
+		});
+		state = reduceOrchestrator(state, {
+			type: "CHECK_FAILED",
+			kind: "packages",
+			now: 4,
+			nextAttemptAt: 200,
+			reason: "first_party_held_back",
+			rateLimited: false,
+		});
+		state = fromPersisted(
+			updateOrchestratorPersistedStateSchema.parse(toPersisted(state)),
+		);
+		expect(state.packageCheck.lastFailureReason).toBe("first_party_held_back");
+		expect(state.osCheck.lastFailureReason).toBe("signature_invalid");
+		state = reduceOrchestrator(state, { type: "OS_CHECK_STARTED", now: 5 });
+		expect(state.osCheck.lastFailureReason).toBeUndefined();
+		state = reduceOrchestrator(state, {
+			type: "CHECK_FAILED",
+			kind: "os",
+			now: 6,
+			nextAttemptAt: 300,
+			reason: "private detail",
+			rateLimited: false,
+		});
+		expect(state.osCheck.lastFailureReason).toBeUndefined();
+		expect(state.packageCheck.lastFailureReason).toBe("first_party_held_back");
+	});
 	test("os path happy sequence through to sync-eligible / syncing / synced", () => {
 		let state = initialOrchestratorState(0);
 		state = reduceOrchestrator(state, { type: "OS_CHECK_STARTED", now: 1 });
