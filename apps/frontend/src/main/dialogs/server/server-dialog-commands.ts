@@ -84,11 +84,15 @@ export async function saveServerConfig(
 	options: SaveServerOptions,
 ): Promise<SaveServerResult> {
 	const fields = Object.entries(options.input);
-	for (const [field, value] of fields) markPending(field, value);
+	const owner = Symbol();
+	const now = Date.now();
+	for (const [field, value] of fields) markPending(field, value, now, owner);
+	let accepted = false;
 	try {
 		const result = await (options.hostAdapter?.setConfig(options.input) ??
 			rpc.streaming.setConfig(options.input));
 		requireAppliedConfig(result);
+		accepted = true;
 		toast.success(options.savedMessage);
 		options.onSaved();
 		const requested = options.input.srt_latency;
@@ -102,6 +106,6 @@ export async function saveServerConfig(
 		toast.error(options.failedMessage);
 		return { kind: "failed" };
 	} finally {
-		for (const [field] of fields) onRpcResolved(field);
+		for (const [field] of fields) onRpcResolved(field, { owner, accepted });
 	}
 }

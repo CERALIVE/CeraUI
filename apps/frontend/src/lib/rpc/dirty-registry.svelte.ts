@@ -3,10 +3,10 @@
  *
  * Implements the **Field-Lock Contract**: while a user-initiated config write is
  * in flight, the locally-typed ("intended") value wins over any stale server
- * echo of the *old* value, so the UI never flickers back-and-forth. The lock is
- * released only when (a) the owning RPC resolves AND the server sends a message
- * carrying that field (ANY value — accepting hardware-clamped truth), or (b) a
- * per-field TTL expires (the safety valve — a field never stays locked forever).
+ * echo of the *old* value, so the UI never flickers back-and-forth. A rejected
+ * receiver Save immediately releases only its own remaining locks. Accepted
+ * writes still follow the usual applied-value, echo and expiry rules. In strict
+ * mode a differing echo does not release the lock.
  *
  * Architecture
  * ------------
@@ -62,6 +62,8 @@ export function resolveFieldLockTtlMs(): number {
 
 /** A single in-flight optimistic write for one config/status field. */
 export interface FieldLock {
+	/** Distinguishes overlapping writes even with identical values and timestamps. */
+	readonly owner?: symbol;
 	/** The value the user intends — wins over stale server echoes of the old value. */
 	intendedValue: unknown;
 	/** Timestamp (ms) of the most recent edit; drives the per-field TTL. */
@@ -107,8 +109,14 @@ function markPendingField(
 	field: string,
 	intendedValue: unknown,
 	now: number,
+	owner?: symbol,
 ): DirtyRegistry {
-	registry.locks[field] = { intendedValue, ts: now, rpcResolved: false };
+	registry.locks[field] = {
+		intendedValue,
+		ts: now,
+		rpcResolved: false,
+		...(owner === undefined ? {} : { owner }),
+	};
 	return registry;
 }
 
@@ -334,7 +342,6 @@ export const registryCore = {
 
 interface DirtyStore {
 	isPending: (field: string) => boolean;
-	markPending: (field: string, intendedValue: unknown, now?: number) => void;
 	markResolved: (field: string) => void;
 	shouldIgnoreEcho: (field: string, incomingValue: unknown) => boolean;
 	clearIsShown: (field: string, shown: unknown) => boolean;
@@ -377,9 +384,6 @@ function createDirtyStore(): DirtyStore {
 
 	return {
 		isPending: (field) => isLocked(registry, field),
-		markPending: (field, intendedValue, now = Date.now()) => {
-			markPendingField(registry, field, intendedValue, now);
-		},
 		markResolved: (field) => {
 			markResolved(registry, field);
 		},
@@ -431,17 +435,26 @@ export function isPending(field: string): boolean {
 export function markPending(
 	field: string,
 	intendedValue: unknown,
-	now?: number,
+	now = Date.now(),
+	owner?: symbol,
 ): void {
-	store().markPending(field, intendedValue, now);
+	markPendingField(store().getRegistry(), field, intendedValue, now, owner);
 }
 
 /**
- * Mark `field`'s owning RPC as resolved. The lock is not released until the
- * server also echoes the field (see {@link reconcile}) or the TTL expires.
+ * Accepted writes wait for an echo or expiry. A refused write has nothing
+ * to confirm. Neither outcome belongs to a replacement lock.
  */
-export function onRpcResolved(field: string): void {
-	store().markResolved(field);
+export function onRpcResolved(
+	field: string,
+	outcome?: { readonly owner: symbol; readonly accepted: boolean },
+): void {
+	const dirty = singleton;
+	if (!dirty) return;
+	const { locks } = dirty.getRegistry();
+	if (locks[field]?.owner !== outcome?.owner) return;
+	if (outcome?.accepted === false) delete locks[field];
+	else dirty.markResolved(field);
 }
 
 /** Whether an incoming server echo for `field` should be ignored as stale. */
