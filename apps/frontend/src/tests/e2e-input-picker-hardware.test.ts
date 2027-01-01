@@ -972,3 +972,525 @@ it.each(["standby", primary])(
 		expect(proof.detach()).toBeUndefined();
 	},
 );
+
+const liveNull = { is_streaming: true, active_encode: null } as const;
+
+it("waits through a null encode but cannot use a target seen before the reply", () => {
+	const proof = attached();
+	proof.send(request);
+	proof.receive({ seq: 3, status: liveNull });
+	expect(proof.gap()).toBeUndefined();
+	expect(proof.active()).toBe(false);
+	proof.receive(status(4, target, primary, target));
+	proof.receive(reply);
+	expect(proof.gap()).toBe(67);
+	expect(proof.active()).toBe(false);
+	expect(() => proof.beginDetach()).toThrow("Target never became active");
+	proof.receive(status(5, target, primary, target));
+	expect(proof.active()).toBe(true);
+});
+
+it("keeps switch timing but waits for the target through repeated null encodes", () => {
+	const proof = attached();
+	proof.send(request);
+	proof.receive(reply);
+	for (const seq of [3, 4]) {
+		proof.receive({
+			seq,
+			status: { ...liveNull, stream_lifecycle: "streaming" },
+		});
+		expect(proof.gap()).toBe(67);
+		expect(proof.active()).toBe(false);
+	}
+	expect(() => proof.beginDetach()).toThrow("Target never became active");
+	proof.receive(status(5, target, primary, target));
+	expect(proof.active()).toBe(true);
+});
+
+it("revokes an active target on null, not omission, until fresh target evidence", () => {
+	const proof = attached();
+	proof.send(request);
+	proof.receive(reply);
+	proof.receive(status(3, target, primary, target));
+	expect(proof.active()).toBe(true);
+	proof.receive({ seq: 4, status: { is_streaming: true } });
+	expect(proof.active()).toBe(true);
+	proof.receive({ seq: 5, status: liveNull });
+	expect(proof.gap()).toBe(67);
+	expect(proof.active()).toBe(false);
+	proof.receive({ seq: 6, status: { is_streaming: true } });
+	expect(proof.active()).toBe(false);
+	expect(() => proof.beginDetach()).toThrow("Target never became active");
+	proof.receive(status(7, target, primary, target));
+	expect(proof.active()).toBe(true);
+	proof.beginDetach();
+});
+
+it("rejects target evidence reusing the null encode sequence", () => {
+	const proof = attached();
+	proof.send(request);
+	proof.receive(reply);
+	proof.receive({ seq: 3, status: liveNull });
+	proof.receive(status(3, target, primary, target));
+	proof.receive(status(4, target, primary, target));
+	expect(() => proof.active()).toThrow(/sequence/);
+});
+
+it.each([
+	{ when: "before attachment", setup: initialCapture, seq: 2 },
+	{ when: "during attachment", setup: baseline, seq: 2 },
+	{ when: "between click and send", setup: attached, seq: 3 },
+	{ when: "after detach begins", setup: active, seq: 4 },
+])("rejects a null encode $when", ({ setup, seq }) => {
+	const proof = setup();
+	proof.receive({ seq, status: liveNull });
+	proof.receive(status(seq + 1, primary, primary));
+	expect(() => proof.gap()).toThrow(/Missing live encode/);
+});
+
+it.each([
+	{ active_encode: null },
+	{ ...liveNull, is_streaming: false },
+	{ ...liveNull, stream_lifecycle: "stopping" },
+])("cannot recover from null without uninterrupted streaming: %j", (frame) => {
+	const proof = attached();
+	proof.send(request);
+	proof.receive(reply);
+	proof.receive({ seq: 3, status: frame });
+	proof.receive(status(4, target, primary, target));
+	expect(() => proof.active()).toThrow();
+});
+
+function listedCamera(id: string, kind: "mjpeg" | "uvc_h264", fps = 30) {
+	const media_type = kind === "mjpeg" ? "image/jpeg" : "video/x-h264";
+	const pipelineId = kind === "mjpeg" ? "v4l_mjpeg" : "libuvch264";
+	const size = { width: 1920, height: 1080, media_type };
+	const caps = [{ ...size, framerate: `${fps}/1` }];
+	const rung = { ...size, framerates: fps === 15 ? [] : [fps] };
+	const family = {
+		inputMode: kind,
+		mediaType: media_type,
+		pipelineId,
+		modes: [fps === 15 ? { ...rung, other_framerates: [15] } : rung],
+	};
+	const device = {
+		input_id: id,
+		device_path: id,
+		display_name: id,
+		media_class: "video",
+		kind,
+		signal: "present",
+		caps,
+		modes: [{ media_type, pipeline_kind: kind, caps }],
+	};
+	const source = {
+		id,
+		devicePath: id,
+		displayName: id,
+		origin: "capture",
+		kind,
+		signal: "present",
+		available: true,
+		audioKind: "none",
+		supportsAudio: false,
+		supportsResolutionOverride: true,
+		supportsFramerateOverride: true,
+		defaultResolution: "1080p",
+		defaultFramerate: 30,
+		pipelineId,
+		modes: family.modes,
+		selectedInputMode: kind,
+		inputModes: [family],
+	};
+	return { device, source, family, rung };
+}
+
+function primaryTrial(
+	camera: ReturnType<typeof listedCamera>,
+	row: Record<string, unknown> = {},
+) {
+	const proof = new InputSwitchProof(config);
+	proof.open(socket);
+	proof.receive({
+		seq: 1,
+		devices: { engine: "cerastream", devices: [camera.device] },
+	});
+	const sources = [{ ...camera.source, ...row }];
+	const frame = { seq: 1, sources: { hardware: "n100", sources } };
+	proof.receive(JSON.parse(JSON.stringify(frame)));
+	proof.receive(status(1, primary, primary));
+	return proof;
+}
+
+const jpeg = listedCamera(primary, "mjpeg");
+
+it("accepts an available V4L JPEG primary with its selected capture mode", () => {
+	const proof = primaryTrial(jpeg);
+	expect(proof.ready()).toBe(true);
+	proof.beginAttach();
+});
+
+it.each([30, 15])("attaches a %i fps V4L JPEG target beside H.264", (fps) => {
+	const a = listedCamera(primary, "uvc_h264");
+	const b = listedCamera(target, "mjpeg", fps);
+	const proof = primaryTrial(a);
+	proof.beginAttach();
+	proof.receive({
+		seq: 2,
+		devices: { engine: "cerastream", devices: [a.device, b.device] },
+	});
+	proof.receive({
+		seq: 2,
+		sources: { hardware: "n100", sources: [a.source, b.source] },
+	});
+	expect(proof.attached()).toBe(false);
+	proof.receive(status(2, primary, primary, target));
+	expect(proof.attached()).toBe(true);
+	proof.beginSwitch();
+});
+
+const { family, rung } = jpeg;
+const usbFamily = { ...family, pipelineId: "usb_mjpeg" };
+
+it.each([
+	["bare pipeline", { selectedInputMode: undefined, inputModes: undefined }],
+	["missing selection", { selectedInputMode: undefined }],
+	["wrong selection", { selectedInputMode: "uvc_h264" }],
+	["missing families", { inputModes: undefined }],
+	["missing pipeline", { pipelineId: undefined }],
+	["wrong pipeline", { pipelineId: "libuvch264" }],
+	["duplicate JPEG", { inputModes: [family, family] }],
+	["competing JPEG", { inputModes: [family, usbFamily] }],
+] as const)("rejects V4L JPEG evidence with %s", (_, row) => {
+	const proof = primaryTrial(jpeg, row);
+	expect(() => proof.ready()).toThrow("Invalid source inventory");
+});
+
+it.each([
+	["missing mode", { inputMode: undefined }],
+	["wrong mode", { inputMode: "uvc_h264" }],
+	["wrong media", { mediaType: "video/x-h264" }],
+	["missing pipeline", { pipelineId: undefined }],
+	["conflicting pipeline", usbFamily],
+	["empty ladder", { modes: [] }],
+	["invalid width", { modes: [{ ...rung, width: 0 }] }],
+	["wrong rung media", { modes: [{ ...rung, media_type: "video/x-h264" }] }],
+	["missing rates", { modes: [{ ...rung, framerates: [] }] }],
+	["zero rate", { modes: [{ ...rung, framerates: [0] }] }],
+] as const)("rejects a V4L JPEG family with %s", (_, change) => {
+	const proof = primaryTrial(jpeg, { inputModes: [{ ...family, ...change }] });
+	expect(() => proof.ready()).toThrow("Invalid source inventory");
+});
+
+function dualCamera(id: string, kind: "uvc_h264" | "uvc_h265", fps = 30) {
+	const j = listedCamera(id, "mjpeg", fps);
+	const media_type = kind === "uvc_h264" ? "video/x-h264" : "video/x-h265";
+	const size = { width: 1920, height: 1080, media_type };
+	const caps = [{ ...size, framerate: "30/1" }];
+	const h = {
+		inputMode: kind,
+		mediaType: media_type,
+		pipelineId: "libuvch264",
+		modes: [{ ...size, framerates: [30] }],
+	};
+	const device = {
+		...j.device,
+		kind,
+		caps: [...caps, ...j.device.caps],
+		modes: [{ pipeline_kind: kind, media_type, caps }, ...j.device.modes],
+	};
+	return { device, source: { ...j.source, kind }, h };
+}
+
+function camLink(id: string) {
+	const media_type = "video/x-raw";
+	const kind = "camlink";
+	const caps = [{ width: 1920, height: 1080, framerate: "30/1", media_type }];
+	const modes = [{ ...rung, media_type }];
+	const raw = {
+		inputMode: kind,
+		mediaType: media_type,
+		pipelineId: kind,
+		modes,
+	};
+	const camera = listedCamera(id, "mjpeg");
+	return {
+		device: {
+			...camera.device,
+			kind,
+			caps,
+			modes: [{ pipeline_kind: kind, media_type, caps }],
+		},
+		source: {
+			...camera.source,
+			kind,
+			pipelineId: kind,
+			selectedInputMode: kind,
+			inputModes: [raw],
+			modes,
+			supportsResolutionOverride: false,
+			supportsFramerateOverride: false,
+		},
+	};
+}
+
+function videoFrame(seq: number, ...rows: object[]) {
+	return { seq, devices: { engine: "cerastream", devices: rows } };
+}
+
+function captureFrame(seq: number, ...rows: object[]) {
+	return { seq, sources: { hardware: "n100", sources: rows } };
+}
+
+function openTrial() {
+	const proof = new InputSwitchProof(config);
+	expect(proof.open(socket)).toBe(true);
+	return proof;
+}
+
+for (const kind of ["uvc_h264", "uvc_h265"] as const) {
+	it.each([primary, target])(
+		`admits ${kind} at %s on its sole V4L JPEG route with a fresh roster`,
+		(id) => {
+			const proof = openTrial();
+			const dual = dualCamera(id, kind);
+			const peer = camLink(id === primary ? target : primary);
+			const [a, b] = id === primary ? [dual, peer] : [peer, dual];
+			proof.receive(videoFrame(1, a.device));
+			expect(proof.ready()).toBe(false);
+			proof.receive(captureFrame(1, a.source));
+			expect(proof.ready()).toBe(false);
+			proof.receive(status(1, primary, primary));
+			expect(proof.ready()).toBe(true);
+			proof.beginAttach();
+			proof.receive(status(2, primary, primary, target));
+			proof.receive(captureFrame(2, peer.source, dual.source));
+			expect(proof.attached()).toBe(false);
+			proof.receive(videoFrame(2, a.device, b.device));
+			expect(proof.attached()).toBe(false);
+			for (const seq of [3, 4]) {
+				proof.receive(status(seq, primary, primary, target));
+				expect(proof.attached()).toBe(true);
+			}
+			proof.beginSwitch();
+		},
+	);
+
+	it.each([kind, "mjpeg"])(
+		`keeps ${kind} on libuvch264 eligible with %s selected`,
+		(selectedInputMode) => {
+			const proof = openTrial();
+			const { device, source, h } = dualCamera(primary, kind);
+			proof.receive(videoFrame(1, device));
+			proof.receive(
+				captureFrame(1, {
+					...source,
+					pipelineId: h.pipelineId,
+					modes: [...h.modes, rung],
+					selectedInputMode,
+					inputModes: [h, family],
+				}),
+			);
+			proof.receive(status(1, primary, primary));
+			expect(proof.ready()).toBe(true);
+			proof.beginAttach();
+		},
+	);
+}
+
+const dual = dualCamera(primary, "uvc_h264");
+const rawFamily = camLink(target).source.inputModes[0];
+const invalidSource = "Invalid source inventory or changed device class";
+
+it.each([
+	["unrelated kind", { kind: "camlink" }],
+	["USB scalar", { pipelineId: "usb_mjpeg" }],
+	["suffix", { pipelineId: "v4l_mjpeg_extra" }],
+	["lost", { lost: true }],
+	["refused", { unavailableReason: "blocked" }],
+	["no selection", { selectedInputMode: undefined }],
+	["wrong selection", { selectedInputMode: "uvc_h264" }],
+	["no split", { inputModes: undefined }],
+	["empty split", { inputModes: [] }],
+	["duplicate", { inputModes: [family, family] }],
+	["wrong family route", { inputModes: [usbFamily] }],
+	["wrong mode", { inputModes: [{ ...family, inputMode: "camlink" }] }],
+	["wrong media", { inputModes: [{ ...family, mediaType: "video/x-raw" }] }],
+	["different flat size", { modes: [{ ...rung, width: 1280 }] }],
+	["published H.264", { inputModes: [dual.h, family] }],
+	[
+		"split claims",
+		{
+			inputModes: [
+				{ ...family, pipelineId: "camlink" },
+				{ ...rawFamily, pipelineId: "v4l_mjpeg" },
+			],
+		},
+	],
+] as const)("rejects dual source before devices: %s", (_, change) => {
+	const proof = openTrial();
+	const frame = captureFrame(1, { ...dual.source, ...change });
+	proof.receive(JSON.parse(JSON.stringify(frame)));
+	expect(() => proof.ready()).toThrow(invalidSource);
+	proof.receive(videoFrame(1, dual.device));
+	proof.receive(captureFrame(2, dual.source));
+	proof.receive(status(1, primary, primary));
+	expect(() => proof.beginAttach()).toThrow(invalidSource);
+});
+
+it.each([
+	{ inputMode: "mjpeg" },
+	{ mediaType: "image/jpeg" },
+	{ pipelineId: "v4l_mjpeg" },
+	{ pipelineId: "usb_mjpeg" },
+	{ inputMode: "uvc_h264" },
+	{ inputMode: "uvc_h265" },
+	{ mediaType: "video/x-h264" },
+	{ mediaType: "video/x-h265" },
+	{ pipelineId: "libuvch264" },
+])("rejects a second dual route claim in either order: %j", (claim) => {
+	const other = { ...rawFamily, ...claim };
+	for (const inputModes of [
+		[other, family],
+		[family, other],
+	]) {
+		const proof = openTrial();
+		proof.receive(captureFrame(1, { ...dual.source, inputModes }));
+		expect(() => proof.ready()).toThrow(invalidSource);
+	}
+});
+
+it.each([
+	{ modes: [] },
+	{ modes: [{ ...rung, width: 0 }] },
+	{ modes: [{ ...rung, framerates: ["30"] }] },
+	{ modes: [{ ...rung, framerates: [] }] },
+	{ modes: [{ ...rung, framerates: [0], other_framerates: [-1] }] },
+	{ modes: [rung, { ...rung, media_type: "video/x-h264" }] },
+])("rejects equal but unusable dual ladders %j", ({ modes }) => {
+	const proof = openTrial();
+	const inputModes = [{ ...family, modes }];
+	proof.receive(captureFrame(1, { ...dual.source, modes, inputModes }));
+	expect(() => proof.ready()).toThrow(invalidSource);
+});
+
+const [avcMode, jpegMode] = dual.device.modes;
+const jpegCap = { width: 1920, height: 1080, framerate: "30/1" };
+
+it.each([
+	["flat caps alone", { modes: undefined }],
+	["only H.264", { modes: [avcMode] }],
+	["only JPEG", { modes: [jpegMode] }],
+	["different kind", { kind: "uvc_h265" }],
+	["fallback scan", { kind: "usb" }],
+	["duplicate JPEG", { modes: [avcMode, jpegMode, jpegMode] }],
+	[
+		"wrong JPEG media",
+		{ modes: [avcMode, { ...jpegMode, media_type: "video/x-raw" }] },
+	],
+	["empty caps", { modes: [avcMode, { ...jpegMode, caps: [] }] }],
+] as const)("refuses dual V4L with %s on the device", (_, change) => {
+	const proof = openTrial();
+	const frame = videoFrame(1, { ...dual.device, ...change });
+	proof.receive(JSON.parse(JSON.stringify(frame)));
+	proof.receive(captureFrame(1, dual.source));
+	proof.receive(status(1, primary, primary));
+	expect(() => proof.beginAttach()).toThrow(/inventory/);
+});
+
+it.each([
+	{ framerate: "30/0" },
+	{ framerate: "60/1" },
+	{ media_type: "video/x-h264" },
+	{ width: 0 },
+	{ height: 720 },
+])("cannot borrow H.264 caps for a JPEG mismatch %j", (change) => {
+	const proof = openTrial();
+	const caps = [{ ...jpegCap, ...change }];
+	const modes = [avcMode, { ...jpegMode, caps }];
+	proof.receive(videoFrame(1, { ...dual.device, modes }));
+	proof.receive(captureFrame(1, dual.source));
+	proof.receive(status(1, primary, primary));
+	expect(() => proof.beginAttach()).toThrow(/inventory/);
+});
+
+it.each(["devices", "sources"])("revokes dual JPEG on %s loss", (topic) => {
+	const proof = openTrial();
+	const camera = dualCamera(primary, "uvc_h265", 15);
+	const source = {
+		...camera.source,
+		inputModes: [rawFamily, ...camera.source.inputModes],
+	};
+	for (const seq of [1, 2]) {
+		proof.receive(captureFrame(seq, source));
+		expect(proof.ready()).toBe(seq === 2);
+		proof.receive(videoFrame(seq, camera.device));
+		proof.receive(status(seq, primary, primary));
+		expect(proof.ready()).toBe(true);
+	}
+	const modes = camera.device.modes.slice(0, 1);
+	proof.receive(
+		topic === "devices"
+			? videoFrame(3, { ...camera.device, modes })
+			: captureFrame(3, { ...source, inputModes: [rawFamily] }),
+	);
+	proof.receive(status(3, primary, primary));
+	expect(() => proof.beginAttach()).toThrow(/inventory/);
+	proof.receive(videoFrame(4, camera.device));
+	proof.receive(captureFrame(4, source));
+	proof.receive(status(4, primary, primary));
+	expect(() => proof.ready()).toThrow(/inventory/);
+});
+
+it.each([
+	listedCamera(target, "uvc_h264").source,
+	{
+		...listedCamera(target, "mjpeg").source,
+		pipelineId: "usb_mjpeg",
+		inputModes: [usbFamily],
+	},
+])("refuses dual fallback beside an available $pipelineId peer", (source) => {
+	const proof = openTrial();
+	proof.receive(captureFrame(1, dual.source, source));
+	expect(() => proof.ready()).toThrow(/inventory/);
+});
+
+it.each(["devices", "sources"])("cannot borrow primary JPEG in %s", (topic) => {
+	const proof = primaryTrial(jpeg);
+	proof.beginAttach();
+	const b = dualCamera(target, "uvc_h265");
+	const modes = b.device.modes.slice(0, 1);
+	const device = topic === "devices" ? { ...b.device, modes } : b.device;
+	const source =
+		topic === "sources" ? { ...b.source, inputModes: [] } : b.source;
+	proof.receive(videoFrame(2, jpeg.device, device));
+	proof.receive(captureFrame(2, jpeg.source, source));
+	proof.receive(status(2, primary, primary, target));
+	expect(() => proof.beginSwitch()).toThrow(/inventory/);
+});
+
+it("keeps dual A eligible but cannot switch to unavailable libuvch264 B on the roster", () => {
+	const proof = openTrial();
+	const modes = [{ width: 1920, height: 1080, framerates: [30] }];
+	const source = { ...dual.source, modes, inputModes: [{ ...family, modes }] };
+	proof.receive(videoFrame(1, dual.device));
+	proof.receive(captureFrame(1, source));
+	proof.receive(status(1, primary, primary));
+	proof.beginAttach();
+	const b = listedCamera(target, "uvc_h264");
+	const unavailable = {
+		...b.source,
+		available: false,
+		unavailableReason: "live.education.reason.pipelineNotOffered",
+		modes: [],
+		inputModes: undefined,
+		selectedInputMode: undefined,
+		supportsResolutionOverride: false,
+		supportsFramerateOverride: false,
+	};
+	proof.receive(videoFrame(2, dual.device, b.device));
+	proof.receive(captureFrame(2, source, unavailable));
+	proof.receive(status(2, primary, primary, target));
+	expect(proof.attached()).toBe(false);
+	expect(() => proof.beginSwitch()).toThrow("Target not attached");
+});

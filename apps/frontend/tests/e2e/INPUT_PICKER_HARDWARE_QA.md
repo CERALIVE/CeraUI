@@ -145,6 +145,26 @@ and installed build records for this boot. Verify the path again while each
 input is on air. A capability list or an installed package alone does not
 show which path ran. Stop if the path is unknown or changes unexpectedly.
 
+For a capture source with `kind=mjpeg` and scalar `pipelineId=v4l_mjpeg`,
+prove exactly one unambiguous JPEG family on that same source row. Count
+JPEG claimants before checking their fields, and reject any competing JPEG
+claim. The matching family may appear anywhere in `inputModes`; do not
+assume index zero. It must match `selectedInputMode`, `pipelineId` and
+`mediaType`, and its nonempty mode ladder must equal the source's flat
+`modes` ladder. Require at least one positive rate in `framerates` or
+`other_framerates`; every explicit rung media type must be `image/jpeg`.
+Confirm exactly one `v4l_mjpeg` offer for that camera. Unrelated non-JPEG
+offers, such as a peer's `libuvch264`, are allowed. USB MJPEG evidence is
+unchanged. Never substitute another camera's row or ladder.
+
+For a dual-format UVC camera reported as `uvc_h264` or `uvc_h265`, the JPEG
+route is supported only when that same camera has matching evidence for both
+its codec format and its unambiguous JPEG split. Confirm the camera's matching
+dual split and the JPEG route before treating the row as available. This
+exception does not apply to scalar-only cameras or prove physical capture
+operation. Ordinary `libuvch264` selection and legacy USB behavior remain
+unchanged.
+
 Full `/dev/videoN` IDs such as `/dev/video0` and `/dev/video12` are valid
 when reported by the engine. Use `0` or a positive decimal number without
 leading zeros. A bare
@@ -254,8 +274,9 @@ use mock, test, network or synthetic inputs as the two physical cameras.
    capture details are present, `live_inputs` must also exclude the target
    before attach, including its alternate `videoN` or `/dev/videoN` spelling.
    Unrelated live backups are allowed. A degraded state does not by itself
-   mean the primary is lost. A partial status without an encode update
-   does not replace the last encode evidence. Plug in
+   mean the primary is lost. A status that omits `active_encode` is a partial
+   update and retains the last encode evidence. An explicit
+   `active_encode:null` is different. Plug in
    the target capture device, not just its video signal. Leave the primary
    attached. Keep both sources running. Capture
    the attached state in the second shell before unplugging:
@@ -276,13 +297,26 @@ use mock, test, network or synthetic inputs as the two physical cameras.
    **backend command duration (<=67ms)**, including the session target lookup
    and switch call, not a media gap, frame-loss measurement or viewer
    latency. The toast can display zero for a missing value. Neither that
-   fallback nor a stopwatch is evidence.
+   fallback nor a stopwatch is evidence. Only a status frame received in the
+   `sent` or `accepted` phase after this valid request was sent can treat
+   `active_encode:null` as transient, and only when that frame explicitly has
+   `is_streaming:true` and `stream_lifecycle` absent or `streaming`. Such a
+   null clears the prior encode observation, including an earlier apparent B
+   activation; it does not prove activation, a stopped stream or viewer
+   interruption. A status omitting `active_encode` retains the current
+   observation and cannot restore evidence cleared by null. Any null lacking
+   explicit `is_streaming:true`, carrying a non-streaming lifecycle, or
+   outside these phases fails the check. Any invalid status or indication of
+   actual interruption also fails the check.
 3. **Confirm activation before detach.** After the reply, wait for fresh status
    naming the target as `active_encode.active_input` with that capture in
-   `switch_targets`. Confirm its Active row and the target's
-   moving picture at the receiver. A saved choice or success reply alone is
-   insufficient. Record the time and IDs. Only then physically unplug the
-   target, leaving the primary connected. Immediately capture:
+   `switch_targets`. Require fresh on-air B after the successful
+   request-correlated reply and, if one occurred, the latest qualifying null.
+   Its status-topic sequence must increase. Do not detach until this B is
+   observed. Confirm its Active row and the target's moving picture at the
+   receiver. A saved choice or success reply alone is insufficient. Record
+   the time and IDs. Only then physically unplug the target, leaving the
+   primary connected. Immediately capture:
 
    ```bash
    ssh "root@$DEVICE_HOST" 'date -u; v4l2-ctl --list-devices' >"$RUN_DIR/v4l2-detached.txt"

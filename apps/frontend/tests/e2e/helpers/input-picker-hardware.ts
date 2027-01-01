@@ -1,13 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
-import { deviceKindToPipelineId } from '@ceraui/rpc';
+import {
+	deviceKindToPipelineId,
+	MEDIA_TYPE_H264,
+	MEDIA_TYPE_H265,
+	MEDIA_TYPE_MJPEG,
+} from '@ceraui/rpc';
 import {
 	type ActiveEncode,
 	type CaptureDevice,
 	type CaptureStreamSource,
 	devicesMessageSchema,
 	type HardwareType,
+	normalizeFramerateToRung,
+	parseFramerateFraction,
 	sourcesMessageSchema,
 	statusResponseSchema,
 	switchInputInputSchema,
@@ -38,6 +46,99 @@ const liveStatus = statusResponseSchema.pick({
 // Require exact IDs to prove presence. Either spelling disqualifies absence.
 function nodeKey(id: string) {
 	return id.replace(/^\/dev\/(?=video\d+$)/, '');
+}
+
+function isUvcCodec(kind: CaptureDevice['kind']) {
+	return kind === 'uvc_h264' || kind === 'uvc_h265';
+}
+
+function matchesCapturePipeline(row: CaptureStreamSource) {
+	const scalar = deviceKindToPipelineId(row.kind);
+	if (row.pipelineId === scalar) return true;
+	if (row.pipelineId !== 'v4l_mjpeg' || row.selectedInputMode !== 'mjpeg') return false;
+	if (row.kind !== 'mjpeg' && !isUvcCodec(row.kind)) return false;
+	if (
+		isUvcCodec(row.kind) &&
+		row.inputModes?.some(
+			(mode) =>
+				isUvcCodec(mode.inputMode) ||
+				mode.mediaType === MEDIA_TYPE_H264 ||
+				mode.mediaType === MEDIA_TYPE_H265 ||
+				mode.pipelineId === scalar,
+		)
+	)
+		return false;
+
+	// V4L publishes its selected JPEG ladder on the row too. Count conflicting claims first.
+	const jpeg = row.inputModes?.filter(
+		(mode) =>
+			mode.inputMode === 'mjpeg' ||
+			mode.mediaType === MEDIA_TYPE_MJPEG ||
+			mode.pipelineId === deviceKindToPipelineId('mjpeg') ||
+			mode.pipelineId === row.pipelineId,
+	);
+	const family = jpeg?.[0];
+	return (
+		jpeg?.length === 1 &&
+		family?.inputMode === row.selectedInputMode &&
+		family.mediaType === MEDIA_TYPE_MJPEG &&
+		family.pipelineId === row.pipelineId &&
+		isDeepStrictEqual(family.modes, row.modes) &&
+		family.modes.every(
+			({ media_type }) => media_type === undefined || media_type === MEDIA_TYPE_MJPEG,
+		) &&
+		family.modes.some(
+			({ framerates, other_framerates }) =>
+				framerates.some((fps) => fps > 0) || other_framerates?.some((fps) => fps > 0),
+		)
+	);
+}
+
+// Raw camera fractions can be off the preset ladder. Decimal presets must normalize.
+function captureRate(rate: string) {
+	if (/^\d+\.\d+$/.test(rate)) return normalizeFramerateToRung(rate);
+	if (!/^\d+(?:\/\d+)?$/.test(rate)) return;
+	if (rate.split('/').some((part) => Number(part) <= 0 || Number(part) > 0x7fffffff)) return;
+	return normalizeFramerateToRung(rate) ?? parseFramerateFraction(rate);
+}
+
+function matchesDualCamera(device: CaptureDevice, source: CaptureStreamSource) {
+	if (device.kind !== source.kind || device.device_path !== source.devicePath) return false;
+	const codec = source.kind === 'uvc_h264' ? MEDIA_TYPE_H264 : MEDIA_TYPE_H265;
+	const jpeg = device.modes?.filter(
+		(mode) => mode.pipeline_kind === 'mjpeg' || mode.media_type === MEDIA_TYPE_MJPEG,
+	);
+	const family = jpeg?.[0];
+	return (
+		jpeg?.length === 1 &&
+		family?.pipeline_kind === 'mjpeg' &&
+		family.media_type === MEDIA_TYPE_MJPEG &&
+		device.modes?.some(
+			(mode) =>
+				mode.pipeline_kind === source.kind &&
+				mode.media_type === codec &&
+				mode.caps.every((cap) => cap.media_type === undefined || cap.media_type === codec) &&
+				mode.caps.some(
+					({ width = 0, height = 0, framerate = '' }) =>
+						width > 0 && height > 0 && captureRate(framerate) !== undefined,
+				),
+		) &&
+		family.caps.every(
+			(cap) => cap.media_type === undefined || cap.media_type === MEDIA_TYPE_MJPEG,
+		) &&
+		family.caps.some(({ width, height, framerate = '' }) => {
+			const fps = captureRate(framerate);
+			return (
+				fps !== undefined &&
+				source.modes.some(
+					(mode) =>
+						mode.width === width &&
+						mode.height === height &&
+						(mode.framerates.includes(fps) || mode.other_framerates?.includes(fps)),
+				)
+			);
+		})
+	);
 }
 
 // Only the login snapshots are unsequenced. Each subsequent topic has its
@@ -79,7 +180,7 @@ export class InputSwitchProof {
 		if (
 			'available' in row &&
 			row.available &&
-			(row.lost || row.unavailableReason || deviceKindToPipelineId(row.kind) !== row.pipelineId)
+			(row.lost || row.unavailableReason || !matchesCapturePipeline(row))
 		)
 			return false;
 		const [id, stable, group] =
@@ -124,6 +225,23 @@ export class InputSwitchProof {
 		for (const id of [primary, target]) {
 			const device = this.videoDevices.find((d) => d.input_id === id);
 			const source = this.captures.find((s) => s.id === id);
+			if (source?.available && source.pipelineId === 'v4l_mjpeg' && isUvcCodec(source.kind)) {
+				// The catalog is shared: an offered UVC codec would win, and USB competes with V4L.
+				const conflicts = (pipeline: string) =>
+					pipeline === deviceKindToPipelineId(source.kind) ||
+					pipeline === deviceKindToPipelineId('mjpeg');
+				if (
+					this.captures.some(
+						(peer) =>
+							peer.available &&
+							(conflicts(peer.pipelineId) || peer.inputModes?.some((m) => conflicts(m.pipelineId))),
+					) ||
+					(device && !matchesDualCamera(device, source))
+				) {
+					this.failure = 'Invalid dual camera inventory';
+					return;
+				}
+			}
 			// A fallback scan can group a camera as usb/other before engine metadata arrives.
 			if (
 				device &&
@@ -340,6 +458,14 @@ export class InputSwitchProof {
 				return;
 			}
 			if (status.active_encode === undefined) return;
+			if (
+				status.active_encode === null &&
+				status.is_streaming === true &&
+				(this.phase === 'sent' || this.phase === 'accepted')
+			) {
+				this.encode = undefined;
+				return;
+			}
 			const roster = status.active_encode?.switch_targets;
 			if (
 				!status.is_streaming ||
