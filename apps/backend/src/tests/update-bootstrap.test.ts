@@ -5,7 +5,11 @@ import {
 } from "../helpers/boot-guard.ts";
 import {
 	getUpdateState,
+	periodicCheckForSoftwareUpdates,
 	recoverSoftwareUpdateIfRunning,
+	resetSoftwareUpdateCheckRunner,
+	runSoftwareUpdateCheck,
+	setSoftwareUpdateCheckRunner,
 } from "../modules/system/software-updates.ts";
 import { runUpdateBootstrap } from "../modules/system/update-bootstrap.ts";
 import * as persistence from "../modules/system/update-orchestrator/persistence.ts";
@@ -19,8 +23,29 @@ import { updateHarness } from "./software-updates-preflight-harness.ts";
 
 const fixtures: ReturnType<typeof runtimeFixture>[] = [];
 afterEach(() => {
+	resetSoftwareUpdateCheckRunner();
 	retainUpdatePhysicalReconciliation(Promise.resolve(true));
 	for (const f of fixtures.splice(0)) f.cleanup();
+});
+
+test("orchestrator startup retires legacy wakes without blocking explicit refreshes", async () => {
+	await using _h = await updateHarness();
+	const f = runtimeFixture();
+	fixtures.push(f);
+	let attempts = 0;
+	setSoftwareUpdateCheckRunner(() => {
+		attempts++;
+		return false;
+	});
+	periodicCheckForSoftwareUpdates();
+	expect(attempts).toBe(1);
+	const startup = startUpdateOrchestrator(f.deps);
+	periodicCheckForSoftwareUpdates();
+	await startup;
+	periodicCheckForSoftwareUpdates();
+	expect(attempts).toBe(1);
+	expect(await runSoftwareUpdateCheck()).toBe("busy");
+	expect(attempts).toBe(2);
 });
 
 test("held physical startup cannot let standalone recovery consume a finished committing unit first", async () => {

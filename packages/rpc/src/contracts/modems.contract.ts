@@ -2,8 +2,9 @@
  * Modems ORPC Contract
  */
 import { oc } from '@orpc/contract';
-
 import {
+	modemApnHelpInputSchema,
+	modemApnHelpOutputSchema,
 	modemBandsInputSchema,
 	modemBandsOutputSchema,
 	modemCapabilitiesOutputSchema,
@@ -49,12 +50,15 @@ import {
 	usbModeOptionsInputSchema,
 	usbModeOptionsOutputSchema,
 } from '../schemas';
+import { radioHealthListSchema } from '../schemas/radio-health.schema';
 
 export const modemsContract = oc.router({
 	/**
 	 * Get all modems status
 	 */
 	getAll: oc.output(modemListSchema),
+	getApnHelp: oc.input(modemApnHelpInputSchema).output(modemApnHelpOutputSchema),
+	getRadioHealth: oc.output(radioHealthListSchema),
 
 	/**
 	 * Configure a modem

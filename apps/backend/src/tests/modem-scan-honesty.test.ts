@@ -145,6 +145,9 @@ describe("scan results reach the wire under the DEFAULT (dbus) backend", () => {
 			/fromDbusView\(\s*withSimIdentity\(withConnectionConfig\(withScanResults\(view\)\)\)/,
 		);
 		expect(producer).toContain("getModem(view.runtimeId)?.available_networks");
-		expect(producer).toContain("getModem(view.runtimeId)?.iccid");
+		const start = producer.indexOf("function withSimIdentity(");
+		const join = producer.slice(start, producer.indexOf("\n}", start));
+		expect(join).toContain("const modem = getModem(view.runtimeId);");
+		expect(join).toContain("const iccid = modem.iccid;");
 	});
 });

@@ -31,11 +31,15 @@ const unrelatedFields: ReadonlySet<string> = new Set([
 	"bond_mapping",
 	"buffering",
 	"active_encode",
+	"program_session",
+	"layout_switch",
 	"engine_bitrate",
 	"preview_encoder_realized",
 	"network_ingest",
 	"cellular_initializing",
 	"unclaimed_adapters",
+	"usb_devices",
+	"usb_events",
 ] satisfies readonly (keyof StatusResponse)[]);
 
 function isStreamFact(field: string): boolean {
@@ -79,6 +83,8 @@ export function selectStatusFields(
 					linkTelemetry: null,
 					link_telemetry_waiting: false,
 					active_encode: null,
+					program_session: null,
+					layout_switch: null,
 					engine_bitrate: null,
 					preview_encoder_realized: null,
 					bond_mapping: null,

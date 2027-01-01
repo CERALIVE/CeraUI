@@ -97,10 +97,39 @@ function omitLocalLinkClass(payload: object): object {
 	};
 }
 
+/** The USB tree names sockets and products, so it stays on the local UI. */
+function omitLocalUsb(payload: object): object {
+	if (!("usb_devices" in payload) && !("usb_events" in payload)) return payload;
+	const remote = { ...payload };
+	Reflect.deleteProperty(remote, "usb_devices");
+	Reflect.deleteProperty(remote, "usb_events");
+	return remote;
+}
+
+/** Radio history contains USB events and other local modems' activity. */
+function omitLocalRadio(payload: object): object {
+	if (
+		!("modems" in payload) ||
+		typeof payload.modems !== "object" ||
+		payload.modems === null ||
+		Array.isArray(payload.modems)
+	)
+		return payload;
+	let modems: Record<string, unknown> | undefined;
+	for (const [id, row] of Object.entries(payload.modems)) {
+		if (typeof row !== "object" || row === null || !("radio_health" in row))
+			continue;
+		modems ??= { ...payload.modems };
+		const { radio_health: _radio, ...remote } = row;
+		modems[id] = remote;
+	}
+	return modems ? { ...payload, modems } : payload;
+}
+
 /** Remote status retains credentials and omits local radio presentation witnesses. */
 export function projectRemoteStatus(payload: unknown): unknown {
 	if (typeof payload !== "object" || payload === null) return payload;
-	payload = omitLocalLinkClass(payload);
+	payload = omitLocalRadio(omitLocalUsb(omitLocalLinkClass(payload)));
 	if (
 		typeof payload !== "object" ||
 		payload === null ||

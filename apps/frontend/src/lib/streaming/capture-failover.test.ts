@@ -127,7 +127,7 @@ describe("deriveCaptureBands — which mid-stream bands the capture block earns"
 		).toEqual([{ kind: "passthrough-suspended" }]);
 	});
 
-	it("names the backup camera's mode on the rate-adapted band", () => {
+	it("leaves the camera's own mode off the rate-adapted band: the output can differ", () => {
 		expect(
 			deriveCaptureBands(
 				capture({
@@ -136,7 +136,7 @@ describe("deriveCaptureBands — which mid-stream bands the capture block earns"
 					active_source: { ...BACKUP_1080P30, retimed: false },
 				}),
 			),
-		).toEqual([{ kind: "rate-adapted", mode: "1080p30" }]);
+		).toEqual([{ kind: "rate-adapted" }]);
 	});
 
 	it("still renders the rate-adapted band when the active source is unknown", () => {
@@ -147,7 +147,7 @@ describe("deriveCaptureBands — which mid-stream bands the capture block earns"
 					suspension: { kind: "rate_adapted", since_ms: 1, resume_attempts: 0 },
 				}),
 			),
-		).toEqual([{ kind: "rate-adapted", mode: undefined }]);
+		).toEqual([{ kind: "rate-adapted" }]);
 	});
 
 	it("renders NO band for a suspension kind this build does not know", () => {
@@ -165,19 +165,21 @@ describe("deriveCaptureBands — which mid-stream bands the capture block earns"
 		).toEqual([]);
 	});
 
-	it("lists standby FIRST when a suspension is also reported", () => {
-		const bands = deriveCaptureBands(
-			capture({
-				state: "standby",
-				suspension: {
-					kind: "composition_primary_absent",
-					since_ms: 1,
-					resume_attempts: 0,
-				},
-			}),
-		);
-		expect(bands[0]).toEqual({ kind: "standby" });
-		expect(bands).toHaveLength(2);
+	it("shows standby ALONE when a suspension is also reported: viewers see black, no other camera", () => {
+		for (const kind of [
+			"composition_primary_absent",
+			"passthrough_source_absent",
+			"rate_adapted",
+		]) {
+			expect(
+				deriveCaptureBands(
+					capture({
+						state: "standby",
+						suspension: { kind, since_ms: 1, resume_attempts: 0 },
+					}),
+				),
+			).toEqual([{ kind: "standby" }]);
+		}
 	});
 });
 

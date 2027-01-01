@@ -86,8 +86,7 @@ and can drop the LAN path the operator is reading the page over. That is purely 
 consumer-side decision: same procedure, same `.strict()` input, same persist-first
 rollback, same one-pending-then-one-terminal frame contract. Do NOT add a
 "staged" or "deferred" notion to this module — the device applies what it is told,
-when it is told. Frontend contract: `apps/frontend/AGENTS.md` → "The wired port
-ROLE is STAGED, and Save is its ONLY dispatch site".
+when it is told. Frontend contract: [the wired port role is staged, and save is its only dispatch site](../../../frontend/docs/agents/conventions.md#conventions).
 
 **A shared-lan port registers as a client zone for the steering layer, and
 NOTHING installs a table.** The nftables client-zone work is the steering
@@ -122,4 +121,3 @@ steering module would produce once it installs one.
 - **A `shared-lan` port is excluded for free**: the netif gate lowers its
   `enabled`, and the collector already requires an enabled interface. A port
   serving its own clients is not an uplink and has no source-routing to verify.
-

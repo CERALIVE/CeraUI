@@ -70,7 +70,7 @@ const INDICATOR_COPY: Record<LifecycleIndicator, IndicatorCopy> = {
 	"active-source-lost": {
 		lostKey: "notifications.activeSourceLost",
 		lostMsg:
-			"The video source you're streaming was lost. Reconnect it, or switch to another source to keep your stream alive.",
+			"The video source you're streaming was lost. Your stream stays live, on another camera or a black picture. Check that the source is on and its cable is plugged in.",
 		recoveredKey: "notifications.activeSourceDetected",
 		recoveredMsg: "Video source detected again. Check the picture.",
 	},
@@ -129,15 +129,29 @@ export function resetLifecycleIndicatorState(): void {
 	indicatorStates.clear();
 	lostVideoSources.clear();
 	engineListedSource = undefined;
+	isSourceLossTold = false;
 }
 
-type IndicatorState = "ok" | "bad";
+/** "told": bad, but another notice tells the operator already, so this one is down. */
+type IndicatorState = "ok" | "bad" | "told";
 
 // Process-wide transition state. Absent == "ok" (never emitted). Only an EDGE
-// (ok→bad or bad→ok) emits, which is exactly the dedupe contract.
+// emits, which is exactly the dedupe contract.
 const indicatorStates = new Map<LifecycleIndicator, IndicatorState>();
 let lostVideoSources = new Set<string>();
 let engineListedSource: string | undefined;
+let isSourceLossTold = false;
+
+/**
+ * Whether a notice about what the engine reports covers the loss of the chosen camera.
+ * One loss has one notice, so this module's own is down for that time. When the engine
+ * stops reporting the loss and the camera is still away, the next camera list raises it.
+ */
+export function noteSourceLossTold(isTold: boolean): void {
+	isSourceLossTold = isTold;
+	if (isTold && indicatorStates.get("active-source-lost") === "bad")
+		evaluateIndicator("active-source-lost", true, true);
+}
 
 /**
  * Core emit-on-transition machine. `isStreaming` gates every indicator — an
@@ -166,12 +180,19 @@ export function evaluateIndicator(
 		return "none";
 	}
 
-	const next: IndicatorState = isBad ? "bad" : "ok";
+	const isTold = indicator === "active-source-lost" && isSourceLossTold;
+	const badState: IndicatorState = isTold ? "told" : "bad";
+	const next = isBad ? badState : "ok";
 	if (next === prev) return "none"; // dedupe: only edges emit
 
 	indicatorStates.set(indicator, next);
 	const copy = INDICATOR_COPY[indicator];
 
+	if (next === "told") {
+		if (prev === "ok") return "lost";
+		deps.removeNotification(indicator);
+		return "none";
+	}
 	if (next === "bad") {
 		// Persistent, non-dismissable error toast; duration 0 = never auto-expires.
 		deps.notify(

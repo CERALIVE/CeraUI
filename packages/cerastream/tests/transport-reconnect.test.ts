@@ -10,9 +10,10 @@ import type { Socket } from 'bun';
 // drop (ADR-0002 §6), and — with no engine to reach — backs off without busy-
 // spinning rather than rejecting forever.
 
-import { connect } from '../src/client.js';
+import capabilities from '../fixtures/ipc/get-capabilities.result.json';
 import { rpcRequestSchema } from '../src/envelope.js';
 import type { EventParams } from '../src/events.js';
+import { connect, ENGINE_FEATURES, LIVE_PROGRAM_OUTPUT_FEATURE } from '../src/index.js';
 import { subscribeEventsParamsSchema } from '../src/messages.js';
 
 interface MockServer {
@@ -49,6 +50,13 @@ function startMock(path: string, snapshots = false): MockServer {
 							schema_version: 'test',
 							engine_version: 'test',
 						});
+					} else if (msg.method === 'get-capabilities') {
+						const { platform, encoder, sources } = capabilities;
+						const features = [
+							['picture-shape', 'live-program-output'],
+							['picture-shape', 'change-receipt', 'source-orientation'],
+						][state.connections - 1];
+						reply(socket, msg.id, { platform, encoder, sources, features });
 					} else if (msg.method === 'subscribe-events') {
 						state.subscribeCount += 1;
 						state.subscribes.push(msg.params);
@@ -108,6 +116,33 @@ function reply(socket: Socket<undefined>, id: unknown, result: unknown): void {
 const tmp = mkdtempSync(join(tmpdir(), 'cerastream-reconnect-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 1 }));
 
+test('live program output support belongs only to the advertising connection', async () => {
+	const mock = startMock(join(tmp, 'output.sock'), true);
+	const client = await connect({
+		socketPath: mock.path,
+		autoReconnect: true,
+		reconnectInitialDelayMs: 1,
+	});
+	let snapshot = Promise.withResolvers<void>();
+	try {
+		await client.subscribeEvents({ topics: ['status'], snapshot: true }, () => snapshot.resolve());
+		await snapshot.promise;
+		const current = await client.getCapabilities();
+		expect(current.features).toEqual(['picture-shape', LIVE_PROGRAM_OUTPUT_FEATURE]);
+		expect([...ENGINE_FEATURES]).toContain('live-program-output');
+
+		for (const expected of [['picture-shape', 'change-receipt', 'source-orientation'], undefined]) {
+			snapshot = Promise.withResolvers<void>();
+			mock.dropActive();
+			await snapshot.promise;
+			expect((await client.getCapabilities()).features).toEqual(expected);
+		}
+	} finally {
+		await client.close();
+		mock.stop();
+	}
+}, 2000);
+
 test('opt-in receives a coalesced lifecycle receipt on subscribe and reconnect', async () => {
 	const path = join(tmp, 'snapshot.sock');
 	const mock = startMock(path, true);
@@ -136,7 +171,7 @@ test('opt-in receives a coalesced lifecycle receipt on subscribe and reconnect',
 			state: 'idle',
 			streaming: false,
 			snapshot: true,
-		};
+		} satisfies EventParams;
 		expect(observed).toEqual([expected]);
 		mock.dropActive();
 		await reconnected.promise;

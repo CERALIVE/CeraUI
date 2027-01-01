@@ -47,6 +47,7 @@ import {
 } from "../modules/config.ts";
 import { refreshNetworkIngestInfo } from "../modules/network/network-ingest.ts";
 import {
+	clearArmedStreamMarker,
 	defaultArmedStreamMarkerDeps,
 	pinLaunchedAudio,
 	pinnedLaunchedAudio,
@@ -64,15 +65,18 @@ import {
 	setApplyNowGateForTest,
 } from "../modules/streaming/config-change-bridge.ts";
 import { reconcileInflightConfigChange } from "../modules/streaming/config-change-persistence.ts";
+import { finishLiveConfigChange } from "../modules/streaming/config-change-receipt.ts";
 import {
 	clearStagedConfigChange,
 	defaultStagingDeps,
+	dispatchConfigChangeReceipt,
 	getStagedConfigChange,
 	type InflightConfigMarker,
 	judgeInflightMarker,
 	readInflightMarker,
 	releaseStagedConfigChange,
 	type StagingDeps,
+	stageConfigChange,
 } from "../modules/streaming/config-change-staging.ts";
 import {
 	initPipelines,
@@ -84,6 +88,7 @@ import {
 	resetEngineDeviceCache,
 } from "../modules/streaming/sources.ts";
 import { acceptStartAudio } from "../modules/streaming/start-audio.ts";
+import { runStreamRestoration } from "../modules/streaming/stream-restoration.ts";
 import {
 	createStreamSessionOrchestrator,
 	type EngineConfigChangeOutcome,
@@ -294,6 +299,178 @@ describe("apply-now staged persistence", () => {
 		expect(getConfig().resolution).toBe("1080p");
 		expect(getStagedConfigChange()).toBeUndefined();
 	});
+});
+
+describe("a native Apply changes only its own program axis", () => {
+	const initial = { resolution: "1080p", framerate: 60 } as const;
+	const program = { resolution: "720p", framerate: 30 } as const;
+
+	function streamApply(keyed: boolean) {
+		const stream = {
+			instance_id: crypto.randomUUID(),
+			stream_id: crypto.randomUUID(),
+		};
+		return async (
+			candidate: InflightConfigMarker["candidate"],
+			lockedSize: string,
+			liveOutput?: InflightConfigMarker["liveOutput"],
+		) => {
+			const attemptId = crypto.randomUUID();
+			const key = keyed ? { ...stream, attempt_id: attemptId } : undefined;
+			const { resolution, framerate } = getConfig();
+			const marker = {
+				attemptId,
+				startedAt: 1,
+				previous: { resolution, framerate },
+				candidate,
+				liveOutput,
+			};
+			expect(stageConfigChange(marker, undefined, key)).toBe(true);
+			if (key) dispatchConfigChangeReceipt(attemptId, key);
+			const reply = { result: "applied", attemptId, lockedSize } as const;
+			expect(await finishLiveConfigChange(attemptId, reply)).toEqual(
+				key && !liveOutput ? { ...reply, confirmation: "saved" } : reply,
+			);
+		};
+	}
+
+	function restore(streaming: boolean, starts: unknown[]) {
+		return runStreamRestoration({
+			marker: defaultArmedStreamMarkerDeps,
+			runtimeState: async () => (streaming ? "streaming" : "idle"),
+			lifecycleState: () => (streaming ? "streaming" : "idle"),
+			senderRunning: () => streaming,
+			awaitRecovery: async () => {},
+			publish() {},
+			launch: async (config, _, eligible) => {
+				starts.push([config, eligible()]);
+				return { ok: true };
+			},
+		});
+	}
+
+	for (const keyed of [true, false]) {
+		for (const resize of [false, true]) {
+			test(`Match Feed ${keyed ? "adopted receipt" : "direct"}: 1920x800 to 1280x532 to 1920x798, ${resize ? "native resize replaces lock" : "codec echo preserves lock"}`, async () => {
+				const prior = { ...getConfig() };
+				const pin = pinnedLaunchedAudio();
+				const bootId = defaultArmedStreamMarkerDeps.readBootId();
+				if (!bootId) throw new Error("Missing test boot ID");
+				const launch = {
+					...initial,
+					relay_protocol: "rist",
+					picture_shape: "match-feed",
+					saved_picture_shape: "match-feed",
+					saved_resolution: "1080p",
+					locked_size: "1920x800",
+				} as const;
+				const apply = streamApply(keyed);
+				const starts: unknown[] = [];
+				try {
+					Object.assign(getConfig(), initial, { picture_shape: "match-feed" });
+					pinLaunchedAudio({ ...acceptStartAudio().config, ...launch });
+					writeArmedStreamMarker({ armedAt: 1, bootId, config: launch });
+					await apply(program, "1280x532", program);
+					const back = { ...initial, framerate: 30 } as const;
+					await apply({ resolution: "1080p" }, "1920x798", back);
+					expect(readArmedStreamMarker()).toMatchObject({
+						config: launch,
+						liveOutput: back,
+					});
+					if (keyed) {
+						pinLaunchedAudio(undefined);
+						expect(await restore(true, starts)).toEqual({ result: "adopted" });
+						expect(starts).toEqual([]);
+					}
+					await apply({ video_codec: "h265" }, "1920x798");
+					// The resize control also offers 720p60, not 720p30.
+					const native = { ...initial, resolution: "720p" } as const;
+					if (resize) await apply(native, "1280x532");
+					const saved = resize ? native : initial;
+					const expected = {
+						...launch,
+						...saved,
+						video_codec: "h265",
+						saved_resolution: saved.resolution,
+						locked_size: resize ? "1280x532" : "1920x800",
+					};
+					expect(getConfig()).toMatchObject({ ...saved, video_codec: "h265" });
+					expect(readArmedStreamMarker()?.liveOutput).toEqual(
+						resize ? undefined : back,
+					);
+					const pinned = pinnedLaunchedAudio();
+					pinLaunchedAudio(undefined);
+					expect((await restore(false, starts)).result).toBe("recovered");
+					expect(starts).toEqual([[expected, expected]]);
+					if (!keyed) expect(pinned).toMatchObject(expected);
+				} finally {
+					clearStagedConfigChange();
+					clearArmedStreamMarker();
+					pinLaunchedAudio(pin);
+					Object.assign(getConfig(), prior);
+				}
+			});
+		}
+
+		for (const sizeFirst of [true, false]) {
+			test(`${keyed ? "receipted" : "legacy"}: temporary ${sizeFirst ? "size" : "rate"} survives a native edit and codec echo, not crash Start`, async () => {
+				const prior = { ...getConfig() };
+				const pin = pinnedLaunchedAudio();
+				const bootId = defaultArmedStreamMarkerDeps.readBootId();
+				if (!bootId) throw new Error("Missing test boot ID");
+				const launch = {
+					...initial,
+					relay_protocol: "rist",
+					picture_shape: "widescreen",
+					saved_picture_shape: "widescreen",
+					saved_resolution: "1080p",
+					locked_size: "1920x1080",
+				} as const;
+				const apply = streamApply(keyed);
+				try {
+					Object.assign(getConfig(), initial);
+					pinLaunchedAudio({ ...acceptStartAudio().config, ...launch });
+					writeArmedStreamMarker({ armedAt: 1, bootId, config: launch });
+					const size = { resolution: program.resolution };
+					const rate = { framerate: program.framerate };
+					const native = sizeFirst ? rate : size;
+					const temporary = sizeFirst ? size : rate;
+					await apply(temporary, sizeFirst ? "1280x720" : "1920x1080", {
+						...initial,
+						...temporary,
+					});
+					expect(getConfig()).toMatchObject(initial);
+					await apply(native, "1280x720");
+					const afterNative = readArmedStreamMarker()?.liveOutput;
+					await apply({ video_codec: "h265" }, "1280x720");
+					const saved = { ...initial, ...native, video_codec: "h265" };
+					expect(
+						JSON.parse(await readFile(getConfigFilePath(), "utf8")),
+					).toMatchObject(saved);
+					const expected = {
+						...launch,
+						...saved,
+						saved_resolution: saved.resolution,
+						locked_size: sizeFirst ? "1920x1080" : "1280x720",
+					};
+					const pinned = pinnedLaunchedAudio();
+					pinLaunchedAudio(undefined);
+					const starts: unknown[] = [];
+					const result = await restore(false, starts);
+					expect(result.result).toBe("recovered");
+					expect(starts).toEqual([[expected, expected]]);
+					expect(pinned).toMatchObject(expected);
+					expect(afterNative).toEqual(program);
+					expect(readArmedStreamMarker()?.liveOutput).toEqual(program);
+				} finally {
+					clearStagedConfigChange();
+					clearArmedStreamMarker();
+					pinLaunchedAudio(pin);
+					Object.assign(getConfig(), prior);
+				}
+			});
+		}
+	}
 });
 
 describe("a config.json write that fails after `applied`", () => {

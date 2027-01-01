@@ -8,6 +8,10 @@
 export const UPDATE_REFUSED_NOTICE_KEY = "notifications.updateRefused";
 
 const REASON_KEYS: ReadonlyMap<string, string> = new Map([
+	["first_party_held_back", "settings.updates.packageHeld"],
+	["removals_required", "settings.updates.removalRequired"],
+	["signature_invalid", "settings.updates.signatureInvalid"],
+	["busy", "network.os.deviceBusy"],
 	["booted_version_unknown", "settings.updates.refusal.bootedVersionUnknown"],
 	["captive_portal", "settings.updates.checkFailed.captive_portal"],
 	["repos_unreachable", "settings.updates.checkFailed.repos_unreachable"],

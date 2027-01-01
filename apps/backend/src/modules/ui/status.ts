@@ -27,6 +27,8 @@ import type {
 	ResolvedAsrcReason,
 	StatusResponse,
 	UnclaimedAdapter,
+	UsbDevicesWire,
+	UsbEventsWire,
 } from "@ceraui/rpc/schemas";
 import type WebSocket from "ws";
 import {
@@ -39,12 +41,17 @@ import {
 } from "../bluetooth/bluetooth-runtime.ts";
 import { getCellularStack } from "../cellular/cellular-stack.ts";
 import { getConfig } from "../config.ts";
+import { getUsbDevicesWire } from "../devices/usb-devices-wire.ts";
+import { usbHistoryStatus } from "../devices/usb-monitor.ts";
 import { buildModemsWireMessage } from "../modems/modem-status.ts";
 import { getNetworkIngestInfo } from "../network/network-ingest.ts";
 import { netIfBuildMsg } from "../network/network-interfaces.ts";
 import { getUnclaimedAdapters } from "../network/unclaimed-adapters.ts";
 import { buildRelaysMsg, getRelays } from "../remote/remote-relays.ts";
-import { getActiveEncodeStatus } from "../streaming/active-encode-status.ts";
+import {
+	getActiveEncodeStatus,
+	getProgramSession,
+} from "../streaming/active-encode-status.ts";
 import { deriveAudioSources, getAudioDevices } from "../streaming/audio.ts";
 import { excludedAudioInputs } from "../streaming/audio-inputs.ts";
 import {
@@ -59,6 +66,7 @@ import {
 	getResolvedAsrcReason,
 } from "../streaming/auto-audio.ts";
 import { getEngineBitrateStatus } from "../streaming/engine-bitrate-status.ts";
+import { getLayoutSwitch } from "../streaming/layout-swap.ts";
 import { buildBondMapping } from "../streaming/link-mapping-report.ts";
 import {
 	type LinkTelemetryMessage,
@@ -124,6 +132,8 @@ export type StatusResponseMessage = {
 	buffering?: BufferingStatus | null;
 	network_ingest?: NetworkIngest | null;
 	active_encode?: ActiveEncode | null;
+	program_session?: string | null;
+	layout_switch?: Record<string, boolean> | null;
 	engine_bitrate?: EngineBitrate | null;
 	preview_encoder_realized?: PreviewEncoderRealized | null;
 	cellular_initializing?: boolean;
@@ -131,7 +141,14 @@ export type StatusResponseMessage = {
 	// absent-because-empty — "the probe has not answered yet" — and under
 	// `exactOptionalPropertyTypes` that is the only shape that can express it.
 	unclaimed_adapters?: UnclaimedAdapter[] | undefined;
+	usb_devices?: UsbDevicesWire;
+	usb_events?: UsbEventsWire;
 };
+
+function usbDevicesStatusField(): { usb_devices?: UsbDevicesWire } {
+	const wire = getUsbDevicesWire();
+	return wire === undefined ? {} : { usb_devices: wire };
+}
 
 export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 	// Re-probe SSH in the background; broadcasts only if the status changed.
@@ -164,10 +181,14 @@ export function sendStatus(conn: WebSocket, buildWifi = wifiBuildMsg) {
 			bond_mapping: buildBondMapping(),
 			network_ingest: getNetworkIngestInfo(),
 			active_encode: getActiveEncodeStatus(),
+			program_session: getProgramSession(),
+			layout_switch: getLayoutSwitch(),
 			engine_bitrate: getEngineBitrateStatus(),
 			preview_encoder_realized: getPreviewEncoderRealizedStatus(),
 			cellular_initializing: !getCellularStack().ready,
 			unclaimed_adapters: getUnclaimedAdapters(),
+			...usbDevicesStatusField(),
+			...usbHistoryStatus(),
 		} satisfies StatusResponseMessage),
 	);
 }

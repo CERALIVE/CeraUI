@@ -64,7 +64,7 @@ could be raised and never lowered — the `policy_route_missing` latch, exactly.
 Absence therefore means "an older backend", and the frontend reads it strictly
 `=== true`. On the default mmcli backend it is `false` from process start, so a
 device that never opts into `dbus` sees the band never once. Frontend half:
-`apps/frontend/AGENTS.md` → "A BOOTING cellular stack is a STATE".
+[a booting cellular stack is a state](../../../frontend/docs/agents/conventions.md#conventions).
 
 **One modem path does NOT run through `cellularReadyMiddleware`:** the remote
 `modem.reconfig` command. `command-router.ts` intercepts it at the self_fencing
@@ -442,4 +442,3 @@ divergence-count mechanism (todo 21, `docs/MMCLI-RETIREMENT-GATE.md`):
 alone requires the NEXT STEP two sections above (setting `modem_backend: "dbus"`
 on a real board) to have even started, and it hasn't. This todo documents the
 condition; it does not — and must not — trigger any part of it.
-

@@ -9,12 +9,13 @@
 
   Capability discipline
   ---------------------
-  • Resolution / Framerate come from `offeredAxes` (platform ∩ active source ∩
+  • Native Resolution / Framerate come from `offeredAxes` (platform ∩ active source ∩
     that source's Tier-2 device modes). Framerate is gated PER selected resolution,
     so a rate the device can't drive at that resolution renders
     disabled-with-reason. Every rung outside the offered set renders DISABLED with a
     reason tooltip — never hidden. With no active source (config lacking `source`/`pipeline`, e.g.
-    a federated mount) the axes degrade to the platform-coarse offering.
+    a federated mount) the axes degrade to the platform-coarse offering. Only
+    a confirmed live re-encode can offer separate program output settings.
   • All numeric bounds come from `streamingConstraints` / `bitrateBoundsFromCaps`
     (ValidationAdapter) — no inline literals.
   • The output format is the engine's default (`encoder.default_codec`) unless the
@@ -95,6 +96,8 @@ export interface EncoderConfig {
 	// mid-stream. Absent/false is the unchanged "apply on next start" default —
 	// a mid-broadcast restart is never implied by the save alone.
 	applyNow?: boolean;
+	// Temporary output belongs to the stream that seeded the dialog.
+	temporaryOutputFor?: string;
 }
 </script>
 
@@ -108,6 +111,7 @@ import {
 	type ConfigMessage,
 	type DeviceKind,
 	type StreamSource,
+	toEngineResolution,
 } from '@ceraui/rpc/schemas';
 import {
 	ArrowRightLeft,
@@ -169,6 +173,7 @@ import {
 } from '$lib/streaming/capture-modes';
 import { findChosenSource, isNewPick } from '$lib/streaming/effective-source';
 import { bitrateAwaitsShapeApply } from '$lib/streaming/encoderConfig';
+import { isNativeProgramEdit, type LiveProgramOutput } from '$lib/streaming/liveProgramOutput';
 import {
 	automaticCodec,
 	cameraStreamOffered,
@@ -209,6 +214,10 @@ interface Props {
 	composition?: StreamingSetConfigInput['composition'];
 	/** The engine's realized encode while live; the route line reads it. */
 	activeEncode?: ActiveEncode | null;
+	liveProgram?: (LiveProgramOutput & { session: number; sessionId: string }) | undefined;
+	/** Why Save waits: this browser's live change is still running. */
+	lockReason?: string | undefined;
+	returnFocus?: () => HTMLElement | null;
 	/**
 	 * Saves `video_passthrough: 'auto'` on its own and resolves whether the device
 	 * took it. Without it the saved-passthrough notice has no reset button.
@@ -223,6 +232,9 @@ let {
 	capabilities: capabilitiesOverride,
 	composition: compositionOverride,
 	activeEncode = null,
+	liveProgram,
+	lockReason,
+	returnFocus,
 	onResetPassthrough,
 }: Props = $props();
 
@@ -307,7 +319,7 @@ const manualOn = $derived(localCodec !== undefined);
 // when the operator flips it, so a saved `aimd` survives an unrelated save.
 let seededBalancer = $state<BalancerAlgorithm | undefined>(undefined);
 let localAdaptive = $state(true);
-const balancerChanged = $derived(localAdaptive !== (seededBalancer !== 'fixed'));
+const balancerChanged = $derived(!isStreaming && localAdaptive !== (seededBalancer !== 'fixed'));
 const effectiveBalancer = $derived<BalancerAlgorithm | undefined>(
 	balancerChanged ? (localAdaptive ? 'adaptive' : 'fixed') : seededBalancer,
 );
@@ -317,6 +329,14 @@ const effectiveBalancer = $derived<BalancerAlgorithm | undefined>(
 let localPassthrough = $state<VideoPassthrough>('auto');
 let seededPassthrough = $state<VideoPassthrough>('auto');
 let resettingPassthrough = $state(false);
+
+// A Start in another tab locks both switches. Discard only their idle edits.
+$effect(() => {
+	if (open && isStreaming) {
+		localAdaptive = seededBalancer !== 'fixed';
+		localPassthrough = seededPassthrough;
+	}
+});
 
 // Backup-camera rate policy. `retime` is the device's own default, so an
 // unconfigured board seeds there rather than onto an unstated choice.
@@ -360,14 +380,17 @@ let seeded = $state(false);
 // source in config nothing is ever a new pick.
 let seededChoice: Pick<ConfigMessage, 'source' | 'source_stable_id'> = {};
 let sourceChangedNote = $state(false);
+let programSeed = $state.raw<Props['liveProgram']>();
 
 function seedDraft(fromSaved: boolean): void {
+	programSeed = liveProgram;
+	({ resolution: localResolution, framerate: localFramerate } = liveProgram ??
+		seededAxisSelection(axes, {
+			resolution: fromSaved ? savedConfig?.resolution : config?.resolution ?? savedConfig?.resolution,
+			framerate: fromSaved ? savedConfig?.framerate : config?.framerate ?? savedConfig?.framerate,
+		}));
 	if (fromSaved) {
 		// Re-seed from the new active config when the operator switches source.
-		({ resolution: localResolution, framerate: localFramerate } = seededAxisSelection(axes, {
-			resolution: savedConfig?.resolution,
-			framerate: savedConfig?.framerate,
-		}));
 		const seedBitrate = savedConfig?.max_br ?? BITRATE.defaultMin;
 		localBitrate = Number.isFinite(seedBitrate) ? seedBitrate : BITRATE.defaultMin;
 		localOverlay = savedConfig?.bitrate_overlay ?? false;
@@ -375,10 +398,6 @@ function seedDraft(fromSaved: boolean): void {
 		localFailoverPolicy = savedConfig?.failover_rate_policy ?? 'retime';
 		localPictureShape = runningPictureShape(savedConfig?.picture_shape);
 	} else {
-		({ resolution: localResolution, framerate: localFramerate } = seededAxisSelection(axes, {
-			resolution: config?.resolution ?? savedConfig?.resolution,
-			framerate: config?.framerate ?? savedConfig?.framerate,
-		}));
 		const seedBitrate = config?.bitrate ?? savedConfig?.max_br ?? BITRATE.defaultMin;
 		localBitrate = Number.isFinite(seedBitrate) ? seedBitrate : BITRATE.defaultMin;
 		localOverlay = config?.bitrateOverlay ?? savedConfig?.bitrate_overlay ?? false;
@@ -419,24 +438,41 @@ $effect(() => {
 		seedDraft(false);
 		sourceChangedNote = false;
 		seeded = true;
-	} else if (open && isNewPick(seededChoice, choice)) {
+	} else if (open && !staleProgram && isNewPick(seededChoice, choice)) {
 		seedDraft(true);
 		sourceChangedNote = true;
+	} else if (__DEVICE_LIVE_PROGRAM__ && open && liveProgram && !programSeed) {
+		// Another tab started the stream with this dialog already open.
+		applyMode = 'nextStart';
+		if (localResolution === seededResolution) localResolution = liveProgram.resolution;
+		if (localFramerate === seededFramerate) localFramerate = liveProgram.framerate;
+		seededResolution = liveProgram.resolution;
+		seededFramerate = liveProgram.framerate;
+		programSeed = liveProgram;
 	} else if (!open) {
 		seeded = false;
+		programSeed = undefined;
 		sourceChangedNote = false;
 	}
 	seededChoice = choice;
 });
 
 // ── Active source (read-only context) ──────────────────────────────────────────
-// The source is chosen in the Source section; this dialog only reflects it. The
-// active StreamSource (from `getSources()`, the one `findChosenSource` names)
-// drives the read-only context line AND the capability axes below. When no source
-// is set (config lacking `source`/`pipeline`, e.g. a federated mount) it is
-// undefined and the axes fall back to the platform-coarse offering — no throw. So it is
-// while another camera has the number of the chosen one.
-const activeSource = $derived(findChosenSource(savedConfig, sourcesMessage?.sources));
+// A covering or manually switched camera need not be the next Start pick.
+const savedSource = $derived(findChosenSource(savedConfig, sourcesMessage?.sources));
+const staleProgram = $derived(__DEVICE_LIVE_PROGRAM__ && Boolean(programSeed && (
+	!liveProgram ||
+	programSeed.session !== liveProgram.session ||
+	programSeed.sessionId !== liveProgram.sessionId ||
+	programSeed.source.id !== liveProgram.source.id ||
+	programSeed.source.stableId !== liveProgram.source.stableId ||
+	programSeed.pipeline !== liveProgram.pipeline ||
+	programSeed.inputMode !== liveProgram.inputMode ||
+	programSeed.missingMain !== liveProgram.missingMain ||
+	seededResolution !== liveProgram.resolution ||
+	seededFramerate !== liveProgram.framerate
+)));
+const activeSource = $derived(staleProgram ? undefined : liveProgram?.source ?? savedSource);
 
 // ── The route line: what the device does with the picture ───────────────────
 // Live it reports the engine's own answer; before start it follows the saved
@@ -550,22 +586,23 @@ function sourceIcon(source: StreamSource) {
 	return Video;
 }
 
-// Restart-required edits made mid-stream → "applies on next start" badges. The
-// edit test is against the open-time seed so an untouched field stays quiet.
+// A withdrawn live offer is not a next-Start draft. Keep the controls locked
+// but withdraw their timing claims until the same program is confirmed.
+const liveTiming = $derived(isStreaming && !staleProgram);
 const resolutionAppliesNextStart = $derived(
-	appliesOnNextStart('resolution', isStreaming, localResolution !== seededResolution),
+	appliesOnNextStart('resolution', liveTiming, localResolution !== seededResolution),
 );
 const framerateAppliesNextStart = $derived(
-	appliesOnNextStart('framerate', isStreaming, localFramerate !== seededFramerate),
+	appliesOnNextStart('framerate', liveTiming, localFramerate !== seededFramerate),
 );
 const pictureShapeAppliesNextStart = $derived(
-	appliesOnNextStart('picture_shape', isStreaming, localPictureShape !== seededPictureShape),
+	appliesOnNextStart('picture_shape', liveTiming, localPictureShape !== seededPictureShape),
 );
 
 // A restart-requiring edit while live is the ONLY case that gets a choice. The
 // default stays 'nextStart' so a save can never surprise a live broadcast.
 const choiceRequired = $derived(
-	restartChoiceRequired(isStreaming, [
+	__DEVICE_LIVE_PROGRAM__ && restartChoiceRequired(liveTiming, [
 		...(localResolution !== seededResolution ? ['resolution'] : []),
 		...(localFramerate !== seededFramerate ? ['framerate'] : []),
 		...(localPictureShape !== seededPictureShape ? ['picture_shape'] : []),
@@ -573,7 +610,7 @@ const choiceRequired = $derived(
 );
 let applyMode = $state<'nextStart' | 'now'>('nextStart');
 $effect(() => {
-	if (!choiceRequired) applyMode = 'nextStart';
+	if (!choiceRequired || !open) applyMode = 'nextStart';
 });
 
 // Capability-gated axes: platform ∩ active source ∩ that source's Tier-2 device
@@ -581,11 +618,8 @@ $effect(() => {
 // selected/kind-matched capture device narrows Resolution/Framerate; a coarse /
 // modeless source (or no source at all) degrades to the platform offering. Every
 // incompatible rung is shown disabled with a reason — never hidden (house rule).
-// The format the ladder below belongs to. It is the ENGINE's own answer for the
-// applied source (`selectedInputMode`), never a local draft — the mode is picked
-// in the Source section, so a change arrives here as a fresh `sources` broadcast
-// and re-derives both this chip and the axes from the SAME value.
-const activeInputMode = $derived(governingInputMode(activeSource));
+// The selected format is for Start. Only the running codec identifies a live family.
+const activeInputMode = $derived(liveProgram ? liveProgram.inputMode : governingInputMode(activeSource));
 const orientedOutput = $derived(
 	orientedOutputCaps(savedConfig?.source_orientation, {
 		source: activeSource,
@@ -600,13 +634,16 @@ const axes = $derived(
 		? { offered: orientedOutput, deviceModes: undefined, turned: orientedOutput }
 		: offeredAxes(hardware, activeSource, STREAMING_MODE, activeInputMode),
 );
-const offered = $derived(axes.offered);
+// A program edit never changes the native ladder or its device-max label.
+const offered = $derived(staleProgram
+	? { ...axes.offered, resolutions: [], framerates: [] }
+	: liveProgram?.offered ?? axes.offered);
 const resolutionChoices = $derived(resolutionOptions(offered));
-// Framerate options are gated per selected resolution: a rate the device+mode
-// can't drive at localResolution renders disabled-with-reason, never hidden.
-const framerateChoices = $derived(framerateOptionsForResolution(axes, localResolution));
+const framerateChoices = $derived(framerateOptionsForResolution(
+	liveProgram || staleProgram ? { offered, deviceModes: undefined } : axes, localResolution,
+));
 const orientedSupport = $derived(
-	orientedOutput && orientedOutputSupport(orientedOutput, localResolution, localFramerate),
+	!liveProgram && orientedOutput ? orientedOutputSupport(orientedOutput, localResolution, localFramerate) : undefined,
 );
 const resolutionSupported = $derived(orientedSupport?.resolution ?? offered.resolutions.includes(localResolution));
 const framerateSupported = $derived(
@@ -615,7 +652,30 @@ const framerateSupported = $derived(
 );
 // Current-vs-device-max summary (replaces preset highlighting): the active source's
 // real ceiling given platform ∩ source ∩ device modes.
-const ceiling = $derived(axisCeiling(axes));
+const ceiling = $derived(staleProgram ? undefined : liveProgram ? liveProgram.ceiling : axisCeiling(axes));
+const showFormatChip = $derived(captureModeOptions(activeSource).length > 0 && (!liveProgram || !!ceiling));
+
+function axisLabel(size: Resolution): string {
+	// The legacy idle 480p label names 854 pixels, but the program tier is 852.
+	return (liveProgram || programSeed) && size === '480p'
+		? `${size} (${toEngineResolution(size).replace('x', '×')})`
+		: getResolutionLabel(size);
+}
+
+// Omitted axes come from the running program for Apply, but from the saved
+// preset for next Start. Neither pair can authorize a made-up camera mode.
+const liveOnly = $derived.by(() => {
+	// Only LiveView supplies a running program. Keep native camera checks out of the hosted bundle.
+	if (!__DEVICE_LIVE_PROGRAM__) return false;
+	if (!liveProgram || (localResolution === seededResolution && localFramerate === seededFramerate)) return false;
+	const nextStart = savedConfig && localCodec !== seededCodec
+		? { ...savedConfig, video_codec: localCodec }
+		: savedConfig;
+	return !isNativeProgramEdit(liveProgram, nextStart, {
+		resolution: localResolution !== seededResolution ? localResolution : undefined,
+		framerate: localFramerate !== seededFramerate ? localFramerate : undefined,
+	});
+});
 
 // Single coherent bitrate range: slider AND number input share the SAME board
 // window (BITRATE.min‥max). The slider is rendered controlled + clamped so an
@@ -646,6 +706,14 @@ const h265SoftwareOnly = $derived(!platformCaps.hardware_accelerated);
 // offered. Federation-safe: with no source the axes degrade to the coarse
 // offering, so the current selection stays valid and save is never blocked.
 const axisSaveError = $derived.by<string | undefined>(() => {
+	if (staleProgram) return m["live.encoder.applyPhase.reasonRejected"]();
+	if (liveOnly && (
+		(bitrateDraft ?? localBitrate) !== seededBitrate ||
+		localOverlay !== seededOverlay ||
+		localCodec !== seededCodec ||
+		localFailoverPolicy !== seededFailoverPolicy ||
+		localPictureShape !== seededPictureShape
+	)) return m["validation.invalid"]();
 	if (!resolutionSupported) {
 		const option = resolutionChoices.find((choice) => choice.value === localResolution);
 		return option?.reason ? t(option.reason) : m["validation.invalid"]();
@@ -663,7 +731,7 @@ const axisSaveError = $derived.by<string | undefined>(() => {
 });
 
 // Save is gated on bitrate validity AND the axis/codec re-validation.
-const canSave = $derived(isValid && axisSaveError === undefined);
+const canSave = $derived(!lockReason && isValid && axisSaveError === undefined && (!liveOnly || applyMode === 'now'));
 
 function commitBitrate(raw: number | undefined) {
 	if (raw == null || !Number.isFinite(raw)) {
@@ -704,7 +772,7 @@ function handleSave() {
 		bitrateOverlay: localOverlay !== seededOverlay ? localOverlay : undefined,
 		...(localCodec !== seededCodec ? { codec: localCodec ?? null } : {}),
 		...(balancerChanged ? { balancer: localAdaptive ? 'adaptive' : 'fixed' } : {}),
-		...(localPassthrough !== seededPassthrough ? { passthrough: localPassthrough } : {}),
+		...(!isStreaming && localPassthrough !== seededPassthrough ? { passthrough: localPassthrough } : {}),
 		...(failoverPolicyOffered && localFailoverPolicy !== seededFailoverPolicy
 			? { failoverRatePolicy: localFailoverPolicy }
 			: {}),
@@ -712,6 +780,7 @@ function handleSave() {
 			? { pictureShape: localPictureShape }
 			: {}),
 		applyNow: choiceRequired && applyMode === 'now',
+		...(liveOnly && liveProgram ? { temporaryOutputFor: liveProgram.sessionId } : {}),
 	};
 	// Apply a changed bitrate live; no-op unless currently streaming.
 	if (bitrateChanged && !bitrateAwaitsShapeApply(next)) updateMaxBitrate(normalized, isStreaming);
@@ -730,6 +799,8 @@ function handleSave() {
 	onPrimary={handleSave}
 	primaryDisabled={!canSave}
 	primaryLabel={m["dialogs.save"]()}
+	primaryReason={open ? lockReason : undefined}
+	{returnFocus}
 	title={m["settings.encoderSettings"]()}
 >
 	<div class="space-y-5">
@@ -753,7 +824,7 @@ function handleSave() {
 		<!-- Active source (read-only, name + kind): chosen in the Source section, not
 		     here. Absent when the config carries no source (e.g. a federated mount). -->
 		<div class="space-y-2">
-			{#if activeSource}
+			{#if activeSource && !liveProgram?.missingMain}
 				{const SourceIcon = $derived(sourceIcon(activeSource))}
 				<div
 					class="bg-muted/30 flex items-center gap-2.5 rounded-md border p-2.5"
@@ -764,26 +835,28 @@ function handleSave() {
 					<SourceIcon aria-hidden={true} class="text-muted-foreground size-4 shrink-0" />
 					<div class="flex min-w-0 flex-col">
 						<span class="truncate text-sm font-medium">{sourceLabel(activeSource, t)}</span>
-						<span class="text-muted-foreground text-xs" data-testid="encoder-active-source-kind">
-							{sourceKindLabel(activeSource)}
-						</span>
+						{#if !liveProgram || !showFormatChip}
+							<span class="text-muted-foreground text-xs" data-testid="encoder-active-source-kind">
+								{liveProgram && activeInputMode ? t(inputModeLabelKey(activeInputMode)) : sourceKindLabel(activeSource)}
+							</span>
+						{/if}
 					</div>
 					<!-- Multi-format devices ONLY: for a single-format source the kind line
 					     above already names it, and repeating it reads as a choice that
 					     does not exist. Chosen in the Source section, never here. -->
-					{#if activeInputMode && captureModeOptions(activeSource).length > 0}
+					{#if activeInputMode && showFormatChip}
 						<span
 							class="bg-primary/10 text-primary ms-auto shrink-0 rounded px-1.5 py-0.5 text-xs font-medium"
 							data-input-mode={activeInputMode}
 							data-testid="encoder-active-input-mode"
-							title={m["live.source.modeLadderHint"]()}
+							title={liveProgram ? undefined : m["live.source.modeLadderHint"]()}
 						>
 							{t(inputModeLabelKey(activeInputMode))}
 						</span>
 					{/if}
 				</div>
 			{/if}
-			{#if uvcH265Sources.length > 0}
+			{#if !programSeed && !liveProgram && uvcH265Sources.length > 0}
 				<div class="flex flex-wrap items-center gap-1.5">
 					{#each uvcH265Sources as uvc (uvc.inputId)}
 						<span
@@ -799,7 +872,7 @@ function handleSave() {
 
 			<!-- Probed capabilities: the formats each connected device advertises,
 			     shown so the operator picks against real hardware caps. -->
-			{#if probedCaps.length > 0}
+			{#if !programSeed && !liveProgram && probedCaps.length > 0}
 				<div class="bg-muted/30 space-y-1.5 rounded-md border p-2.5" data-testid="probed-caps">
 					<span class="text-muted-foreground text-xs font-medium">
 						{m["live.encoder.probedCaps"]()}
@@ -894,7 +967,7 @@ function handleSave() {
 							{m["live.encoder.adaptive.title"]()}
 						</Label>
 						<Switch
-							aria-describedby={isStreaming ? 'encoder-adaptive-locked' : undefined}
+							aria-describedby={liveTiming ? 'encoder-adaptive-locked' : undefined}
 							checked={localAdaptive}
 							data-testid="encoder-adaptive"
 							disabled={isStreaming}
@@ -902,11 +975,11 @@ function handleSave() {
 							onCheckedChange={(next) => (localAdaptive = next)}
 						/>
 					</div>
-					{#if isStreaming}
+					{#if liveTiming}
 						<span id="encoder-adaptive-locked">
 							<AppliesNextStart label={m["live.encoder.appliesNextStart"]()} show={true} />
 						</span>
-					{:else if !localAdaptive}
+					{:else if !isStreaming && !localAdaptive}
 						<p class="text-muted-foreground text-xs">{m["live.encoder.adaptive.offHint"]()}</p>
 					{/if}
 				</div>
@@ -928,7 +1001,7 @@ function handleSave() {
 						<p class="text-muted-foreground text-xs" id="encoder-camera-stream-hint">
 							{m["live.encoder.cameraStream.hint"]()}
 						</p>
-						{#if isStreaming}
+						{#if liveTiming}
 							<AppliesNextStart label={m["live.encoder.appliesNextStart"]()} show={true} />
 						{/if}
 					</div>
@@ -1099,15 +1172,17 @@ function handleSave() {
 			>
 				<span class="font-medium">{m["live.encoder.axisSelected"]()}:</span>
 				<span class="text-foreground font-mono" data-testid="axis-current">
-					{getResolutionLabel(localResolution)} · {getFramerateLabel(localFramerate)}
+					{axisLabel(localResolution)} · {getFramerateLabel(localFramerate)}
 				</span>
-				<span aria-hidden={true}>·</span>
-				<span>{m["live.encoder.axisDeviceMax"]()}:</span>
-				<span class="text-foreground font-mono" data-testid="axis-device-max">
-					{ceiling.resolution ? getResolutionLabel(ceiling.resolution) : '\u2014'} · {ceiling.framerate
-						? getFramerateLabel(ceiling.framerate)
-						: '\u2014'}
-				</span>
+				{#if ceiling}
+					<span aria-hidden={true}>·</span>
+					<span>{m["live.encoder.axisDeviceMax"]()}:</span>
+					<span class="text-foreground font-mono" data-testid="axis-device-max">
+						{ceiling.resolution ? axisLabel(ceiling.resolution) : '\u2014'} · {ceiling.framerate
+							? getFramerateLabel(ceiling.framerate)
+							: '\u2014'}
+					</span>
+				{/if}
 			</div>
 
 			<!-- Picture shape, beside Resolution and for every source, network inputs
@@ -1187,7 +1262,7 @@ function handleSave() {
 						{m["settings.encodingResolution"]()}
 					</Label>
 					<AppliesNextStart
-						show={resolutionAppliesNextStart}
+						show={resolutionAppliesNextStart && !liveOnly && applyMode === 'nextStart'}
 						label={m["live.encoder.appliesNextStart"]()}
 						data-testid="resolution-applies-next-start"
 					/>
@@ -1199,11 +1274,12 @@ function handleSave() {
 				>
 					<Select.Trigger
 						id="encoder-resolution"
+						disabled={staleProgram}
 						aria-invalid={!resolutionSupported}
 						class="w-full"
 					>
 						{localResolution
-							? getResolutionLabel(localResolution)
+							? axisLabel(localResolution)
 							: m["settings.selectEncodingResolution"]()}
 					</Select.Trigger>
 					<Select.Content>
@@ -1213,7 +1289,7 @@ function handleSave() {
 									aria-disabled={option.supported ? undefined : 'true'}
 									data-testid="resolution-option"
 									disabled={!option.supported}
-									label={getResolutionLabel(option.value)}
+									label={axisLabel(option.value)}
 									title={option.reason ? t(option.reason) : undefined}
 									value={option.value}
 								></Select.Item>
@@ -1231,7 +1307,7 @@ function handleSave() {
 						{m["settings.framerate"]()}
 					</Label>
 					<AppliesNextStart
-						show={framerateAppliesNextStart}
+						show={framerateAppliesNextStart && !liveOnly && applyMode === 'nextStart'}
 						label={m["live.encoder.appliesNextStart"]()}
 						data-testid="framerate-applies-next-start"
 					/>
@@ -1243,6 +1319,7 @@ function handleSave() {
 				>
 					<Select.Trigger
 						id="encoder-framerate"
+						disabled={staleProgram}
 						aria-invalid={!framerateSupported}
 						class="w-full"
 					>
@@ -1290,7 +1367,7 @@ function handleSave() {
 		<!-- Explicit apply-timing choice. Only rendered for a restart-requiring
 		     edit made mid-stream, and pre-selected to the existing next-start
 		     behaviour so Save can never restart a live broadcast by surprise. -->
-		{#if choiceRequired}
+		{#if __DEVICE_LIVE_PROGRAM__ && choiceRequired}
 			<fieldset
 				class="space-y-2 rounded-lg border p-3"
 				data-testid="encoder-apply-choice"
@@ -1306,6 +1383,7 @@ function handleSave() {
 						bind:group={applyMode}
 						class="mt-0.5"
 						data-testid="encoder-apply-next-start"
+						disabled={liveOnly}
 						name="encoder-apply-mode"
 						type="radio"
 						value="nextStart"

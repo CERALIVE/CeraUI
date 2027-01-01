@@ -26,6 +26,7 @@ import {
 	buildNotificationReplay,
 	notificationBroadcast,
 	notificationRemove,
+	settleNotifications,
 } from "../modules/ui/notifications.ts";
 import * as websocket from "../modules/ui/websocket-server.ts";
 import { buildInitialNotifications } from "../rpc/procedures/status.procedure.ts";
@@ -107,6 +108,26 @@ describe("the replay and its publisher are on the wire", () => {
 
 	test("a list without the notices for signed-in clients names none", () => {
 		expect(buildNotificationReplay(false).publisher).toBeUndefined();
+	});
+
+	test("open pages hear once which kinds of notices this process knows, and a login in its replay", () => {
+		const broadcast = spyOn(websocket, "broadcastMsg");
+		try {
+			settleNotifications(["test-kind-"]);
+			settleNotifications(["test-kind-"]);
+
+			const replay = buildNotificationReplay(true);
+			const { publisher } = replay;
+			expect(broadcast.mock.calls).toEqual([
+				["notification", { settled: ["test-kind-"], publisher }],
+			]);
+			expect(notificationsMessageSchema.parse(replay).settled).toContain(
+				"test-kind-",
+			);
+			expect(buildNotificationReplay(false)).not.toHaveProperty("settled");
+		} finally {
+			broadcast.mockRestore();
+		}
 	});
 
 	test("a live broadcast is unmarked and names the publisher the replay names", () => {

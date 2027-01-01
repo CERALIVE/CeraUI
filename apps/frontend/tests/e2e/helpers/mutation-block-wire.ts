@@ -19,6 +19,8 @@ type Roster = Record<string, Frame>;
 
 export interface MutationBlockWire {
 	readonly device: MutationBlockDevice;
+	/** Replay the current readings without the full device descriptors. */
+	radioUpdate(): void;
 	/** The modem at this port leaves the roster, now and in every later frame. */
 	unplug(port: string): void;
 	/** Fields the dongle's row reports beyond the mock's. */
@@ -29,38 +31,14 @@ export interface MutationBlockWire {
 	drop(): Promise<void>;
 }
 
-function withPorts(roster: Roster, unplugged: ReadonlySet<string>, extra: Frame): Roster {
-	let modem = false;
-	let dongle = false;
-	const entries: [string, Frame][] = [];
-	for (const [id, entry] of Object.entries(roster)) {
-		let stable_key: string | undefined;
-		if (entry.device_class === 'router-ethernet' && !dongle) {
-			dongle = true;
-			stable_key = DONGLE;
-		} else if (entry.device_class !== 'router-ethernet' && !modem) {
-			modem = true;
-			stable_key = MODEM;
-		}
-		if (stable_key !== undefined && unplugged.has(stable_key)) continue;
-		entries.push([
-			id,
-			stable_key === undefined
-				? entry
-				: { ...entry, ...(stable_key === DONGLE ? extra : {}), stable_key },
-		]);
-	}
-	return Object.fromEntries(entries);
-}
-
-function patchModems(frame: Frame, unplugged: ReadonlySet<string>, extra: Frame): Frame {
+function patchModems(frame: Frame, withPorts: (rows: Roster) => Roster): Frame {
 	let next = frame;
 	for (const key of ['status', 'result'] as const) {
 		const inner = next[key] as Frame | undefined;
 		if (inner && typeof inner === 'object' && inner.modems)
-			next = { ...next, [key]: { ...inner, modems: withPorts(inner.modems as Roster, unplugged, extra) } };
+			next = { ...next, [key]: { ...inner, modems: withPorts(inner.modems as Roster) } };
 	}
-	if (next.modems) next = { ...next, modems: withPorts(next.modems as Roster, unplugged, extra) };
+	if (next.modems) next = { ...next, modems: withPorts(next.modems as Roster) };
 	return next;
 }
 
@@ -75,6 +53,28 @@ export async function attachMutationBlocks(
 	const dongle: Frame = {};
 	let gate: Promise<void> | undefined;
 	let roster: Roster | undefined;
+	const classes = new Map<string, string>();
+
+	// Every update lists all IDs, but only full descriptors identify the device class.
+	function withPorts(rows: Roster): Roster {
+		roster = rows;
+		for (const id of classes.keys()) if (!Object.hasOwn(rows, id)) classes.delete(id);
+		const assigned = new Set<string>();
+		const visible: Roster = {};
+		for (const [id, entry] of Object.entries(rows)) {
+			const full = 'ifname' in entry;
+			if (full) classes.set(id, entry.device_class === 'router-ethernet' ? DONGLE : MODEM);
+			const port = classes.get(id);
+			if (!port || assigned.has(port)) {
+				visible[id] = entry;
+				continue;
+			}
+			assigned.add(port);
+			if (unplugged.has(port)) continue;
+			visible[id] = full ? { ...entry, ...(port === DONGLE ? dongle : {}), stable_key: port } : entry;
+		}
+		return visible;
+	}
 
 	const answer = (path: string, input: Frame): unknown => {
 		switch (path) {
@@ -97,6 +97,8 @@ export async function attachMutationBlocks(
 			return;
 		}
 		route = ws;
+		classes.clear();
+		roster = undefined;
 		const server = ws.connectToServer();
 		ws.onMessage(async (message) => {
 			let frame: Frame | undefined;
@@ -119,9 +121,7 @@ export async function attachMutationBlocks(
 		server.onMessage((message) => {
 			try {
 				const frame = JSON.parse(message.toString()) as Frame;
-				const status = frame.status as Frame | undefined;
-				roster = ((frame.modems ?? status?.modems) as Roster | undefined) ?? roster;
-				ws.send(JSON.stringify(patchModems(frame, unplugged, dongle)));
+				ws.send(JSON.stringify(patchModems(frame, withPorts)));
 			} catch {
 				ws.send(message);
 			}
@@ -130,9 +130,16 @@ export async function attachMutationBlocks(
 
 	return {
 		device,
+		radioUpdate: () => {
+			if (!roster || !route) throw new Error('No modem roster to refresh');
+			const readings = Object.fromEntries(
+				Object.entries(roster).map(([id, { status, radio_health }]) => [id, { status, radio_health }]),
+			);
+			route.send(JSON.stringify({ status: { modems: withPorts(readings) } }));
+		},
 		unplug: (port) => {
 			unplugged.add(port);
-			route?.send(JSON.stringify({ modems: withPorts(roster ?? {}, unplugged, dongle) }));
+			route?.send(JSON.stringify({ modems: withPorts(roster ?? {}) }));
 		},
 		dongle,
 		hold: () => {

@@ -12,7 +12,8 @@
  *
  *   - INPUT validation failure  → code "VALIDATION_ERROR" + safe field paths
  *   - OUTPUT validation failure → code "VALIDATION_ERROR" + safe field paths
- *   - any other thrown error    → code "INTERNAL_ERROR", no field paths
+ *   - signed-out status request → code "UNAUTHORIZED"
+ *   - plain thrown error        → code "INTERNAL_ERROR", no field paths
  *
  * The field paths ride an additive optional `fields` array; the existing
  * `{ message, code }` shape is untouched (additive-only). The outbound message
@@ -120,6 +121,19 @@ describe("rpc adapter error taxonomy", () => {
 		for (const id of [{ toString: 1 }, ["x"], true, null]) {
 			expect((await dispatchFrame(id, unknown)).id).toBeUndefined();
 		}
+	});
+
+	test("signed-out status requests keep the authentication error code", async () => {
+		const ws = fakeWs();
+		ws.data.isAuthenticated = false;
+		await handleORPCMessage(ws, {
+			id: "status",
+			path: ["status", "getStatus"],
+		});
+		expect(sentEnvelope(ws)).toEqual({
+			id: "status",
+			error: { code: "UNAUTHORIZED", message: "Authentication required" },
+		});
 	});
 
 	test("INPUT validation failure → VALIDATION_ERROR + field path", async () => {

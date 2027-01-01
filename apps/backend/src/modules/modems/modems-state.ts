@@ -15,6 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { copyRow } from "./apn-copy.ts";
 import { getGsmOperatorName } from "./gsm-operators-cache.ts";
 import type {
 	ModemId,
@@ -24,6 +25,7 @@ import type {
 } from "./mmcli.ts";
 import type { ModemStatus } from "./modem-registration.ts";
 import type { SimPresence } from "./sim-presence.ts";
+import { carryRadioRegistration } from "./state/radio-registration.ts";
 
 export type SimLock = {
 	required: SimLockRequired;
@@ -49,6 +51,9 @@ export type Modem = {
 	ifname: string; // e.g. wwan0
 	name: string; // e.g. "QUECTEL Broadband Module - 00000"
 	sim_network: string;
+	sim_object?: string;
+	device_identifier?: string;
+	home_network?: string | undefined;
 	model?: string; // raw mmcli model, e.g. "RM520N-GL" — undefined if mmcli has no data
 	manufacturer?: string; // raw mmcli manufacturer, e.g. "Quectel" — undefined if absent
 	network_type: {
@@ -72,6 +77,9 @@ export type Modem = {
 	is_scanning?: true;
 	inhibit?: true; // don't bring up automatically
 	config?: ModemConfig;
+	/** `uuid` was created here with another SIM's login. In memory only; it
+	 * counts only while this row still has the same card, profile and APN. */
+	apnCopy?: Readonly<{ iccid: string; uuid: string; apn: string }>;
 	status?: ModemStatus;
 	/** The existing ready-activation request returned false; cleared on recovery. */
 	data_connection_failed?: true;
@@ -88,9 +96,7 @@ export type Modem = {
 	own_numbers?: Array<string>;
 	/**
 	 * The SIM's ICCID, from the SIM object rather than the modem's own `-K`
-	 * payload — so a status refresh cannot re-read it and it is PRESERVED across
-	 * polls (like `config`, its sibling from the same read). A card swap
-	 * re-registers the modem, which is what replaces it.
+	 * payload. Preserve it only while the SIM object is unchanged.
 	 */
 	iccid?: string;
 	sim_lock?: SimLock;
@@ -118,6 +124,9 @@ export function getModem(id: ModemId) {
 }
 
 export function setModem(id: ModemId, modem: Modem) {
+	const previous = modemsState[id];
+	if (copyRow(modem, previous) === "changed") delete modem.apnCopy;
+	carryRadioRegistration(previous, modem);
 	modemsState[id] = modem;
 }
 

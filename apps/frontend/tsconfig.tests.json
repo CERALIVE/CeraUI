@@ -7,8 +7,13 @@
 		"preserveSymlinks": false
 	},
 	"files": [
+		"src/main/network/RadioHealthPanel.test.ts",
+		"src/main/network/CellularSection.radioHealth.test.ts",
+		"src/main/network/cellular-row.test.ts",
+		"src/tests/precompressed-assets.test.ts",
 		"src/main/LiveView.engine-restart.test.ts",
-		"src/lib/rpc/wifi-mode-attempt.test.ts"
+		"src/lib/rpc/wifi-mode-attempt.test.ts",
+		"src/main/dialogs/ModemConfigDialog.apn-help.test.ts"
 	],
 	"include": ["src/**/*.d.ts"]
 }

@@ -5,7 +5,11 @@ import type {
 	StartParams,
 	StartWriteGate,
 } from "@ceraui/cerastream";
-import { CerastreamRpcError, CerastreamTimeoutError } from "@ceraui/cerastream";
+import {
+	CerastreamRpcError,
+	CerastreamTimeoutError,
+	EVENT_TOPICS,
+} from "@ceraui/cerastream";
 import type { LifecycleState } from "@ceraui/rpc/schemas";
 import type { RuntimeConfig } from "../../helpers/config-schemas.ts";
 import { ENGINE_STATE_RECONCILE_TIMEOUT } from "../../helpers/timing-constants.ts";
@@ -31,6 +35,27 @@ const options = {
 const unused = async (): Promise<never> => {
 	throw new Error("unexpected fake engine operation");
 };
+
+/**
+ * What the engine sends when buffering starts, clears or lasts: every field it
+ * put on the ROCK's frames 86 and 87, and nothing about the encode or audio.
+ */
+export const bufferingFrame = (
+	attempt_id: string,
+	seq: number,
+	buffering: boolean,
+) =>
+	({
+		type: "status",
+		seq,
+		attempt_id,
+		state: "streaming",
+		streaming: true,
+		buffering,
+		spooled_bytes: 1533140,
+		data_headroom_bytes: 341860,
+		disk_warning: false,
+	}) as const;
 
 /** Engine truth changes at effect submission/ack, never from a production guard. */
 export function evidenceHarness(
@@ -185,7 +210,10 @@ export function evidenceHarness(
 			},
 			subscribeEvents: async (params, callback, options) => {
 				calls.push("subscribe");
-				listener = callback;
+				const subscribed = params.topics ?? [...EVENT_TOPICS];
+				listener = (event) => {
+					if (subscribed.includes(event.type)) callback(event);
+				};
 				onDisconnect = options?.onDisconnect;
 				if (index === 0) firstSubscription.resolve();
 				if (index === 0) await subscribeGate;
@@ -208,7 +236,7 @@ export function evidenceHarness(
 					}
 				}
 				return {
-					result: { subscribed: ["status"] },
+					result: { subscribed },
 					close: () => {
 						calls.push("unsubscribe");
 						onDisconnect = undefined;

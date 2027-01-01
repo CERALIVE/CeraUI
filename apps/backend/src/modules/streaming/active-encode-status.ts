@@ -40,6 +40,11 @@ type MockActiveEncodeProvider = () => ActiveEncode | null;
 
 let mockActiveEncodeProvider: MockActiveEncodeProvider | null = null;
 
+/** Retained display telemetry is not authority to change a stream. */
+export function getProgramSession(): string | null {
+	return getStreamingBackend().liveProgram()?.sessionId ?? null;
+}
+
 /** Register (or clear with null) the dev/e2e mock active-encode provider. */
 export function setMockActiveEncodeProvider(
 	fn: MockActiveEncodeProvider | null,

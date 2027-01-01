@@ -67,6 +67,7 @@ import {
 } from "./modules/config-boot.ts";
 import { initLogRetention } from "./modules/device-logs/retention.ts";
 import { initLogSettings } from "./modules/device-logs/settings.ts";
+import { observeUsb } from "./modules/devices/usb-monitor.ts";
 import { initCellularEvents } from "./modules/events/cellular-events.ts";
 import { recordDeviceStart } from "./modules/events/device-start.ts";
 import { setEventSink } from "./modules/events/emit.ts";
@@ -582,7 +583,7 @@ void guardNonCritical("update-bootstrap", () =>
 	}),
 );
 
-initNetworkInterfaceMonitoring();
+const stopUsbDevices = initNetworkInterfaceMonitoring();
 initUplinkHealth();
 await guardNonCritical("uplink-steering", initUplinkSteering);
 await guardNonCritical("uplink-shaper", initUplinkShaper);
@@ -636,7 +637,9 @@ await guardNonCritical("cellular-shadow", startModemShadowIfEnabled);
 // when the loop's first discovery builds the first `modems` payload a client
 // sees. Nothing is lost by starting early — the cache holds the row until
 // something broadcasts, and the loop's own subscription takes over from there.
-await guardNonCritical("udev-provisional", initUdevProvisionalMonitor);
+await guardNonCritical("udev-provisional", () =>
+	initUdevProvisionalMonitor(observeUsb),
+);
 
 // Event-driven modems share the SAME monitor (one nmcli monitor for all)
 initCellularEvents();
@@ -758,6 +761,7 @@ void reconcileIngestDesiredState();
 void guardNonCritical("bluetooth", initBluetooth);
 
 function stopRecoveryRetries(): void {
+	stopUsbDevices();
 	disposeAutomaticStartStatus();
 	stopRuntimeConfigRecovery();
 	stopMutationRecovery();

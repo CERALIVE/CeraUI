@@ -27,6 +27,7 @@ import {
 	updatingStatusSchema,
 } from './system.schema';
 import { updateOrchestratorWireStateSchema } from './update-orchestrator.schema';
+import { usbDevicesWireSchema, usbEventsWireSchema } from './usb-devices.schema';
 import { wifiIncarnationSchema, wifiStatusSchema } from './wifi.schema';
 
 // Audio sources enum
@@ -546,6 +547,13 @@ export const statusResponseSchema = z.object({
 	bond_mapping: bondMappingSchema.nullable().optional(),
 	buffering: bufferingStatusSchema.nullable().optional(),
 	active_encode: activeEncodeSchema.nullable().optional(),
+	// CeraUI binding for a temporary output edit, not an engine field.
+	program_session: z.uuid().nullable().optional(),
+	// While a layout waits for its main camera: the sources that have Switch, and whether it can
+	// be pressed now. False while the device still checks which camera has that id. One that it
+	// cannot name is left out. The one on air is here only if its Switch swaps the pair. Null
+	// when no layout waits.
+	layout_switch: z.record(z.string(), z.boolean()).nullable().optional(),
 	engine_bitrate: engineBitrateSchema.nullable().optional(),
 	preview_encoder_realized: previewEncoderRealizedSchema.nullable().optional(),
 	network_ingest: networkIngestSchema.nullable().optional(),
@@ -562,5 +570,8 @@ export const statusResponseSchema = z.object({
 	// "this device never answered" (an older backend, or a boot that has not
 	// reached the first probe). Absence therefore means UNASKED, never all-clear.
 	unclaimed_adapters: z.array(unclaimedAdapterSchema).optional(),
+	// Local pushes only. Absence means no walk yet, not an empty bus.
+	usb_devices: usbDevicesWireSchema.optional(),
+	usb_events: usbEventsWireSchema.optional(),
 });
 export type StatusResponse = z.infer<typeof statusResponseSchema>;

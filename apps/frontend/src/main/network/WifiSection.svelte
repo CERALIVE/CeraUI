@@ -406,37 +406,11 @@ $effect(() => {
 						{/if}
 					{/snippet}
 					{#snippet details()}
-					<div class="ps-5"><WifiInterfaceDetails ifname={iface.ifname} /></div>
-					<!-- WHAT THE RADIO CAN DO, ON REQUEST. Every chip here is a §2 tier-5
-					     hardware tag — a ceiling that changes only when the hardware or the
-					     regulatory domain does — so at rest it is noise stacked under a row
-					     whose job is to report a live link. It is DEMOTED, never dropped:
-					     the disclosure keeps each fact one tap away, blocked band and its
-					     "Set country" escape included.
-
-					     The `<details>` itself carries `data-testid="wifi-capabilities"`, so
-					     the byte-identity lock that deletes that node and compares the row
-					     against a report-less render still removes the whole disclosure. -->
-					{#if cap}
-						<details
-							class="group ps-5"
-							data-testid="wifi-capabilities"
-							data-device={id}
-							data-generation={cap.generation}
-							data-phy={cap.phy}
-						>
-							<summary
-								class="text-muted-foreground hover:text-foreground flex min-h-[var(--touch-target-min)] cursor-pointer list-none items-center gap-1.5 text-xs font-medium select-none"
-								data-testid="wifi-capabilities-toggle"
-								data-device={id}
-							>
-								<ChevronRight
-									aria-hidden="true"
-									class="size-3.5 shrink-0 transition-transform group-open:rotate-90 rtl:rotate-180 rtl:group-open:-rotate-90"
-								/>
-								{m["network.wifiCapability.disclosure"]()}
-							</summary>
-							<div class="mt-1.5 space-y-1.5">
+						<div class="ps-5">
+						<WifiInterfaceDetails ifname={iface.ifname} device={id}>
+							{#if cap}
+							<div class="space-y-1.5 pt-1 pb-2" data-testid="wifi-capabilities" data-device={id} data-generation={cap.generation} data-phy={cap.phy}>
+							<p class="text-foreground font-medium">{m['network.wifiCapability.disclosure']()}</p>
 							<div class="flex flex-wrap items-center gap-1.5">
 								<!-- NEVER inferred: the shipped RTL8852BE prints all-zero EHT
 								     structures, so anything but the wire's own verdict would
@@ -545,8 +519,9 @@ $effect(() => {
 								</p>
 							{/if}
 							</div>
-						</details>
-					{/if}
+							{/if}
+						</WifiInterfaceDetails>
+						</div>
 					{/snippet}
 				</NetworkRow>
 			{/each}

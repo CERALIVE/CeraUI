@@ -35,6 +35,7 @@ import { cn } from '$lib/utils';
 
 interface Props {
 	title: string;
+	wrapTitle?: boolean;
 	open?: boolean;
 	/** Optional secondary line under the title, naming what is inside. */
 	description?: string;
@@ -58,6 +59,7 @@ interface Props {
 let {
 	open = $bindable(false),
 	title,
+	wrapTitle = false,
 	description,
 	icon,
 	headerAdornment,
@@ -87,7 +89,7 @@ let {
 		<span class="flex min-w-0 items-center gap-2">
 			{#if icon}{@render icon()}{/if}
 			<span class="min-w-0">
-				<span class="block truncate">{title}</span>
+				<span class="block" class:truncate={!wrapTitle}>{title}</span>
 				{#if description}
 					<span class="text-muted-foreground block text-xs font-normal">
 						{description}

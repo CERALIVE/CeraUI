@@ -7,6 +7,7 @@ import {
 } from "@ceraui/rpc/schemas";
 import { setMockModemConfig } from "../../mocks/mock-service.ts";
 import { shouldMockModems } from "../../mocks/providers/modems.ts";
+import { sameApnLogin } from "../../modules/modems/apn-copy.ts";
 import { broadcastModems } from "../../modules/modems/modem-status.ts";
 import { getModemIdPath } from "../../modules/modems/modem-wire-producer.ts";
 import {
@@ -48,8 +49,15 @@ export async function configureModem(
 		applied: undefined,
 	};
 
+	const before = getModem(modemId)?.config;
+	const key = modemStableKeyForId(modemId);
 	const applyRadioConfig = async (): Promise<void> => {
 		await withModemUpdateLock(async () => {
+			if (
+				getModem(modemId)?.config !== before ||
+				modemStableKeyForId(modemId) !== key
+			)
+				return;
 			state.outcome = await applyModemConfig({
 				device: modemId,
 				network_type: input.network_type,
@@ -73,6 +81,7 @@ export async function configureModem(
 				if (modem) {
 					modem.network_type.active = input.network_type;
 					if (modem.config) {
+						if (!sameApnLogin(modem.config, applied)) delete modem.apnCopy;
 						Object.assign(modem.config, applied);
 					}
 					broadcastModems({ [modemId]: true });
@@ -98,9 +107,8 @@ export async function configureModem(
 		});
 	};
 
-	const before = getModem(modemId)?.config;
 	const guarded = await withJournaledModemMutation(
-		modemStableKeyForId(modemId),
+		key,
 		"modem-config",
 		{
 			apn: before?.apn ?? "",
@@ -112,12 +120,8 @@ export async function configureModem(
 		},
 		async () => {
 			await applyRadioConfig();
-			// EVERY typed refusal from `applyModemConfig` describes a write that
-			// did NOT land — the profile write is verified and the bearer
-			// tear-down is gated on a real change — so the pre-state is still
-			// current and the armed entry is cancelled rather than left blocking
-			// the device. Only a THROW leaves a state nobody can name, and the
-			// journaled wrapper marks that `failed` on its own.
+			// A refused disconnect can follow a successful profile write.
+			// Retire the known outcome so the operator can retry Save.
 			return { confirmed: true, value: undefined };
 		},
 	);

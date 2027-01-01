@@ -88,6 +88,26 @@ const reasonFor = (
 	}
 };
 
+// Keep the two actual failure times local. The steering state changes only
+// on the third failure and its public counters have no freshness guarantee.
+const failedChecks = new WeakMap<UplinkHealthRecord, readonly number[]>();
+
+export function recentFailedChecks(
+	record: UplinkHealthRecord | undefined,
+	since: number,
+	now: number,
+): readonly number[] {
+	const times = record && failedChecks.get(record);
+	return (
+		times?.filter(
+			(at) =>
+				at >= since &&
+				at <= now &&
+				now - at < UPLINK_HEALTH_CONFIG.telemetryExpiryMs,
+		) ?? []
+	);
+}
+
 export class UplinkHealthEngine {
 	readonly #records = new Map<
 		string,
@@ -102,6 +122,15 @@ export class UplinkHealthEngine {
 		const previous = this.#records.get(observation.iface)?.record;
 		const current = previous ?? this.#initialRecord(observation);
 		const next = this.#reduce(current, observation);
+		if (observation.outcome === "failure") {
+			const last = failedChecks.get(current)?.at(-1);
+			failedChecks.set(
+				next,
+				last !== undefined && last < observation.now
+					? [last, observation.now]
+					: [observation.now],
+			);
+		}
 		this.#records.set(observation.iface, {
 			record: next,
 			lastSeen: observation.now,

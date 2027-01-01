@@ -139,6 +139,7 @@ describe("cerastream bindings version-skew guard", () => {
 		]);
 		expect(bindings.PREPARE_START_FENCE_FEATURE).toBe("prepare-start-fence");
 		expect(bindings.PICTURE_SHAPE_FEATURE).toBe("picture-shape");
+		expect(bindings.LIVE_PROGRAM_OUTPUT_FEATURE).toBe("live-program-output");
 		expect(bindings.pictureShapeSchema.options).toEqual([
 			"widescreen",
 			"vertical",

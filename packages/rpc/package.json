@@ -11,6 +11,10 @@
 			"types": "./src/index.ts",
 			"import": "./src/index.ts"
 		},
+		"./boards": {
+			"types": "./src/boards/index.ts",
+			"import": "./src/boards/index.ts"
+		},
 		"./contracts": {
 			"types": "./src/contracts/index.ts",
 			"import": "./src/contracts/index.ts"

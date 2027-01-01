@@ -1,3 +1,4 @@
+import type { RadioHealth } from "@ceraui/rpc/schemas";
 /*
     CeraUI - web UI for the CeraLive project
     Copyright (C) 2024-2025 CeraLive project
@@ -211,6 +212,7 @@ export interface ProjectedModemSource {
 	 * fact the claim is derived from.
 	 */
 	readonly config?: ProjectedModemConfig;
+	readonly apnCopied?: true;
 	/**
 	 * What the modem service SAW in the slot. `undefined` means it could not
 	 * answer, which preserves the pre-existing profile-absence behaviour for any
@@ -231,10 +233,12 @@ export interface WireModemConfig {
 	readonly network: string;
 	readonly autoconfig: boolean;
 	readonly autoconfig_supported: boolean;
+	readonly apn_copied?: true;
 }
 
 /** One projected wire entry — same field set + key ORDER as `buildModemMessage`. */
 export type WireModemEntry = {
+	radio_health?: RadioHealth | undefined;
 	status?: WireModemStatus;
 	ifname?: string;
 	name?: string;
@@ -391,6 +395,7 @@ export interface ProjectModemWireResult {
 export function resolveWireConfig(
 	config: ProjectedModemConfig,
 	hasGsmAutoconfig: boolean,
+	apnCopied?: true,
 ): WireModemConfig {
 	return {
 		apn: config.apn,
@@ -400,6 +405,7 @@ export function resolveWireConfig(
 		network: config.network,
 		autoconfig: hasGsmAutoconfig && config.autoconfig,
 		autoconfig_supported: hasGsmAutoconfig,
+		...(apnCopied && { apn_copied: true }),
 	};
 }
 
@@ -520,7 +526,11 @@ function buildWireEntry(
 	// unknown, it is unreadable from this host, which is a different claim.
 	if (source.simVisibility === "visible") {
 		if (source.config) {
-			entry.config = resolveWireConfig(source.config, hasGsmAutoconfig);
+			entry.config = resolveWireConfig(
+				source.config,
+				hasGsmAutoconfig,
+				source.apnCopied,
+			);
 		} else if (claimsNoSim(source.simPresence)) {
 			entry.no_sim = true;
 		}

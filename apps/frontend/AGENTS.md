@@ -17,49 +17,42 @@ docs/ — routed contracts
 
 ## COMMANDS
 
-Run from the CeraUI checkout root:
+Follow [shared setup](../../README.md#quick-start) on a trusted development host.
+Here `bun run dev` starts only Vite. For both apps run it from the checkout root.
 
-```bash
-bun run --filter frontend check
-bun run --filter frontend lint
-bun run --filter frontend test
-bun run test:e2e
-bun run build:frontend
-bun run test:federation-abi
-```
+Use a separate disposable checkout for browser tests. The host visual helper overwrites backend setup and auth files. Choose checks from the checkout root:
+
+- `bun run lint` runs Biome and type checks.
+- `bun run --filter frontend check` checks Svelte and test types.
+- `bun run --filter frontend test` runs Vitest and hardware preflight.
+- `bun run test:e2e` runs functional browser tests.
+- `bun run build:frontend` builds the SPA.
+- `bun run test:federation-abi` checks the built dialogs.
 
 ## WHERE TO LOOK
 
-| Task / code scope | Contract |
+For the tasks listed by name, go straight to the linked contract. For other work read the relevant index row and its full contract. Numbers below preserve earlier references.
+
+| Task | Contract |
 |---|---|
-| Required visual subset and container baseline recording | [Visual CI](../../docs/VISUAL-CI.md) |
+| Live Encoder Settings | [Live program output](docs/agents/conventions.md#live-program-output) |
+| Settings > USB devices: local names, carrier freshness, hubs and speeds | [USB contract](README.md#usb-devices) |
 | Before changing anything else here, open docs/agents/README.md and read the contract for the subsystem you touch | [Contract index](docs/agents/README.md) |
 | Preamble / ROLE | [Contract 1](docs/agents/overview.md); [Contract 2](docs/agents/role.md) |
 | STRUCTURE / CRITICAL: initSubscriptions() must be called at startup | [Contract 3](docs/agents/structure.md); [Contract 4](docs/agents/critical-initsubscriptions-must-be-called-at-startup.md) |
-| NETWORK VIEW STRUCTURE / RPC PATTERN | [Contract 5](docs/agents/network-view-structure.md); [Contract 6](docs/agents/rpc-pattern.md) |
-| System Logs view and event feed | [View](docs/agents/system-logs-view.md); [Feed](docs/agents/event-timeline-feed.md) |
-| Hotspot draft lifetime, consent and echoed settlement | [Binding contract](../../docs/HOTSPOT-DRAFT-BINDING.md) |
+| Tests | [Projects](docs/TESTING.md#unit-test-projects-exists), [E2E playbook](tests/e2e/PLAYBOOK.md), [visual gates](../../docs/VISUAL-CI.md) |
+| Connection | [RPC](docs/agents/rpc-pattern.md), [sign-in](../../docs/agents/auth-state-connection-store-consolidation.md), [recovery](docs/agents/connection-reliability.md) |
+| Live and Settings | [Stream recovery](../../docs/START-LIFECYCLE.md), [updates](../../docs/DEVICE-UPDATES.md#compact-software-updates-dialog-exists), [kernel](../../docs/DEVICE-UPDATES.md#kernel-update-dialog-exists----browser-tested) |
 | COMMANDS / FEDERATION LIB BUILD (Task 39) | [Contract 7](docs/agents/commands.md); [Contract 8](docs/agents/federation-lib-build-task-39.md) |
 | FEDERATION SIGNING (Task 40) / FEDERATION PUBLISH (Task 41) | [Contract 9](docs/agents/federation-signing-task-40.md); [Contract 10](docs/agents/federation-publish-task-41.md) |
-| CONVENTIONS / THE AUDIO BACKEND IS OFFERED ONLY WHERE THE ENGINE… | [Contract 11](docs/agents/conventions.md); [Contract 12](docs/agents/the-audio-backend-is-offered-only-where-the-engine-advert.md) |
-| A SIM-LESS LINK CANNOT BE TOGGLED INTO THE BOND, ON… / A DONGLE'S OWN WEB UI IS NOW REACHABLE, AND THE LINK… | [Contract 13](docs/agents/a-sim-less-link-cannot-be-toggled-into-the-bond-on-either.md); [Contract 14](docs/agents/a-dongle-s-own-web-ui-is-now-reachable-and-the-link-carri.md) |
-| THE CAPABILITY GATES ARE A SETTINGS SURFACE, NOT A… / A SIM LOCK IS REACHED FROM ITS OWN ROW, NEVER BY… | [Contract 15](docs/agents/the-capability-gates-are-a-settings-surface-not-a-modem-s.md); [Contract 16](docs/agents/a-sim-lock-is-reached-from-its-own-row-never-by-intercept.md) |
-| A USB-MODE SWITCH IS CONFIRMED BY THE DEVICE, NOT BY… / THE MODEM DIALOG IS THE ADVANCED SURFACE, AND EVERY… | [Contract 17](docs/agents/a-usb-mode-switch-is-confirmed-by-the-device-not-by-the-r.md); [Contract 18](docs/agents/the-modem-dialog-is-the-advanced-surface-and-every-card-v.md) |
-| THE SIM'S OWN NUMBER IS HIDDEN BY DEFAULT / THE SMS INBOX IS A FOLDED, PERMANENTLY READ-ONLY CARD… | [Contract 19](docs/agents/the-sim-s-own-number-is-hidden-by-default.md); [Contract 20](docs/agents/the-sms-inbox-is-a-folded-permanently-read-only-card-mode.md) |
-| USSD IS A SESSION, SO IT CARRIES A SECOND MACHINE / THE DONGLE LOGIN IS TYPED HERE, AND THE CAPABILITY… | [Contract 21](docs/agents/ussd-is-a-session-so-it-carries-a-second-machine.md); [Contract 22](docs/agents/the-dongle-login-is-typed-here-and-the-capability-expansi.md) |
-| THE ROUTER ACTION SURFACE — THREE OPERATIONS, THREE… / A MUTATION OUTCOME IS PERSISTENT, ANNOUNCED, AND… | [Contract 23](docs/agents/the-router-action-surface-three-operations-three-differen.md); [Contract 24](docs/agents/a-mutation-outcome-is-persistent-announced-and-bounded-ui.md) |
-| SSH PERSISTENCE IS A SECOND, INDEPENDENT CONTROL / A PERSISTENT NOTICE IS NOT A TOAST | [Contract 25](docs/agents/ssh-persistence-is-a-second-independent-control.md); [Contract 26](docs/agents/a-persistent-notice-is-not-a-toast.md) |
-| PWA startup and connection reliability / ANTI-PATTERNS | [Contract 27](docs/agents/connection-reliability.md); [Contract 28](docs/agents/anti-patterns.md) |
-| EVERY REFUSAL AN OPERATOR CAN TRIGGER HAS ITS OWN… / A CLIPPED DISCLOSURE MUST BE HIDDEN, NOT MERELY… | [Contract 29](docs/agents/every-refusal-an-operator-can-trigger-has-its-own-message.md); [Contract 30](docs/agents/a-clipped-disclosure-must-be-hidden-not-merely-unpainted.md) |
-| AN UNCHANGED TICK MUST BE A NO-OP / AN UPDATE ACTION'S OUTCOME IS DECIDED BY EVIDENCE | [Contract 31](docs/agents/an-unchanged-tick-must-be-a-no-op.md); [Contract 32](docs/agents/an-update-action-outcome-is-decided-by-evidence.md) |
-| HARD RULES: update evidence, Start/Stop settlement, SSH and disruptive refusals | [Contract 33](docs/agents/update-and-stream-evidence-hard-rules.md) |
+| Views | [components and telemetry](docs/agents/conventions.md), [network](docs/agents/network-view-structure.md), [hotspot consent](../../docs/HOTSPOT-DRAFT-BINDING.md), [System Logs](docs/agents/system-logs-view.md), [event feed](docs/agents/event-timeline-feed.md). |
 
 ## HARD RULES
 
 - Call initSubscriptions() before mount; its handlers feed every subscription getter. Never create a second socket consumer.
 - Import wire contracts from @ceraui/rpc and producer exports; never shadow a wire type or fabricate an advertised mode.
 - Unknown, absent and explicit unsupported are distinct states; render typed refusals through keyed localized copy, never raw tokens.
-- The update-evidence, Start/Stop settlement, SSH and add-on/kiosk disruptive-refusal hard rules are binding and live verbatim in [Contract 33](docs/agents/update-and-stream-evidence-hard-rules.md); read it before touching those paths.
+- The update-evidence, Start/Stop settlement, SSH and add-on/kiosk disruptive-refusal hard rules are binding and live verbatim in [evidence rules](docs/agents/update-and-stream-evidence-hard-rules.md); read it before touching those paths.
 - Preserve authentication ownership, lazy dialog loading and bounded persistent notifications; read the routed subsystem before editing.
 - Use the Paraglide facade; namespace activation owns boot/destination loading. Never import /eager in app code.
 - Never hand-edit CLI-managed shadcn primitives; retain accessibility, focus and clipped-disclosure behavior.

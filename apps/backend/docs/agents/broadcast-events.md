@@ -115,7 +115,7 @@ naming itself, both twins agreeing, the MM-managed data function named after its
 modem), the plain-Ethernet regression lock, the markers-absent fallback proving
 the pre-existing ladder, the `enx`-never-guesses negative, and the record/wire
 half (stamped, omitted, retracted, `iface` still the key). Frontend half:
-`apps/frontend/AGENTS.md` → AN UPLINK ROW NAMES A DEVICE.
+[an uplink row names a device](../../../frontend/docs/agents/rpc-pattern.md#an-uplink-row-names-a-device-above-the-kernel-name-it-answers-to-exists).
 
 The backend pushes typed events to all connected clients via `rpc/events.ts`. Each event type carries a monotonic `seq` counter (`Map<string, number>`) that resets to 0 on server restart.
 
@@ -188,7 +188,9 @@ and `tests/logger-listeners.test.ts`.
 `notifications.getPersistent` returns the live persistent set via
 `getPersistentNotifications(true)` (not an empty stub). The post-auth replay
 frame adds `replay: true` and the process's `publisher`, which tells a page that
-the list is complete. The one other notification frame a login gets shows or
+the list is complete, and `settled`: the kinds of notices this process knows the state
+of, so a page can end those from before a restart (`settleNotifications`, also sent live
+once). The one other notification frame a login gets shows or
 removes the "reload this page" notice (`rpc/middleware/ui-build.middleware.ts`).
 A login runs no command, and the CeraLive update notice is removed only live, from
 connected tabs. The frontend
@@ -230,8 +232,10 @@ NOT the 5-signal `device-stats` channel (S1 lock untouched). `extractBufferingSt
 returns `null` when the engine does not advertise `buffering` (the capability gate
 the HUD honors), so an older engine surfaces no indicator. The wire shape lives in
 `@ceraui/rpc/schemas` (`bufferingStatusSchema`, `buffering` on `statusResponseSchema`);
-fields are read defensively so a partial frame never throws. Coverage:
-`tests/buffering-status.test.ts`.
+fields are read defensively so a partial frame never throws. The engine sends
+these fields without `active_encode` or audio fields. That is no news about
+either, so the backend keeps the program and audio mode it last read. Coverage:
+`tests/buffering-status.test.ts`, `tests/engine-recovery-evidence.test.ts`.
 
 ### srtla link telemetry (`status.linkTelemetry`)
 
@@ -341,4 +345,3 @@ reloads stay correlated. Do not change `SRTLA_LISTEN_PORT` (9000) without
 updating both the spawn site and the stats-file path.
 
 See [`docs/RPC_COMMUNICATION.md`](../../../../docs/RPC_COMMUNICATION.md) for the full wire-protocol reference.
-

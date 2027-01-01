@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { logger } from "../helpers/logger.ts";
+import { logger, onLogLine } from "../helpers/logger.ts";
 import {
 	createExport,
 	handleLogExportRequest,
@@ -16,8 +16,19 @@ afterEach(async () => {
 for (const clearing of [false, true]) {
 	test(`a real export between pages ${clearing ? "clears without another slot" : "takes a second slot normally"}`, async () => {
 		h = historyFixture(false);
-		for (let index = 0; index < 200; index++)
-			logger.info(`page record ${index}`);
+		const delivered = Promise.withResolvers<void>();
+		// A busy log file can hold back later records; wait for the last one.
+		const stop = onLogLine((line) => {
+			if (JSON.parse(line).msg === "page record 199") delivered.resolve();
+		});
+		try {
+			for (let index = 0; index < 200; index++)
+				logger.info(`page record ${index}`);
+			await bounded(delivered.promise);
+		} finally {
+			stop();
+		}
+		expect(h.records.length).toBe(201);
 		const scanned = spyOn(pages, "scanPage");
 		const created = await createExport({}, { filter: {} });
 		if (!created.ok) throw new Error(created.error);

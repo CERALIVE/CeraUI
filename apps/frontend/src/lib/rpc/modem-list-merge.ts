@@ -2,6 +2,14 @@ import type { Modem, ModemList } from "@ceraui/rpc/schemas";
 
 import { preserveWireIdentity } from "$lib/rpc/value-identity";
 
+export function isModemDescriptor(modem: Modem): boolean {
+	return (
+		Object.hasOwn(modem, "ifname") &&
+		Object.hasOwn(modem, "name") &&
+		Object.hasOwn(modem, "network_type")
+	);
+}
+
 /**
  * Merge one authoritative modem roster without latching retracted fields.
  *
@@ -20,11 +28,9 @@ export function mergeModemList(
 	for (const [id, modem] of Object.entries(incoming)) {
 		if (!modem) continue;
 		const previous = prev?.[id];
-		const isFullDescriptor =
-			Object.hasOwn(modem, "ifname") &&
-			Object.hasOwn(modem, "name") &&
-			Object.hasOwn(modem, "network_type");
-		let candidate: Modem = isFullDescriptor ? modem : { ...previous, ...modem };
+		let candidate: Modem = isModemDescriptor(modem)
+			? modem
+			: { ...previous, ...modem };
 
 		if (
 			previous?.network_scan !== undefined &&

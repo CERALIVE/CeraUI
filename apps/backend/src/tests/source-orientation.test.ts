@@ -8,6 +8,7 @@ import {
 	CerastreamRpcError,
 	connect,
 	type GetCapabilitiesResult,
+	listDevicesResultSchema,
 	PROTOCOL_VERSION,
 	rpcRequestSchema,
 	SCHEMA_VERSION,
@@ -781,6 +782,37 @@ describe("saving the orientation", () => {
 		});
 	});
 
+	test("a format does not name the camera when the layout has it as the second one", async () => {
+		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
+		// Saved by its number alone, and the second camera has that number now.
+		Object.assign(getConfig(), {
+			source_stable_id: undefined,
+			composition: {
+				secondary_input_id: "video5",
+				secondary_stable_id: OSMO_STABLE,
+				layout: "pip-top-right",
+				alpha: 1,
+			},
+		});
+		saveConfig();
+		const before = await Bun.file(join(fixture.dir, "config.json")).text();
+		const memory = structuredClone(getConfig());
+		expect(
+			await fixture.write({
+				input_mode: "uvc_h264",
+				source_orientation: "portrait",
+			}),
+		).toEqual({
+			success: false,
+			error: "composition_same_camera",
+			applied: {},
+		});
+		expect(await Bun.file(join(fixture.dir, "config.json")).text()).toBe(
+			before,
+		);
+		expect(getConfig()).toEqual(memory);
+	});
+
 	test("while streaming an orientation write is refused and nothing is saved; other saves still go through", async () => {
 		const fixture = await sourceSelectionFixture(undefined, pocketDevices());
 		await fixture.write({ source_orientation: "landscape" });
@@ -917,6 +949,107 @@ describe("saving the orientation", () => {
 		});
 		expect((await fixture.read()).source_orientation).toBeUndefined();
 	});
+
+	test.each(
+		(["with a layout", "without a layout"] as const).flatMap((layout) => [
+			[layout, "with its identity", "video1"] as const,
+			[layout, "with its identity", "video5"] as const,
+			[layout, "by its number alone", "video1"] as const,
+		]),
+	)(
+		"a replug keeps everything saved, %s, the camera saved %s, back as %s",
+		async (layout, saved, number) => {
+			const second = engineDevice(
+				"video2",
+				"uvc_h264",
+				POCKET3_MODES,
+				"SECOND",
+				"usb:2ca3:0023:SECOND",
+			);
+			const fixture = await sourceSelectionFixture(undefined, [
+				pocket3(),
+				second,
+				{ ...HDMI },
+			]);
+			const plug = (...cameras: typeof fixture.devices) => {
+				fixture.devices.splice(0, Number.POSITIVE_INFINITY, ...cameras);
+				// As the engine sends it, checked against its own schema.
+				const listed = listDevicesResultSchema.parse({ devices: cameras });
+				return refreshSourcesForHotplug(cameras, {
+					fetchEngineDevices: async () => listed,
+				});
+			};
+			const formats = () => {
+				const row = getSourcesMessage().sources.find(({ id }) => id === number);
+				if (row?.origin !== "capture")
+					throw new Error("the camera is not listed");
+				return { modes: row.modes, inputModes: row.inputModes };
+			};
+			const onDisk = async () => {
+				const config = await fixture.read();
+				return {
+					source: config.source,
+					source_stable_id: config.source_stable_id,
+					source_orientation: config.source_orientation,
+					input_mode: config.input_mode,
+					composition: config.composition,
+				};
+			};
+			await plug(pocket3(number), second, { ...HDMI });
+			const offered = formats();
+			expect(offered.inputModes?.length).toBe(POCKET3_MODES.length);
+			await plug(pocket3(), second, { ...HDMI });
+
+			const FORMAT = {
+				input_mode: "uvc_h264",
+				source_orientation: "portrait",
+			} as const;
+			expect(await fixture.write(FORMAT)).toMatchObject({ success: true });
+			const baseline = {
+				...FORMAT,
+				source: "video1",
+				source_stable_id:
+					saved === "with its identity" ? OSMO_STABLE : undefined,
+				composition:
+					layout === "with a layout"
+						? ({
+								secondary_input_id: "video2",
+								secondary_stable_id: "usb:2ca3:0023:SECOND",
+								layout: "pip-top-right",
+								alpha: 1,
+							} as const)
+						: undefined,
+			};
+			Object.assign(getConfig(), {
+				source_stable_id: baseline.source_stable_id,
+				composition: baseline.composition,
+			});
+			saveConfig();
+			expect(await onDisk()).toEqual(baseline);
+
+			// The replug itself: nobody saves anything.
+			await plug(second, { ...HDMI });
+			expect(await onDisk()).toEqual(baseline);
+			await plug(pocket3(number), second, { ...HDMI });
+			const back = { ...baseline, source: number };
+			expect(await onDisk()).toEqual(back);
+			expect(formats()).toEqual(offered);
+
+			// The same camera, picked again. One that was saved by its number alone counts as
+			// another one: it gets its identity, and the format of the old choice goes.
+			expect(await fixture.write({ source: number })).toMatchObject({
+				success: true,
+			});
+			const named = { ...back, source_stable_id: OSMO_STABLE };
+			expect(await onDisk()).toEqual(
+				saved === "with its identity"
+					? back
+					: { ...named, input_mode: undefined, source_orientation: undefined },
+			);
+			expect(await fixture.write(FORMAT)).toMatchObject({ success: true });
+			expect(await onDisk()).toEqual(named);
+		},
+	);
 
 	test("a live switch to another camera clears the saved choice and the restore snapshot, never the running camera's", async () => {
 		const fixture = await sourceSelectionFixture(undefined, pocketDevices());

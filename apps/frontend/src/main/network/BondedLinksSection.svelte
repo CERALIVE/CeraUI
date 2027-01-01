@@ -116,6 +116,9 @@ const totalStale = $derived(
 					     about which glyph a link gets — which is exactly how a
 					     self-managed dongle came to draw a different one here. -->
 					<LinkBadge {link} typeLabel={linkTypeLabel(link)} {identity} {state} />
+					{#if link.isStale}
+						<span class="text-xs">{m['live.glance.linkDown']()}</span>
+					{/if}
 					<!-- The instruments travel as ONE unit so a wrap cannot strand the
 					     speed badge on a line away from the telemetry it belongs with, and
 					     so the group wraps whole rather than item by item. Every member is

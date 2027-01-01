@@ -5,6 +5,8 @@ import { getConfig, saveConfig } from "../config.ts";
 import {
 	followLiveVideo,
 	followReceiptedChange,
+	hasTemporaryResolution,
+	runningSize,
 } from "./armed-stream-marker.ts";
 import {
 	type CompositionGrant,
@@ -23,12 +25,17 @@ import {
 	type StagedConfigFields,
 	type StagingDeps,
 } from "./config-change-staging.ts";
-import { noteSourceSelectionWrite } from "./sources.ts";
+import {
+	getSourcesMessage,
+	layoutWithMain,
+	noteSourceSelectionWrite,
+} from "./sources.ts";
 import type { StreamConfigChangeDelta } from "./stream-session-orchestrator.ts";
 
 type MutableConfig = Record<string, unknown>;
 export type CompositionCommit = {
-	readonly keepSavedComposition: boolean;
+	/** Also set by a commit that finds other saved cameras than the change was judged by. */
+	keepSavedComposition: boolean;
 	readonly grant?: CompositionGrant;
 };
 
@@ -75,19 +82,37 @@ export function changeConfigDelta(staged: StagedConfigFields) {
 
 function writeFields(
 	marker: InflightConfigMarker,
-	{ keepSavedComposition, grant }: CompositionCommit,
+	write: CompositionCommit,
 	lockedSize?: string,
 ): void {
+	const { keepSavedComposition, grant } = write;
 	const fields = marker.candidate;
 	// Preserve the applied delta and its source identity before writing config.json.
 	// Reconciliation can repeat both writes if a crash leaves config.inflight.json.
 	const { input_id, input_mode, composition, resolution, framerate, ...sent } =
 		changeConfigDelta(fields);
 	const { receipt } = marker;
-	const { source_stable_id, saved_composition, ...values } = fields;
+	if (marker.liveOutput) {
+		followReceiptedChange(
+			{},
+			receipt === undefined ? marker.liveOwner : receipt.armed,
+			marker.liveOutput,
+		);
+		return;
+	}
+	const { source, source_stable_id, saved_composition, ...values } = fields;
 	if (saved_composition !== undefined) values.composition = saved_composition;
+	const layout =
+		source === undefined
+			? undefined
+			: layoutWithMain(
+					runningSize() ?? {},
+					{ id: source, stableId: source_stable_id ?? undefined },
+					getSourcesMessage().sources,
+				);
 	followLiveVideo(
 		{
+			...(typeof layout === "object" && { composition: layout }),
 			...sent,
 			...(resolution === undefined
 				? {}
@@ -104,18 +129,16 @@ function writeFields(
 			...(composition === undefined
 				? {}
 				: { composition: composition ?? undefined }),
-			// The size this very change locked. A change that moved it without naming
-			// the new one leaves none, and a restoration computes it. The saved choice
-			// follows only for what this change sent: a resolution saved for the next
-			// Start stays a difference that a profile restart notices.
-			...(lockedSize !== undefined ||
-			resolution !== undefined ||
-			sent.picture_shape !== undefined
-				? { locked_size: lockedSize }
-				: {}),
-			...(resolution === undefined
-				? {}
-				: { saved_resolution: resolutionSchema.safeParse(resolution).data }),
+			// Only size and shape edits establish a lock. Other replies echo live
+			// pixels, which Match Feed can round differently even at the same tier.
+			...(resolution !== undefined
+				? {
+						locked_size: lockedSize,
+						saved_resolution: resolutionSchema.safeParse(resolution).data,
+					}
+				: sent.picture_shape !== undefined
+					? { locked_size: hasTemporaryResolution() ? undefined : lockedSize }
+					: {}),
 			...(sent.picture_shape === undefined
 				? {}
 				: { saved_picture_shape: sent.picture_shape }),
@@ -132,15 +155,20 @@ function writeFields(
 			: (change) => followReceiptedChange(change, receipt.armed),
 	);
 	const config = getConfig() as unknown as MutableConfig;
+	const before = { ...config };
 	for (const [key, value] of Object.entries(values)) {
 		if (key === "composition" && keepSavedComposition) continue;
 		if (value === null) delete config[key];
 		else if (value !== undefined) config[key] = value;
 	}
-	if (fields.source !== undefined)
-		noteSourceSelectionWrite(fields.source, {
-			stableId: source_stable_id ?? null,
-		});
+	if (
+		source !== undefined &&
+		!noteSourceSelectionWrite(source, { stableId: source_stable_id ?? null })
+	) {
+		for (const key of Object.keys(values)) config[key] = before[key];
+		write.keepSavedComposition = true;
+		return;
+	}
 	saveConfig();
 	if (composition !== undefined && !keepSavedComposition)
 		noteCompositionWrite(getConfig(), grant);
@@ -168,7 +196,7 @@ export function commitStagedConfigChange(
 		releaseStagedConfigChange();
 	}
 	// Publish in the same turn as the save, before the clear listener can echo it.
-	broadcastConfig(getConfig());
+	if (!marker.liveOutput) broadcastConfig(getConfig());
 	return marker.candidate;
 }
 
@@ -187,7 +215,7 @@ export function settleReceiptedConfigChange(
 ): void {
 	if (outcome.installed) {
 		// Saved when it applied. What was saved or started since is newer.
-		if (marker.receipt?.installed)
+		if (marker.receipt?.installed && !marker.liveOutput)
 			followReceiptedChange(
 				{ locked_size: outcome.lockedSize },
 				marker.receipt.armed,
@@ -201,7 +229,7 @@ export function settleReceiptedConfigChange(
 	}
 	if (outcome.installed && outcome.sizeUnread) keepStageForSize(marker);
 	else clearStagedConfigChange();
-	if (outcome.installed) broadcastConfig(getConfig());
+	if (outcome.installed && !marker.liveOutput) broadcastConfig(getConfig());
 }
 
 export function abandonStagedConfigChange(attemptId: string): void {
@@ -258,7 +286,7 @@ export function reconcileInflightConfigChange(
 	// completed (or deliberately not) on the operator's behalf.
 	if (verdict.action === "persist_candidate") {
 		writeFields(marker, reopenedCompositionCommit(marker));
-		broadcastConfig(getConfig());
+		if (!marker.liveOutput) broadcastConfig(getConfig());
 		logger.warn("config-change marker resolved — candidate persisted", {
 			module: "streaming",
 			attemptId: marker.attemptId,

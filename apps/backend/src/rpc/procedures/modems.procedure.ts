@@ -1,3 +1,5 @@
+import { radioHealthListSchema } from "@ceraui/rpc/schemas";
+import { getRadioHealth } from "../../modules/modems/radio-health-runtime.ts";
 /**
  * Modems Procedures
  * Wraps existing modem logic from modules/modems/
@@ -8,6 +10,8 @@ import {
 	fccUnlockOptionsInputSchema,
 	fccUnlockOptionsOutputSchema,
 	isCapabilityGateEnabled,
+	modemApnHelpInputSchema,
+	modemApnHelpOutputSchema,
 	modemBandsInputSchema,
 	modemBandsOutputSchema,
 	modemCapabilitiesOutputSchema,
@@ -82,6 +86,7 @@ import {
 	unlockSimPuk,
 } from "../../modules/modems/mmcli.ts";
 import { dispatchModemNetworkScan } from "../../modules/modems/modem-network-scan.ts";
+import { readReadyModemSim } from "../../modules/modems/modem-registration.ts";
 import {
 	broadcastModems,
 	getCommittedModemsWireMessage,
@@ -102,6 +107,7 @@ import {
 	withModemMutation,
 } from "../../modules/modems/mutation-lease.ts";
 import { modemOperationOutcomeFromError } from "../../modules/modems/operation-outcome.ts";
+import { loadProviderApnCatalog } from "../../modules/modems/provider-apn.ts";
 import {
 	type SimPin2UnlockResult,
 	unlockSimPin2,
@@ -142,10 +148,98 @@ export const modemProcedure = authedProcedure.use(cellularReadyMiddleware);
 /**
  * Get all modems procedure
  */
+export const getRadioHealthProcedure = modemProcedure
+	.output(radioHealthListSchema)
+	.handler(() =>
+		radioHealthListSchema.parse(
+			getRadioHealth(getCommittedModemsWireMessage()),
+		),
+	);
+
 export const getAllModemsProcedure = modemProcedure
 	.output(modemListSchema)
 	.handler(() => {
 		return modemListSchema.parse(getCommittedModemsWireMessage());
+	});
+
+function blocksData(lock: unknown): boolean {
+	return lock === "sim-pin" || lock === "sim-puk";
+}
+
+// Snapshot values, not the mutable row. A status refresh can replace the row
+// without changing the SIM, and a reused MM index can point at a different SIM.
+function apnHelpTarget(id: number) {
+	const modem = getModem(id);
+	if (
+		!modem?.ifname ||
+		modem.removed ||
+		!modem.iccid?.trim() ||
+		modem.sim_presence === "absent" ||
+		blocksData(modem.sim_lock?.required)
+	)
+		return undefined;
+
+	const published = getCommittedModemsWireMessage()[id];
+	const key = modemStableKeyForId(id);
+	if (
+		!published ||
+		published.device_class === "router-ethernet" ||
+		published.ifname !== modem.ifname ||
+		published.iccid !== modem.iccid ||
+		published.sim_presence === "absent" ||
+		blocksData(published.sim_lock?.required) ||
+		(key && published.stable_key && published.stable_key !== key)
+	)
+		return undefined;
+
+	return {
+		ifname: modem.ifname,
+		iccid: modem.iccid,
+		device: modem.device_identifier,
+		sim: modem.sim_object,
+		key,
+		publishedKey: published.stable_key,
+	};
+}
+
+export const getApnHelpProcedure = modemProcedure
+	.input(modemApnHelpInputSchema)
+	.output(modemApnHelpOutputSchema)
+	.handler(async ({ input: { device } }) => {
+		const unavailable = { kind: "unavailable" } as const;
+		if (shouldMockModems()) return unavailable;
+		const target = apnHelpTarget(device);
+		if (!target) return unavailable;
+
+		const lookup = await loadProviderApnCatalog();
+		if (!lookup) return unavailable;
+		const fresh = await readReadyModemSim(device, "private");
+		if (!fresh || fresh === "unreadable") return unavailable;
+
+		const current = apnHelpTarget(device);
+		const { modemInfo, simInfo } = fresh;
+		const port = modemInfo["modem.generic.ports"].find((value) =>
+			value.endsWith(" (net)"),
+		);
+		if (
+			!current ||
+			current.ifname !== target.ifname ||
+			current.iccid !== target.iccid ||
+			(target.key && current.key !== target.key) ||
+			(target.publishedKey && current.publishedKey !== target.publishedKey) ||
+			(target.sim && current.sim !== target.sim) ||
+			(target.device && current.device !== target.device) ||
+			(current.sim && current.sim !== modemInfo["modem.generic.sim"]) ||
+			(current.device &&
+				current.device !== modemInfo["modem.generic.device-identifier"]) ||
+			port !== `${target.ifname} (net)` ||
+			simInfo["sim.properties.iccid"] !== target.iccid ||
+			("modem.generic.unlock-required" in modemInfo &&
+				blocksData(modemInfo["modem.generic.unlock-required"]))
+		)
+			return unavailable;
+
+		return lookup(simInfo["sim.properties.operator-code"]);
 	});
 
 /** Configure modem through the shared mutation and applied-state handler. */

@@ -7,7 +7,7 @@
  * bands are offered, which generation is claimed, and whether a band the radio
  * carries but cannot use right now says so with a way out.
  *
- * Todo 32 DEMOTED the strip behind a collapsed "Radio capabilities" disclosure —
+ * The strip shares a collapsed Details disclosure with the interface name:
  * every chip below it is a hardware ceiling, which changes only when the hardware
  * or the regulatory domain does, so at rest it buried a row whose job is to report
  * a live link. Nothing was removed: every assertion here now opens the disclosure
@@ -117,7 +117,7 @@ function mount(
  */
 async function openCapabilities(container: HTMLElement): Promise<void> {
 	const toggles = container.querySelectorAll<HTMLElement>(
-		'[data-testid="wifi-capabilities-toggle"]',
+		'[data-testid="wifi-details-toggle"]',
 	);
 	if (toggles.length === 0) {
 		throw new Error("no radio-capability disclosure is rendered");
@@ -385,7 +385,9 @@ describe("WifiSection — the capability strip is a collapsed disclosure", () =>
 	it("arrives closed, so the row at rest is identity, status and actions", () => {
 		const { container, getByTestId } = mount([["0", radio(MT7925)]]);
 
-		const disclosure = getByTestId("wifi-capabilities") as HTMLDetailsElement;
+		const disclosure = getByTestId(
+			"wifi-interface-details",
+		) as HTMLDetailsElement;
 		expect(disclosure.tagName).toBe("DETAILS");
 		expect(disclosure.open).toBe(false);
 
@@ -395,7 +397,13 @@ describe("WifiSection — the capability strip is a collapsed disclosure", () =>
 		expect(container.textContent).toContain("CERALIVE");
 		expect(getByTestId("open-wifi-selector-dialog")).toBeTruthy();
 		expect(getByTestId("wifi-mode-badge")).toBeTruthy();
-		expect(getByTestId("wifi-capabilities-toggle").textContent?.trim()).toBe(
+		expect(getByTestId("wifi-details-toggle").textContent?.trim()).toBe(
+			"Details",
+		);
+		expect(disclosure.querySelectorAll("summary")).toHaveLength(1);
+		expect(disclosure.querySelector("bdi")?.textContent).toBe("wlan0");
+		expect(disclosure.contains(getByTestId("wifi-capabilities"))).toBe(true);
+		expect(getByTestId("wifi-capabilities").textContent).toContain(
 			"Radio capabilities",
 		);
 	});
@@ -405,9 +413,9 @@ describe("WifiSection — the capability strip is a collapsed disclosure", () =>
 
 		await openCapabilities(container);
 
-		expect((getByTestId("wifi-capabilities") as HTMLDetailsElement).open).toBe(
-			true,
-		);
+		expect(
+			(getByTestId("wifi-interface-details") as HTMLDetailsElement).open,
+		).toBe(true);
 		// Every fact the always-open strip used to carry, still carried.
 		expect(getByTestId("wifi-generation-badge").dataset.generation).toBe(
 			"wifi7",
@@ -454,14 +462,14 @@ describe("WifiSection — the capability strip is a collapsed disclosure", () =>
 
 		const disclosures = [
 			...container.querySelectorAll<HTMLDetailsElement>(
-				'[data-testid="wifi-capabilities"]',
+				'[data-testid="wifi-interface-details"]',
 			),
 		];
 		expect(disclosures.map((d) => d.dataset.device)).toEqual(["0", "1"]);
 		expect(disclosures.map((d) => d.open)).toEqual([false, false]);
 
 		const first = disclosures[0]?.querySelector<HTMLElement>(
-			'[data-testid="wifi-capabilities-toggle"]',
+			'[data-testid="wifi-details-toggle"]',
 		);
 		if (!first) throw new Error("the first disclosure has no summary");
 		await fireEvent.click(first);

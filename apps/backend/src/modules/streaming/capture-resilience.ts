@@ -9,6 +9,7 @@ import { emitEvent } from "../events/emit.ts";
 import {
 	notificationBroadcast,
 	notificationRemove,
+	settleNotifications,
 } from "../ui/notifications.ts";
 import {
 	type ArmedStreamConfig,
@@ -21,6 +22,7 @@ import {
 	withoutPort,
 } from "./camera-identity.ts";
 import { captureWritePending } from "./config-change-staging.ts";
+import { noteSourceLossTold } from "./lifecycle-indicators.ts";
 import {
 	cameraLists,
 	getSourcesMessage,
@@ -72,8 +74,37 @@ function defaultDeps(): Required<CaptureResilienceDeps> {
 }
 
 let deps = defaultDeps();
+/** What the stream waits for on black, with the notice and what it says after ten minutes. */
+const BLACK_NOTICES = {
+	camera: {
+		now: "notifications.captureStandby",
+		message:
+			"All cameras lost — the stream is on standby and resumes automatically when a camera returns",
+		later: "notifications.captureStandbyLong",
+		reminder:
+			"The stream has been on standby for over 10 minutes. It will resume when a camera returns.",
+	},
+	"network that returns": {
+		now: "notifications.networkInputReturns",
+		message:
+			"The incoming video stopped. Your stream stays live on a black picture and switches back by itself when the video returns.",
+		later: "notifications.networkInputReturnsLong",
+		reminder:
+			"No incoming video for over 10 minutes. Your stream stays live on a black picture and switches back by itself when the video returns.",
+	},
+	// Its notice asks for Stop and Start already, so there is nothing to add later.
+	"network that ended": {
+		now: "notifications.networkInputStandby",
+		message:
+			"The incoming video stopped and won't resume by itself. Press Stop Stream, then Start Stream.",
+	},
+} as const;
+type BlackInput = keyof typeof BLACK_NOTICES;
 /** Each standing notice and the text it shows now. */
 const standing = new Map<string, string>();
+const UNNAMED_LOSS = "capture-input-lost:unnamed";
+/** Every notice about a lost camera, also the one that comes from the camera list. */
+const CAMERA_NOTICES = ["capture-", "active-source-lost"];
 /** A camera as the source list described it. The engine names an identity or not. */
 interface SeenCamera {
 	readonly id: string;
@@ -98,7 +129,7 @@ const seenLive = new Map<string, SeenCamera | undefined>();
 /** The saved layout and its second camera's name, when this stream runs without it. */
 let leftOut: ArmedStreamConfig["second_camera_left_out"];
 let standbySince: number | undefined;
-let networkReturns = false;
+let blackInput: BlackInput = "camera";
 let standbyTimer: ReturnType<typeof setTimeout> | number | undefined;
 
 function retract(name: string): void {
@@ -132,6 +163,7 @@ function retractAll(): void {
 	seenLive.clear();
 	leftOut = undefined;
 	for (const name of [...standing.keys()]) retract(name);
+	noteSourceLossTold(false);
 }
 
 export function setCaptureResilienceDepsForTest(
@@ -297,8 +329,8 @@ function followToPort(id: string, stableId: string): void {
 }
 
 /** Whether the engine waits for this camera by its identity: another one has its number. */
-function isWaitedFor(
-	{ stableId }: SeenCamera,
+export function isWaitedFor(
+	{ stableId }: Pick<SeenCamera, "stableId">,
 	waiting: CaptureStatus["degraded_inputs"],
 ): boolean {
 	return (
@@ -405,24 +437,24 @@ function goneSecondCamera(
 	return wasOnAir && !isOnAir ? second : undefined;
 }
 
-function longStandby(): void {
-	standbyTimer = undefined;
-	if (standbySince === undefined) return;
-	const remaining =
-		CAPTURE_STANDBY_LONG_NOTICE_MS - (deps.now() - standbySince);
-	if (remaining > 0) {
-		standbyTimer = deps.setTimer(longStandby, remaining);
+/** The one notice while viewers see black. After ten minutes the same one says so. */
+function tellBlack(since: number): void {
+	const notice = BLACK_NOTICES[blackInput];
+	if (!("later" in notice)) {
+		clearStandbyTimer();
+		raise("capture-standby", notice.message, notice.now);
 		return;
 	}
-	raise(
-		"capture-standby-long",
-		networkReturns
-			? "No incoming video for over 10 minutes. Your stream stays live on a black picture and switches back by itself when the video returns."
-			: "The stream has been on standby for over 10 minutes. It will resume when a camera returns.",
-		networkReturns
-			? "notifications.networkInputReturnsLong"
-			: "notifications.captureStandbyLong",
-	);
+	const remaining = CAPTURE_STANDBY_LONG_NOTICE_MS - (deps.now() - since);
+	if (remaining <= 0) {
+		raise("capture-standby", notice.reminder, notice.later);
+		return;
+	}
+	raise("capture-standby", notice.message, notice.now);
+	standbyTimer ??= deps.setTimer(() => {
+		standbyTimer = undefined;
+		tellBlack(since);
+	}, remaining);
 }
 
 /**
@@ -482,14 +514,21 @@ function isLeftOutOnAir(
 export function noteCaptureStatus(
 	capture: CaptureStatus | undefined,
 	streaming: boolean,
+	activeInput?: string,
 ): void {
 	if (!streaming) {
 		retractAll();
+		settleNotifications(CAMERA_NOTICES);
 		return;
 	}
 	if (capture === undefined) return;
 	const sources = deps.sources();
-	const activeId = capture.active_source?.input_id ?? capture.live_inputs[0];
+	// The engine lists the open cameras in no order that says which one is on air.
+	const [onlyLive, ...othersLive] = capture.live_inputs;
+	const activeId =
+		activeInput ??
+		capture.active_source?.input_id ??
+		(othersLive.length === 0 ? onlyLive : undefined);
 	const running = runningSize();
 	// A stream that ran before this CeraUI, or that was restored.
 	leftOut ??= running?.second_camera_left_out;
@@ -560,7 +599,28 @@ export function noteCaptureStatus(
 			activeCamera: id === activeId,
 		});
 	}
+	const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
+	const selected = deps.selectedInputs().map(currentId);
+	const [mainId] = selected;
 	const lost = new Set<string>();
+	const mainStableId = getConfig().source_stable_id;
+	const isMainLive = capture.live_inputs.some((id) =>
+		isSameCamera(mainStableId, seenLive.get(id)?.stableId),
+	);
+	const isUnnamedLoss = capture.degraded_inputs.some(
+		({ input_id }) =>
+			input_id !== activeId &&
+			currentId(input_id) === mainId &&
+			(activeCamera === undefined || cameraAt(input_id) === undefined),
+	);
+	if (capture.state !== "standby" && isUnnamedLoss && !isMainLive) {
+		lost.add(UNNAMED_LOSS);
+		raise(
+			UNNAMED_LOSS,
+			"A camera was lost. Your stream stays live.",
+			"notifications.captureLost",
+		);
+	}
 	if (capture.state !== "standby" && activeCamera !== undefined) {
 		const raiseLost = (id: string, name: string) => {
 			lost.add(id);
@@ -578,8 +638,6 @@ export function noteCaptureStatus(
 				: byNumber;
 			raiseLost(camera.notice, camera.name);
 		};
-		const currentId = (id: string) => cameraFor(id, sources)?.id ?? id;
-		const selected = deps.selectedInputs().map(currentId);
 		for (const { input_id } of capture.degraded_inputs) {
 			const camera = cameraAt(input_id);
 			if (camera === undefined || input_id === activeId) continue;
@@ -636,29 +694,22 @@ export function noteCaptureStatus(
 	for (const camera of lostCameras.values())
 		if (camera.notice && !lost.has(camera.notice)) camera.notice = undefined;
 
+	const isMainLost = [...lostCameras.values()].some(
+		({ id, stableId, notice }) =>
+			notice !== undefined &&
+			(mainStableId && stableId
+				? isSameCamera(mainStableId, stableId)
+				: currentId(id) === mainId),
+	);
+	noteSourceLossTold(
+		capture.state === "standby" || lost.has(UNNAMED_LOSS) || isMainLost,
+	);
+
 	if (capture.state === "standby") {
-		networkReturns = capture.network_auto_resume === true;
 		const network =
 			capture.network_auto_resume !== undefined || deps.networkInput();
-		if (networkReturns) {
-			raise(
-				"capture-standby",
-				"The incoming video stopped. Your stream stays live on a black picture and switches back by itself when the video returns.",
-				"notifications.networkInputReturns",
-			);
-		} else if (network) {
-			raise(
-				"capture-standby",
-				"The incoming video stopped and won't resume by itself. Press Stop Stream, then Start Stream.",
-				"notifications.networkInputStandby",
-			);
-		} else {
-			raise(
-				"capture-standby",
-				"All cameras lost — the stream is on standby and resumes automatically when a camera returns",
-				"notifications.captureStandby",
-			);
-		}
+		if (capture.network_auto_resume) blackInput = "network that returns";
+		else blackInput = network ? "network that ended" : "camera";
 		if (standbySince === undefined) {
 			standbySince = capture.standby_since_ms ?? deps.now();
 			deps.emitEvent("capture_standby_entered", {
@@ -666,14 +717,7 @@ export function noteCaptureStatus(
 				...(network ? { input: "network" as const } : {}),
 			});
 		}
-		// An input that needs Stop and Start already has a notice asking for it, so the
-		// reminder is only for what returns by itself.
-		if (network && !networkReturns) {
-			clearStandbyTimer();
-			retract("capture-standby-long");
-		} else if (standbyTimer === undefined) {
-			longStandby();
-		}
+		tellBlack(standbySince);
 	} else {
 		if (standbySince !== undefined)
 			deps.emitEvent("capture_standby_exited", {
@@ -682,32 +726,6 @@ export function noteCaptureStatus(
 		clearStandbyTimer();
 		standbySince = undefined;
 		retract("capture-standby");
-		retract("capture-standby-long");
 	}
-
-	const suspension = capture.suspension?.kind;
-	const notices = [
-		[
-			"composition_primary_absent",
-			"capture-composition-suspended",
-			"notifications.captureCompositionSuspended",
-			"Main camera lost — showing the second camera full screen; picture-in-picture returns automatically",
-		],
-		[
-			"passthrough_source_absent",
-			"capture-passthrough-suspended",
-			"notifications.capturePassthroughSuspended",
-			"The camera is unavailable — streaming continues on standby and restores its usual mode automatically",
-		],
-		[
-			"rate_adapted",
-			"capture-rate-adapted",
-			"notifications.captureRateAdapted",
-			"Streaming at the backup camera's available quality; your settings return when the main camera is back",
-		],
-	] as const;
-	for (const [kind, id, key, message] of notices) {
-		if (suspension === kind) raise(id, message, key);
-		else retract(id);
-	}
+	settleNotifications(CAMERA_NOTICES);
 }

@@ -4,6 +4,8 @@ Visual documentation of the CeraUI interface across its three primary destinatio
 **Live**, **Network**, and **Settings** — captured on desktop and mobile viewports in
 both dark and light themes, plus the active-streaming Live cockpit.
 
+Use a disposable checkout without personal backend files. Gallery runs write documentation PNGs.
+
 Generated automatically by the Playwright gallery spec
 (`tests/e2e/gallery/gallery.visual.spec.ts`, tag `@gallery`):
 
@@ -75,7 +77,7 @@ captured on mobile).
 
 ## ⚙️ How Screenshots Are Generated
 
-Screenshots are captured by the Playwright gallery spec
+Use a separate disposable checkout for the gallery. Screenshots are captured by the Playwright gallery spec
 (`tests/e2e/gallery/gallery.visual.spec.ts`), which boots its own dev web server via
 `playwright.config` and drives the app with the `multi-modem-wifi` mock scenario. Run
 the full gallery from the workspace root:
@@ -117,6 +119,8 @@ screenshots/
 ---
 
 ## 🧪 Visual-regression baselines
+
+Use a separate disposable checkout without personal backend data. The host visual helper overwrites `apps/backend/setup.json`, `config.json`, `auth_tokens.json` and `.e2e-auth-token` in that directory without restoring them, even when snapshot updates are off. Recording replaces tracked baselines.
 
 A separate, committed set: the PNGs `toHaveScreenshot()` compares against. They are
 NOT documentation — a diff here fails a test. Regenerate deliberately, and only for

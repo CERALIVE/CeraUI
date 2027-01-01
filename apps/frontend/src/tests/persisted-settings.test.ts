@@ -85,7 +85,7 @@ describe("a saved setting that cannot be read", () => {
 				import("$lib/stores/version.svelte"),
 			]);
 			expect(getTheme()).toBe("dark");
-			expect(locale.getLocale().code).toBe("en");
+			expect(locale.getLocale()).toBeUndefined();
 			expect(layout.getLayoutMode()).toBe("default");
 			expect(display.getDisplayProfile()).toBe("lcd");
 			expect(onboarding.isOnboardingDismissed()).toBe(false);

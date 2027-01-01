@@ -27,6 +27,10 @@ import {
 	getModemIds,
 	type Modem,
 } from "./modems-state.ts";
+import {
+	matchesRegisteredModem,
+	modemStableKeyForId,
+} from "./mutation-identity.ts";
 
 function modemBuildAvailableNetworksMessage(id: number) {
 	const msg: Record<
@@ -124,10 +128,15 @@ async function runModemNetworkScan(
 
 	let outcome: Awaited<ReturnType<typeof mmNetworkScan>>;
 	try {
-		if (modem.config?.conn) {
+		const key = modemStableKeyForId(id);
+		let current = await matchesRegisteredModem(id, modem, key);
+		if (current && modem.config?.conn) {
 			await nmDisconnect(modem.config.conn);
+			current = await matchesRegisteredModem(id, modem, key);
 		}
-		outcome = await mmNetworkScan(id);
+		outcome = current
+			? await mmNetworkScan(id)
+			: { ok: false, reason: "failed" };
 	} catch {
 		outcome = { ok: false, reason: "failed" };
 	} finally {

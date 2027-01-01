@@ -4,8 +4,7 @@ Retirement (image-building-pipeline PR #115): the dispatcher rules and policy-ro
 
 ## NETWORK COLLISION SURFACING + POLICY-ROUTE SELF-CHECK [EXISTS]
 
-Two informational/warning netif signals surface interface-topology issues WITHOUT ever
-gating a stream or an interface — both ride the existing 5 s `netif` broadcast.
+The same-subnet band remains informational. It never gates a stream or an interface.
 
 **`same_subnet_group`** (additive-optional `string`,
 `packages/rpc/src/schemas/network.schema.ts` `netifEntrySchema`): the CIDR (e.g.
@@ -16,6 +15,10 @@ routing. The AP/hotspot interface is excluded via the existing `dupIpSuppressedI
 transition marker + `NETIF_ERR_HOTSPOT` confirmed-state marker (no new hotspot-detection
 code). Distinct from — and computed AFTER, so excluded from — the existing dup-IP detection
 (`NETIF_ERR_DUPIPV4`).
+
+### Historical policy-route example (retired)
+
+The following describes the earlier two-band implementation only. Do not restore the self-check or its warning. Preserve the distinction between a negative reading and no verdict.
 
 **`policy_route_missing`** (additive-optional `boolean`, same schema, **TRISTATE**):
 flags a bonded wifi/modem interface (`/^(?:wlan|usb|ww)/`) whose `ip rule`/
@@ -54,4 +57,3 @@ warning band (`bg-status-warning/10`, `data-testid="policy-route-warning"`) fire
 interface carries `policy_route_missing`. Both are static/CSS-only (e-ink-freeze safe).
 i18n: `network.collision.*` (10 locales). **NEVER gate an interface or a stream on either
 signal** — both are informational/warning only.
-

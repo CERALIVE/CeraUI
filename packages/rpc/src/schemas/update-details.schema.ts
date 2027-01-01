@@ -9,6 +9,7 @@
  * additive read and never widens the S1-locked `device-stats.raucSlot` scalar.
  */
 import { z } from 'zod';
+import { updateCheckReasonSchema } from './update-orchestrator.schema';
 
 /** One RAUC root-filesystem slot, as `rauc status` + the sync receipt describe it. */
 export const updateSlotStatusSchema = z.object({
@@ -23,6 +24,7 @@ export type UpdateSlotStatus = z.infer<typeof updateSlotStatusSchema>;
 
 /** The orchestrator's per-kind schedule clock, epoch milliseconds. */
 export const updateCheckClockSummarySchema = z.object({
+	lastFailureReason: updateCheckReasonSchema.optional(),
 	lastAttemptAt: z.number().nullable(),
 	lastSuccessAt: z.number().nullable(),
 	nextAttemptAt: z.number().nullable(),

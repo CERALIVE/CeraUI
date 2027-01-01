@@ -38,5 +38,4 @@ bonding toggled off, "Saved" toasted, row still read "In Bond".
   path. A control that cannot act is the defect; the missing feature is static
   addressing, and it is missing in the BACKEND, not in the dialog.
 
-Frontend half: `apps/frontend/AGENTS.md` → "The interface address is REPORTED".
-
+Frontend half: [the interface address is reported](../../../frontend/docs/agents/conventions.md#conventions).

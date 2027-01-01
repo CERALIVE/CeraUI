@@ -24,10 +24,7 @@ export async function readBootId(): Promise<string> {
 	return id;
 }
 
-export async function readBoardIdentity(path = RAUC_CONFIG): Promise<{
-	readonly board: string;
-	readonly compatible: string;
-}> {
+export async function readRaucCompatible(path = RAUC_CONFIG): Promise<string> {
 	const conf = await readStoredStateFile(path, STORED_STATE_LIMITS.settings);
 	if (conf === null) throw new OsAgentError("rauc_compatible_unknown");
 	const sections = conf.split(/^\s*\[system\]\s*$/m);
@@ -37,7 +34,16 @@ export async function readBoardIdentity(path = RAUC_CONFIG): Promise<{
 		throw new OsAgentError("rauc_compatible_unknown");
 	const matches = section?.match(/^compatible\s*=\s*(\S+)\s*$/gm) ?? [];
 	if (matches.length !== 1) throw new OsAgentError("rauc_compatible_unknown");
-	const compatible = matches[0]?.split("=")[1]?.trim();
+	const compatible = matches[0]?.slice(matches[0].indexOf("=") + 1).trim();
+	if (!compatible) throw new OsAgentError("rauc_compatible_unknown");
+	return compatible;
+}
+
+export async function readBoardIdentity(path = RAUC_CONFIG): Promise<{
+	readonly board: string;
+	readonly compatible: string;
+}> {
+	const compatible = await readRaucCompatible(path);
 	switch (compatible) {
 		case "ceralive-rock-5b-plus":
 			return { board: "rock-5b-plus", compatible };

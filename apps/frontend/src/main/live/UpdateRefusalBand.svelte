@@ -46,7 +46,7 @@ const locale = $derived(getLocale());
 				<p class="text-sm font-medium">{m['live.updateInProgress.title']()}</p>
 				<p class="text-muted-foreground text-sm">{m['live.updateInProgress.body']()}</p>
 			{:else}
-				<p class="text-sm font-medium">{m['timeline.stream_start_failed.detail.update_in_progress']()}</p>
+				<p class="text-sm font-medium">{m['live.updateInProgress.previous']()}</p>
 			{/if}
 		</div>
 	</div>

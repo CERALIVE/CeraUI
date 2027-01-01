@@ -75,7 +75,7 @@ the wire record). Testids: `sharing-uplink-name-<iface>` /
 Coverage: `SharingSection.test.ts` → "an uplink is a DEVICE, keyed on its
 interface" (the name/mono split, the byte-identical bare fallback, the twin-SKU
 keying rule, and the kind still on screen). Device half:
-`apps/backend/AGENTS.md` → …AND AN UPLINK'S KIND COMES FROM THE DEVICE.
+[an uplink's kind comes from the device](../../../backend/docs/agents/broadcast-events.md#and-an-uplinks-kind-comes-from-the-device-not-from-its-name-exists).
 
 ### Sharing-coexistence verdict [EXISTS]
 
@@ -107,4 +107,3 @@ rpcClient.onMessage((type, data) => { });   // raw push events
 ```
 
 New procedures: add to `@ceraui/rpc` schemas first, then extend `TypedRPC` in `client.ts`.
-

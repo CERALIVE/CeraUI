@@ -60,7 +60,7 @@ consuming the source. The passive graying is only calm if it is also PROMPT: the
 rebuild hands the observed device list to `sources.ts` `refreshSourcesForHotplug()`,
 which falls back to that observation when the engine `list-devices` re-probe fails,
 so a removal can no longer sit behind a retained (stale) engine cache until a later
-poll succeeds — see `apps/backend/AGENTS.md` → SIGUSR2 UDEV HOTPLUG HOOK.
+poll succeeds — see [SIGUSR2 udev hotplug hook](../apps/backend/docs/agents/sigusr2-udev-hotplug-hook.md#sigusr2-udev-hotplug-hook-exists).
 **Status: EXISTS**
 
 ### `usb-source-disconnect-streaming`
@@ -79,6 +79,9 @@ the camera before discovery lists it again.
 `active-source-lost-banner`. When the same active source reappears in the
 device list, a five-second warning replaces the notification and asks the
 operator to check the picture. Detection alone does not confirm video recovery.
+The notification is down while one about the engine's own report covers the same loss, so
+one loss has one notification: see the state table in
+[capture events](../apps/backend/docs/agents/capture-events.md).
 **Status: FIXED** (CERALIVE/CeraUI PR #180, `cf70527e`) — live-drilled via
 RØDE USB-unbind mid-stream: toast + banner + recovered toast all PASS
 (`task-20-device-stability-wrapup.md` Drill 2+3).

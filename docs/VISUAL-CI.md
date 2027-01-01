@@ -1,5 +1,7 @@
 # Visual PR gate [EXISTS]
 
+Use a disposable checkout for all local visual commands. The [host setup](#local-host-and-container-gates) replaces backend state.
+
 Build Check always starts. A separate positive OR paths filter publishes `visual`
 and the JSON list `snapshots_files` from the `changes` job. Frontend source, public
 assets, E2E specs/fixtures/CSS/PNGs, frontend config, shared i18n/RPC inputs, the
@@ -32,6 +34,8 @@ protection; the existing summary must remain required. This change does not
 modify repository settings.
 
 ## Local host and container gates
+
+**Before running anything here:** Use a separate disposable checkout without personal backend data. The host visual helper overwrites `apps/backend/setup.json`, `config.json`, `auth_tokens.json` and `.e2e-auth-token` in that directory without restoring them, even when snapshot updates are off. The container wrapper runs the helper in a copy.
 
 The file list has one owner: `visualSpecs([])` in `scripts/ci/visual-pr.mjs`.
 The hosted selector adds changed snapshot owners to that list.
@@ -145,7 +149,8 @@ so it added no wall time to that run.
 
 ## Recording and image bumps
 
-Use a disposable checkout and the exact image above, on Linux amd64 with the same
+**Recording replaces baselines and rewrites backend setup and authentication files.**
+Use a separate disposable checkout and the exact image above, on Linux amd64 with the same
 container options and environment. Install Bun 1.5.0 and Node 26, then:
 
 ```bash

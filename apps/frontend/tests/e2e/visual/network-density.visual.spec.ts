@@ -2,6 +2,8 @@ import { isBackendSocket } from "../helpers/backend-socket.js";
 
 import path from "node:path";
 
+import type { NetifEntry } from "@ceraui/rpc/schemas";
+
 import { expect, type Page, test } from "../fixtures/index.js";
 import { ensureAuthenticated, navigateTo } from "../helpers/index.js";
 import { expectContained, probeContainment } from "../helpers/modem-containment.js";
@@ -159,7 +161,10 @@ function withWifiCapabilities(frame: Record<string, unknown>): Record<string, un
 	return { ...frame, status: { ...(status as Record<string, unknown>), wifi: stamped } };
 }
 
-async function installCapabilityPatch(page: Page): Promise<void> {
+async function installNetworkPatch(
+	page: Page,
+	patch: (frame: Record<string, unknown>) => Record<string, unknown> | null,
+): Promise<void> {
 	await page.routeWebSocket(isBackendSocket, (ws) => {
 		const server = ws.connectToServer();
 		ws.onMessage((message) => server.send(message));
@@ -167,7 +172,7 @@ async function installCapabilityPatch(page: Page): Promise<void> {
 			const text = typeof message === "string" ? message : message.toString();
 			try {
 				const frame = JSON.parse(text) as Record<string, unknown>;
-				const patched = withWifiCapabilities(frame) ?? withSharedLan(frame, SHARED_LAN_IFNAME);
+				const patched = patch(frame);
 				if (patched !== null) {
 					ws.send(JSON.stringify(patched));
 					return;
@@ -192,7 +197,9 @@ const openStates = (page: Page, testId: string): Promise<boolean[]> =>
 test.describe("@visual NetworkView density — disclosures", () => {
 	test.beforeEach(async ({ page }, testInfo) => {
 		test.skip(testInfo.project.name !== "desktop", "desktop layout drives the sections");
-		await installCapabilityPatch(page);
+		await installNetworkPatch(page, (frame) =>
+			withWifiCapabilities(frame) ?? withSharedLan(frame, SHARED_LAN_IFNAME),
+		);
 		await page.goto("/");
 		await ensureAuthenticated(page);
 		await navigateTo(page, "network");
@@ -204,7 +211,7 @@ test.describe("@visual NetworkView density — disclosures", () => {
 		"the capability strip and the sharing diagnostics are both closed on load",
 		{ tag: "@visual" },
 		async ({ page }) => {
-			const capability = await openStates(page, "wifi-capabilities");
+			const capability = await openStates(page, "wifi-interface-details");
 			const diagnostics = await openStates(page, "sharing-diagnostics");
 
 			// Non-vacuity: an empty list would satisfy `every` without measuring.
@@ -229,10 +236,10 @@ test.describe("@visual NetworkView density — disclosures", () => {
 		{ tag: "@visual" },
 		async ({ page }) => {
 			const firstRadio = page.locator(
-				'[data-testid="wifi-capabilities-toggle"][data-device="0"]',
+				'[data-testid="wifi-details-toggle"][data-device="0"]',
 			);
 			await firstRadio.click();
-			expect(await openStates(page, "wifi-capabilities")).toEqual(
+			expect(await openStates(page, "wifi-interface-details")).toEqual(
 				expect.arrayContaining([true]),
 			);
 			await expect(page.getByTestId("wifi-generation-badge").first()).toBeVisible();
@@ -354,6 +361,8 @@ const CAPTURES = [
  * it — those two are the one family whose presence is a property of the worker
  * backend rather than of the page.
  */
+// The three Ethernet-only IDs are required on the unclaimed row below, not on
+// the height fixture where both dongles already have Cellular owners.
 const PRE_CHANGE_TESTIDS: readonly string[] = [
 	"bluetooth-enable",
 	"bluetooth-off",
@@ -389,9 +398,6 @@ const PRE_CHANGE_TESTIDS: readonly string[] = [
 	"modem-row",
 	"modem-signal",
 	"modem-state-badge",
-	"netif-dongle",
-	"netif-dongle-blocked-hint",
-	"netif-dongle-state",
 	"open-hotspot-dialog",
 	"open-modem-config-dialog",
 	"open-netif-dialog",
@@ -455,6 +461,18 @@ test.describe("@visual NetworkView design pass 25", () => {
 	}
 
 	test("modem USB interfaces consolidate without losing their controls or addresses", async ({ page }) => {
+		// Every netif snapshot replaces the roster. Keep an unclaimed third veth
+		// alongside the two real modem claims, without changing the height probe.
+		const ACQUIRING_REASON =
+			"Still getting a connection. It has no address yet, so it cannot join the bonding pool.";
+		const acquiring = {
+			tp: 0, enabled: false, dongle: { slot: 2, state: "acquiring" },
+		} satisfies NetifEntry;
+		await installNetworkPatch(page, (frame) => {
+			const { netif } = frame;
+			if (!netif || typeof netif !== "object") return null;
+			return { ...frame, netif: { ...netif, dg2h: acquiring } };
+		});
 		await page.goto("/");
 		await ensureAuthenticated(page);
 		await navigateTo(page, "network");
@@ -473,17 +491,54 @@ test.describe("@visual NetworkView design pass 25", () => {
 			await expect(row.getByTestId("modem-net-interface")).toBeVisible();
 			await expect(row.getByTestId("modem-net-interface")).toHaveText(`${iface} · ${ip}`);
 		}
-		// The consolidation must not reach PAST the modems: the plain wired port and
-		// the isolated-dongle row are still their own rows afterwards. Both dongle
-		// rows survive (`bond-toggle-dg0h` / `-dg1h`), but only ONE carries the
-		// `netif-dongle` marker — the scenario's dg0h is `up` and renders as an
-		// ordinary wired row, while the `acquiring` dg1h is the marked one, which is
-		// also what makes the blocked hint below reachable. That asymmetry predates
-		// this pass and is a property of the fixture, not a ceiling on dongle support.
 		await expect(page.getByTestId("bond-toggle-eth0")).toHaveCount(1);
-		await expect(page.getByTestId("bond-toggle-dg0h")).toHaveCount(1);
+		for (const [iface, name, state, key, reason] of [
+			["dg0h", "Router dongle 1", "router-up", "network.cellular.bond.noAddress",
+				"No address yet, so this link can't join the bonding pool."],
+			["dg1h", "Router dongle 2", "router-acquiring", "network.dongle.blockedAcquiring", ACQUIRING_REASON],
+		] as const) {
+			const row = page.locator(`[data-testid="modem-row"][data-ifname="${iface}"]`);
+			await expect(row).toHaveCount(1);
+			await expect(row.getByTestId("modem-name")).toBeVisible();
+			await expect(row.getByTestId("modem-name")).toHaveText(name);
+			await expect(row.getByTestId("modem-state-badge")).toBeVisible();
+			await expect(row.getByTestId("modem-state-badge")).toHaveAttribute("data-modem-state", state);
+			await expect(row.getByTestId("modem-state-badge")).toHaveText(
+				state === "router-up" ? "Link up" : "Acquiring",
+			);
+			await expect(page.getByTestId(`bond-toggle-${iface}`)).toHaveCount(1);
+			const toggle = row.getByTestId(`bond-toggle-${iface}`);
+			await expect(toggle).toBeVisible();
+			await expect(toggle).toBeDisabled();
+			await expect(toggle).toHaveAttribute("aria-label", reason);
+			const note = row.locator(`[data-testid="modem-note"][data-note-key="${key}"]`);
+			await expect(note).toBeVisible();
+			await expect(note).toHaveText(reason);
+			await expect(page.locator(`[data-testid="netif-row"][data-ifname="${iface}"]`)).toHaveCount(0);
+		}
+
+		const fallback = page.locator('[data-testid="netif-row"][data-ifname="dg2h"]');
+		await expect(fallback).toHaveCount(1);
+		await expect(page.locator('[data-testid="modem-row"][data-ifname="dg2h"]')).toHaveCount(0);
+		await expect(page.getByTestId("bond-toggle-dg2h")).toHaveCount(1);
+		const toggle = fallback.getByTestId("bond-toggle-dg2h");
+		await expect(toggle).toBeVisible();
+		await expect(toggle).toBeDisabled();
+		await expect(toggle).toHaveAttribute("aria-label", ACQUIRING_REASON);
 		await expect(page.getByTestId("netif-dongle")).toHaveCount(1);
-		await expect(page.getByTestId("netif-dongle-blocked-hint")).toBeVisible();
+		await expect(page.getByTestId("netif-dongle-state")).toHaveCount(1);
+		await expect(page.getByTestId("netif-dongle-blocked-hint")).toHaveCount(1);
+		const badge = fallback.getByTestId("netif-dongle");
+		await expect(badge).toBeVisible();
+		await expect(badge).toHaveAttribute("data-dongle-slot", "2");
+		await expect(badge).toHaveText("Cellular dongle · isolated");
+		const state = fallback.getByTestId("netif-dongle-state");
+		await expect(state).toBeVisible();
+		await expect(state).toHaveAttribute("data-dongle-state", "acquiring");
+		await expect(state).toHaveText("Acquiring");
+		const hint = fallback.getByTestId("netif-dongle-blocked-hint");
+		await expect(hint).toBeVisible();
+		await expect(hint).toHaveText(ACQUIRING_REASON);
 	});
 
 	test(
@@ -496,6 +551,11 @@ test.describe("@visual NetworkView design pass 25", () => {
 			await navigateTo(page, "network");
 			await page.addStyleTag({ content: COLLISION_BANDS_STABILIZE });
 			await expect(page.getByTestId("modem-row").first()).toBeVisible();
+			for (const iface of ["dg0h", "dg1h"]) {
+				const row = page.locator(`[data-testid="modem-row"][data-ifname="${iface}"]`);
+				await expect(row.getByTestId(`bond-toggle-${iface}`)).toBeVisible();
+			}
+			await expect(page.getByTestId("netif-dongle")).toHaveCount(0);
 
 			// Settling matters more here than anywhere else in this file: the
 			// destination flies in with a delay, and a height read mid-transition is

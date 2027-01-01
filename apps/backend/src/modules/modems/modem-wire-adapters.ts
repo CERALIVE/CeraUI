@@ -94,6 +94,10 @@ import { getAvailableNetworksForModem, type Modem } from "./modems-state.ts";
 import type { PhysicalDeviceRecord } from "./physical-identity.ts";
 import { routerCellularDisplayName } from "./physical-identity.ts";
 import type { SimPresence } from "./sim-presence.ts";
+import {
+	isRoamingRegistration,
+	projectBusRead,
+} from "./state/radio-registration.ts";
 
 // The display-name rule lives with the identity record it titles, so the two
 // cannot drift; re-exported here because this is where its callers already look.
@@ -102,6 +106,7 @@ export { routerCellularDisplayName } from "./physical-identity.ts";
 // ── mmcli adapter ────────────────────────────────────────────────────────────
 
 export interface MmcliAdapterOptions {
+	readonly apnCopied?: boolean;
 	/** Existing network-interface cache reports an address for this data interface. */
 	readonly hasAddress?: boolean;
 	/**
@@ -185,6 +190,7 @@ export function fromMmcliModem(
 		source.manufacturer = modem.manufacturer;
 	}
 	if (modem.config) {
+		if (options.apnCopied) source.apnCopied = true;
 		source.config = {
 			apn: modem.config.apn,
 			username: modem.config.username,
@@ -285,6 +291,8 @@ export function ratsToNetworkTypeDisplay(activeRats: Iterable<string>): string {
 export interface DbusRegistrationView {
 	readonly status: string;
 	readonly activeRats: ReadonlySet<string>;
+	/** Local diagnostics only. The existing wire summary remains newest-first. */
+	readonly readings?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -384,6 +392,14 @@ export interface DbusModemView {
 	readonly cellInfo?: ModemCellInfo;
 }
 
+/** One accepted reading. Each points to the next, and only a holder keeps it. */
+export interface BusReading {
+	readonly service: object;
+	readonly views: readonly DbusModemView[];
+	readonly complete: boolean;
+	next?: BusReading;
+}
+
 /**
  * Map a D-Bus observation to the SAME normalized source the mmcli adapter
  * produces, plus the Phase-B detail mmcli cannot see.
@@ -403,8 +419,9 @@ export function fromDbusView(view: DbusModemView): ProjectedModemSource {
 		// fields that a glance at the wire makes look interchangeable.
 		network_type: ratsToNetworkTypeDisplay(view.registration.activeRats),
 		signal: view.signal,
-		roaming: view.registration.status === "roaming",
+		roaming: isRoamingRegistration(view.registration.status),
 	};
+	projectBusRead(view.registration, status);
 
 	const stableKey = deriveModemStableKey(view.idPath);
 

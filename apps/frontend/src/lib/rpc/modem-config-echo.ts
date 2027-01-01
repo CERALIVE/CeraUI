@@ -18,10 +18,28 @@
  * credentials are not user-meaningful — this predicate matches on
  * network-type/roaming/network/autoconfig-intent and deliberately does NOT gate
  * on the (blanked-or-not) credentials. Only the MANUAL path compares them.
+ *
+ * A device that reports `autoconfig_supported: true` leaves no such doubt: only
+ * `autoconfig: true` is its echo. Without that, the manual settings still stored
+ * from BEFORE the save confirmed it at once, and a refusal arrived to a dialog
+ * that had already closed.
+ *
+ * Usage policy
+ * ------------
+ * The usage limit and cycle day are stored after the connection settings, and that
+ * write can be refused on its own. A bound that was sent therefore has to be echoed
+ * too. Without that, a save changing only the limit was confirmed by connection
+ * settings that had matched all along. A bound that was not sent proves nothing.
  */
 
+import type { Modem, ModemConfigInput } from "@ceraui/rpc/schemas";
+
 /** The config fields we dispatched (post-normalisation: roaming-off → network ""). */
-export interface ModemConfigSent {
+export interface ModemConfigSent
+	extends Pick<
+		ModemConfigInput,
+		"data_usage_cycle_day" | "data_usage_threshold_bytes"
+	> {
 	network_type: string;
 	roaming: boolean;
 	network: string;
@@ -41,7 +59,17 @@ export interface ModemConfigEcho {
 		roaming: boolean;
 		network: string;
 		autoconfig?: boolean;
+		autoconfig_supported?: boolean;
 	};
+	usagePolicy?: Modem["data_usage_policy"];
+}
+
+/** `undefined` was not sent. `null` cleared the bound, which the echo leaves out. */
+function boundEchoes(
+	sent: number | null | undefined,
+	stored: number | undefined,
+): boolean {
+	return sent === undefined || sent === (stored ?? null);
 }
 
 /**
@@ -66,10 +94,19 @@ export function modemConfigEchoMatches(
 	if (config.roaming !== sent.roaming) return false;
 	if (config.network !== sent.network) return false;
 
+	const policy = echo.usagePolicy;
+	if (!boundEchoes(sent.data_usage_cycle_day, policy?.cycle_day)) return false;
+	if (!boundEchoes(sent.data_usage_threshold_bytes, policy?.threshold_bytes)) {
+		return false;
+	}
+
 	// Auto-APN intent: the echo legitimately reports autoconfig on (creds blanked)
-	// or off (board lacks gsm-autoconfig, creds left as sent). Either is a match —
-	// the credentials are not user-meaningful, so don't gate on them.
-	if (sent.autoconfig) return true;
+	// or off (board lacks gsm-autoconfig, creds left as sent). Either is a match
+	// unless the device said it supports automatic APN — the credentials are not
+	// user-meaningful, so don't gate on them.
+	if (sent.autoconfig) {
+		return config.autoconfig_supported !== true || config.autoconfig === true;
+	}
 
 	// Manual APN: autoconfig must be off and the credentials must echo as sent.
 	if (config.autoconfig === true) return false;

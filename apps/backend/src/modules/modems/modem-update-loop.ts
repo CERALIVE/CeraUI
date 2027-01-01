@@ -15,6 +15,9 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { broadcastRadioHealth } from "./modem-status.ts";
+import { refreshRadioHealth } from "./radio-health-runtime.ts";
+
 /*
   Modem update loop — event-driven presence + retained status poll (T17).
 
@@ -71,9 +74,10 @@ import {
 	refreshModemStatus,
 	registerModemSafe,
 } from "./modem-registration.ts";
-import { broadcastModems } from "./modem-status.ts";
+import { broadcastModems, copyNoticeChanged } from "./modem-status.ts";
 import {
 	noteAuthoritativeModemCycle,
+	observeCopyRoster,
 	refreshModemIdPaths,
 } from "./modem-wire-producer.ts";
 import { getModem, getModemIds, removeModem } from "./modems-state.ts";
@@ -114,6 +118,7 @@ function publishModemsSnapshot(): void {
 		}
 	}
 	setModemsState(snapshot);
+	if (copyNoticeChanged()) broadcastModems();
 }
 
 /**
@@ -154,16 +159,29 @@ function findModemIdByIfname(ifname: string): ModemId | undefined {
 // Event-driven drivers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** A renamed interface can be the name another modem just gave up. */
+async function refreshMonitorModem(id: ModemId, added: boolean) {
+	const renames = new Map<ModemId, string>();
+	await refreshRetained(id, refreshModemStatus, renames);
+	if (renames.size) {
+		for (const other of getModemIds()) {
+			if (other !== id)
+				await refreshRetained(other, refreshModemStatus, renames);
+		}
+	}
+	if (added || renames.size) await refreshModemIdPaths(renames);
+}
+
 /** A `modem-added` event: register (or refresh if already known) then publish. */
 async function handleModemAdded(id: ModemId): Promise<void> {
 	await withModemUpdateLock(async () => {
 		if (getModem(id)) {
 			// Already present (e.g. discovered at startup) — refresh, don't re-register.
-			await refreshModemStatus(id);
+			await refreshMonitorModem(id, true);
 		} else {
 			await registerModemSafe(id);
+			await refreshModemIdPaths();
 		}
-		await refreshModemIdPaths();
 		// Publish: a freshly registered modem reconciles as `added`, which the
 		// onModemsChange handler turns into a gsm reset + full broadcast.
 		publishModemsSnapshot();
@@ -191,7 +209,7 @@ async function handleDeviceState(device: string): Promise<void> {
 		if (id === undefined) {
 			return;
 		}
-		await refreshModemStatus(id);
+		await refreshMonitorModem(id, false);
 		publishModemsSnapshot();
 	});
 }
@@ -255,11 +273,13 @@ async function reconcileModemPresenceLocked(
 	alwaysRefreshIdPaths: boolean,
 ): Promise<void> {
 	const modemList = await presenceDeps.listModems();
+	const renames = new Map<ModemId, string>();
 
 	if (modemList === undefined) {
 		for (const id of getModemIds()) {
-			await presenceDeps.refreshStatus(id);
+			await refreshRetained(id, presenceDeps.refreshStatus, renames);
 		}
+		if (renames.size) await presenceDeps.refreshIdPaths(renames);
 		publishModemsSnapshot();
 		return;
 	}
@@ -278,7 +298,7 @@ async function reconcileModemPresenceLocked(
 
 	for (const id of modemList) {
 		if (getModem(id)) {
-			await presenceDeps.refreshStatus(id);
+			await refreshRetained(id, presenceDeps.refreshStatus, renames);
 		} else {
 			await presenceDeps.registerModem(id);
 			if (getModem(id)) armModemReadyActivation(id);
@@ -286,16 +306,32 @@ async function reconcileModemPresenceLocked(
 		}
 	}
 
-	// An ID_PATH names where a device is PLUGGED IN, so only a presence EDGE can
-	// move it — refreshing on every quiet tick buys a udev read per tick and
-	// nothing else. Discovery refreshes unconditionally because it is also the
-	// boot seed, which has no earlier edge to have populated the map.
-	if (alwaysRefreshIdPaths || presenceChanged) {
-		await presenceDeps.refreshIdPaths();
+	if (alwaysRefreshIdPaths || presenceChanged || renames.size) {
+		await presenceDeps.refreshIdPaths(renames);
 	}
 
 	noteAuthoritativeModemCycle();
 	publishModemsSnapshot();
+}
+
+async function refreshRetained(
+	id: ModemId,
+	refresh: typeof refreshModemStatus,
+	renames: Map<ModemId, string>,
+) {
+	const before = getModem(id);
+	await refresh(id, renames);
+	const current = getModem(id);
+	if (!before || !current || current.config) return;
+	if (
+		(before.iccid !== undefined && before.iccid !== current.iccid) ||
+		(before.sim_object !== undefined &&
+			before.sim_object !== current.sim_object) ||
+		(before.device_identifier !== undefined &&
+			before.device_identifier !== current.device_identifier)
+	) {
+		armModemReadyActivation(id, true);
+	}
 }
 
 /**
@@ -342,6 +378,14 @@ export async function runModemStatusPoll(): Promise<void> {
 		for (const id of configured) triggerGsmConnectionsReset(id);
 		broadcastModems(Object.fromEntries(configured.map((id) => [id, true])));
 	}
+	// Diagnostic I/O must not hold the lock needed by hotplug and configuration,
+	// so it samples the committed roster, never mutable state mid-change.
+	try {
+		await refreshRadioHealth();
+	} catch {
+		logger.warn("Radio diagnostics unavailable for this poll");
+	}
+	broadcastRadioHealth();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -418,13 +462,19 @@ export async function initModemUpdateLoop(
 	// which the wire producer reads SYNCHRONOUSLY — so a changed observation only
 	// reaches an operator if something broadcasts. The mmcli diff engine above
 	// cannot see it: these rows never enter `modems-state`.
-	unsubDbusViews = getDbusModemCache().subscribe(() => {
-		try {
-			broadcastModems();
-		} catch (error) {
-			logger.warn("dbus modem broadcast failed", { error });
-		}
-	});
+	unsubDbusViews = getDbusModemCache().subscribe(
+		() => {
+			try {
+				broadcastModems();
+			} catch (error) {
+				logger.warn("dbus modem broadcast failed", { error });
+			}
+		},
+		() => {
+			observeCopyRoster();
+			return copyNoticeChanged();
+		},
+	);
 
 	// Same seam, same reason, for the optimistic udev rows (todo 18): the whole
 	// point of an attach-time row is that it beats the 30 s poll, so it has to

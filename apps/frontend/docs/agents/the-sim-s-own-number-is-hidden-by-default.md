@@ -30,10 +30,9 @@ Four properties are load-bearing:
 Copy: `network.modem.detail.ownNumber{,Show,Hide}` (10 locales). The value is
 `dir="ltr"` in the mono face so an RTL locale cannot reorder its runs. Backend
 half — including the fact that it is redacted from every log regardless:
-`apps/backend/AGENTS.md` → THE SIM'S OWN NUMBER IS DISPLAYED, AND NEVER LOGGED.
+[the SIM's own number is displayed, and never logged](../../../backend/docs/agents/the-sim-s-own-number-is-displayed-and-never-logged.md#the-sims-own-number-is-displayed-and-never-logged-exists).
 Coverage: `modem-detail.test.ts` (the pure helpers),
 `ModemConfigDialog.ownnumber.test.ts` (hidden-by-default, the fixed-width mask,
 the reveal round trip, the multi-number case, both re-hide scopes, and the three
 absence cases), and `tests/e2e/visual/modem-ux.visual.spec.ts` (hidden/revealed/
 absent evidence at desktop, 1024x600 kiosk and mobile).
-

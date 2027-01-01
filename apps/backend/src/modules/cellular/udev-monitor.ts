@@ -64,6 +64,7 @@ import {
 	cellularAttachesFromUdevDatabase,
 	cellularAttachFromUdev,
 	detachIdPathFromUdev,
+	isUsbDevice,
 	parseUdevPropertyBlock,
 } from "./udev-cellular-events.ts";
 import {
@@ -100,6 +101,53 @@ export interface UdevMonitorProcess {
 
 export type SpawnUdevMonitor = () => UdevMonitorProcess;
 export type ReadUdevInventory = () => Promise<string>;
+export type UsbEdge = Readonly<{
+	action: "add" | "remove";
+	devpath: string;
+	busnum?: number;
+	devnum?: number | null;
+	product?: string;
+	type?: string;
+	interfaces?: string;
+	side?: "usb2" | "usb3" | null;
+	seqnum?: number;
+}>;
+
+function connection(properties: ReadonlyMap<string, string>) {
+	const busnum = Number(properties.get("BUSNUM"));
+	const devnum = Number(properties.get("DEVNUM"));
+	const ids = /^([a-f\d]{1,4})\/([a-f\d]{1,4})\//i.exec(
+		properties.get("PRODUCT") ?? "",
+	);
+	if (
+		!ids?.[1] ||
+		!ids[2] ||
+		!Number.isSafeInteger(busnum) ||
+		busnum < 1 ||
+		!Number.isInteger(devnum) ||
+		devnum < 1 ||
+		devnum > 127
+	)
+		return {};
+	const revision = /-usbv([123])-/.exec(
+		properties.get("ID_PATH_WITH_USB_REVISION") ?? "",
+	)?.[1];
+	const side =
+		revision === "3" ? ("usb3" as const) : revision ? ("usb2" as const) : null;
+	const seqnum = Number(properties.get("SEQNUM"));
+	return {
+		busnum,
+		devnum,
+		product:
+			`${ids[1].padStart(4, "0")}:${ids[2].padStart(4, "0")}`.toLowerCase(),
+		type: properties.get("TYPE") ?? "",
+		interfaces: properties.get("ID_USB_INTERFACES") ?? "",
+		side,
+		...(Number.isSafeInteger(seqnum) ? { seqnum } : {}),
+	};
+}
+type UsbSignal = boolean | UsbEdge | "drained";
+export type UsbObserver = (signal: UsbSignal) => void;
 
 function spawnUdevMonitor(): UdevMonitorProcess {
 	return Bun.spawn([UDEVADM, ...UDEVADM_MONITOR_ARGS], {
@@ -119,7 +167,16 @@ export class UdevMonitorSupervisor {
 		private readonly cache: UdevProvisionalCache = getUdevProvisionalCache(),
 		private readonly spawn: SpawnUdevMonitor = spawnUdevMonitor,
 		private readonly readInventory: ReadUdevInventory = readUdevExportDb,
+		private readonly observe?: UsbObserver,
 	) {}
+
+	#notify(signal: UsbSignal): void {
+		try {
+			this.observe?.(signal);
+		} catch (error) {
+			logger.debug(`USB observer failed: ${String(error)}`);
+		}
+	}
 
 	start(): void {
 		if (this.#running) {
@@ -134,6 +191,7 @@ export class UdevMonitorSupervisor {
 		const proc = this.#proc;
 		this.#proc = null;
 		if (proc) {
+			this.#notify(false);
 			try {
 				proc.kill();
 			} catch (error) {
@@ -190,6 +248,14 @@ export class UdevMonitorSupervisor {
 	async #runOnce(): Promise<void> {
 		const proc = this.spawn();
 		this.#proc = proc;
+		if (this.observe) {
+			this.#notify(true);
+			// Inventory and stdout may still be draining when the child dies.
+			const exited = () => {
+				if (this.#proc === proc) this.#notify(false);
+			};
+			void proc.exited.then(exited, exited);
+		}
 		try {
 			const inventory = await this.readInventory();
 			this.cache.replaceInventory(cellularAttachesFromUdevDatabase(inventory));
@@ -230,6 +296,7 @@ export class UdevMonitorSupervisor {
 		} finally {
 			await proc.exited.catch(() => undefined);
 			if (this.#proc === proc) {
+				this.#notify("drained");
 				this.#proc = null;
 			}
 		}
@@ -251,11 +318,17 @@ export class UdevMonitorSupervisor {
 					`udev: cellular-class attach at ${attach.idPath} (${attach.evidence})`,
 				);
 				this.cache.noteAttach(attach);
-				return;
+			} else {
+				const detached = detachIdPathFromUdev(event);
+				if (detached !== undefined) this.cache.noteDetach(detached);
 			}
-			const detached = detachIdPathFromUdev(event);
-			if (detached !== undefined) {
-				this.cache.noteDetach(detached);
+			if (this.observe && this.#running && isUsbDevice(event)) {
+				const { action } = event;
+				const devpath = event.properties.get("DEVPATH");
+				if (devpath && (action === "add" || action === "remove"))
+					this.#notify(
+						Object.freeze({ action, devpath, ...connection(event.properties) }),
+					);
 			}
 		} catch (error) {
 			logger.debug(`udev monitor block parse failed: ${String(error)}`);
@@ -275,11 +348,18 @@ let supervisor: UdevMonitorSupervisor | null = null;
  * the optimistic row is a latency improvement, and a failure here must cost that
  * and nothing else.
  */
-export async function initUdevProvisionalMonitor(): Promise<void> {
+export async function initUdevProvisionalMonitor(
+	observe?: UsbObserver,
+): Promise<void> {
 	if (shouldUseMocks() || !(await isRealDevice())) {
 		return;
 	}
-	supervisor ??= new UdevMonitorSupervisor();
+	supervisor ??= new UdevMonitorSupervisor(
+		undefined,
+		undefined,
+		undefined,
+		observe,
+	);
 	supervisor.start();
 }
 

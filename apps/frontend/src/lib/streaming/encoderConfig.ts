@@ -31,7 +31,14 @@
  * Pure (no runes, no RPC, no Svelte) so it can be imported by the view and
  * unit-tested without side effects.
  */
-import type { Pipeline, StreamingSetConfigInput } from "@ceraui/rpc/schemas";
+import type {
+	CapabilitiesMessage,
+	ConfigMessage,
+	Pipeline,
+	StreamingSetConfigInput,
+	StreamingSetConfigOutput,
+	StreamSource,
+} from "@ceraui/rpc/schemas";
 
 import type { EncoderConfig } from "$main/dialogs/EncoderDialog.svelte";
 
@@ -46,6 +53,44 @@ export type OverrideGate = {
 	framerate: boolean;
 };
 
+type OverrideSupport = Pick<
+	Pipeline,
+	"supportsResolutionOverride" | "supportsFramerateOverride"
+>;
+
+// The scalar registry has one row per device. The saved family can use
+// another pipeline, whose override flags come from negotiated capabilities.
+export function savedFamilyOverrides(
+	config: ConfigMessage | undefined,
+	source: StreamSource | undefined,
+	caps: CapabilitiesMessage | undefined,
+): OverrideSupport | undefined {
+	if (source?.origin !== "capture" || !config?.pipeline) return undefined;
+	const mode = config.input_mode ?? source.selectedInputMode;
+	const family = source.inputModes?.find((row) => row.inputMode === mode);
+	if (family?.pipelineId !== config.pipeline) return undefined;
+	const cap = caps?.sources.find((row) => row.id === family.pipelineId);
+	if (!cap || caps?.engineStarting || caps?.engineUnavailable) return undefined;
+	return {
+		supportsResolutionOverride: cap.supports_resolution_override,
+		supportsFramerateOverride: cap.supports_framerate_override,
+	};
+}
+
+/** A saved receipt cannot establish that a temporary change went live. */
+export function confirmsTemporaryOutput(
+	input: StreamingSetConfigInput,
+	reply: StreamingSetConfigOutput,
+): boolean {
+	return (
+		reply.success &&
+		reply.configChange?.result === "applied" &&
+		reply.configChange.confirmation === undefined &&
+		reply.applied?.resolution === input.resolution &&
+		reply.applied?.framerate === input.framerate
+	);
+}
+
 /**
  * SINGLE SOURCE OF TRUTH for override capability gating (Task 28).
  *
@@ -55,7 +100,9 @@ export type OverrideGate = {
  * payload gate can never drift apart. A missing/unknown pipeline gates both
  * fields off — an unrecognised source supports no overrides.
  */
-export function getOverrideGate(pipeline: Pipeline | undefined): OverrideGate {
+export function getOverrideGate(
+	pipeline: OverrideSupport | undefined,
+): OverrideGate {
 	return {
 		resolution: Boolean(pipeline?.supportsResolutionOverride),
 		framerate: Boolean(pipeline?.supportsFramerateOverride),
@@ -69,7 +116,7 @@ export function getOverrideGate(pipeline: Pipeline | undefined): OverrideGate {
  */
 export function buildEncoderSetConfig(
 	draft: EncoderConfig,
-	pipeline: Pipeline | undefined,
+	pipeline: OverrideSupport | undefined,
 ): StreamingSetConfigInput {
 	const input: StreamingSetConfigInput = {};
 
@@ -107,6 +154,8 @@ export function buildEncoderSetConfig(
 	// it only chooses whether the already-validated save restarts the stream now
 	// or waits for the next start. Omitted unless the operator explicitly chose it.
 	if (draft.applyNow === true) input.apply_now = true;
+	if (draft.temporaryOutputFor !== undefined)
+		input.temporary_output_for = draft.temporaryOutputFor;
 
 	return input;
 }

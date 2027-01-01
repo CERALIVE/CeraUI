@@ -124,6 +124,7 @@ export async function readUpdateDetails(
 		lastSuccessAt: c.lastSuccessAt,
 		nextAttemptAt: c.nextAttemptAt,
 		consecutiveFailures: c.consecutiveFailures,
+		...(c.lastFailureReason ? { lastFailureReason: c.lastFailureReason } : {}),
 	});
 	// A copy may have replaced the spare slot while RAUC still names its old bundle.
 	const spareUnknown = isRecordedSyncFailure(state.failureReason);

@@ -579,7 +579,8 @@ const tiers = $derived(partitionSignals(signals));
 						<RowIcon aria-hidden={true} class="text-muted-foreground size-3.5 shrink-0" />
 						<span class="text-muted-foreground shrink-0 text-xs">{signal.label}</span>
 						{#if signal.sub}
-							<span class="text-muted-foreground/70 min-w-0 truncate text-[11px]">{signal.sub}</span>
+							<!-- Match the text-xs row when the first rate adds the interface name. -->
+							<span class="text-muted-foreground/70 min-w-0 truncate text-[11px] leading-4">{signal.sub}</span>
 						{/if}
 						{#if signal.value === null}
 							{@render placeholder(signal.key, 'ms-auto shrink-0 text-xs')}

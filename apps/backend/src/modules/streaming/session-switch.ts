@@ -7,6 +7,8 @@ import {
 	type SwitchInputOutput,
 } from "@ceraui/rpc/schemas";
 
+import type { judgeSwitch, LayoutSwitch } from "./layout-swap.ts";
+
 export interface SessionSwitchDeps {
 	readonly isStreaming: () => boolean;
 	readonly listTargets: () => Promise<ListSwitchTargetsResult | undefined>;
@@ -15,7 +17,9 @@ export interface SessionSwitchDeps {
 	readonly captureFollow: (
 		id: string,
 		result: SwitchInputOutput,
+		change?: LayoutSwitch,
 	) => SwitchInputOutput;
+	readonly judgeSwitch: typeof judgeSwitch;
 	readonly now: () => number;
 }
 
@@ -32,6 +36,14 @@ export async function switchSessionInput(
 	);
 	if (target === undefined)
 		return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
+	const verdict =
+		target.kind === "capture"
+			? deps.judgeSwitch(inputId, roster.active_input === inputId)
+			: "send";
+	if (verdict === "refuse")
+		return { success: false, error: SWITCH_INPUT_ERRORS.SWITCH_FAILED };
+	if (verdict === "done")
+		return { success: true, active_input: inputId, gap_ms: 0 };
 	const switched = await deps.switchTarget(target.input_id);
 	const result = {
 		success: true,
@@ -40,7 +52,11 @@ export async function switchSessionInput(
 	};
 	switch (target.kind) {
 		case "capture":
-			return deps.captureFollow(switched.active_input, result);
+			return deps.captureFollow(
+				switched.active_input,
+				result,
+				verdict === "send" ? undefined : verdict,
+			);
 		case "synthetic":
 		case "network":
 			return result;

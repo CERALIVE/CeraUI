@@ -32,9 +32,8 @@ export type InterfaceFreshnessMap = Map<string, InterfaceFreshness>;
  * Fingerprint each interface's *telemetry-bearing* fields, keyed by `ifname`
  * (the join key shared by modems, wifi and netif). A whole-source push refreshes
  * every interface's object reference, so reference identity cannot tell which
- * single interface actually got new data; the content fingerprint can. Modem,
- * wifi and netif parts for the same ifname are concatenated so a fresh push from
- * ANY source counts as that interface updating.
+ * single interface actually got new data. The counter sample owns freshness
+ * when reported. Older devices fall back to changes across all three sources.
  */
 export function interfaceFingerprints(
 	modems: ModemList | undefined,
@@ -71,6 +70,11 @@ export function interfaceFingerprints(
 	}
 
 	for (const [name, entry] of Object.entries(netif ?? {})) {
+		// A radio update or replay of a cached row is not a new counter read.
+		if (entry.sampledAt !== undefined) {
+			fingerprints.set(name, `sample:${entry.sampledAt}`);
+			continue;
+		}
 		append(
 			name,
 			`n${JSON.stringify([entry.tp, entry.enabled, entry.ip ?? null])}`,
@@ -103,17 +107,19 @@ export function trackInterfaceFreshness(
 	return next;
 }
 
-/**
- * The set of interface ids whose own data aged past {@link STALE_THRESHOLD_MS}.
- * Reuses the one global threshold; introduces none of its own.
- */
+// Allow two five-second poll windows, including ordinary scheduling jitter.
+export const NETIF_STALE_MS = 11_000;
+
 export function staleInterfaceIds(
 	freshness: InterfaceFreshnessMap,
 	now: number,
 ): Set<string> {
 	const stale = new Set<string>();
-	for (const [id, { lastChangedAt }] of freshness) {
-		if (now - lastChangedAt >= STALE_THRESHOLD_MS) stale.add(id);
+	for (const [id, { fingerprint, lastChangedAt }] of freshness) {
+		const limit = fingerprint.startsWith("sample:")
+			? NETIF_STALE_MS
+			: STALE_THRESHOLD_MS;
+		if (now - lastChangedAt >= limit) stale.add(id);
 	}
 	return stale;
 }
